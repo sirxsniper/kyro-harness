@@ -20,6 +20,7 @@
   import { claimed, giveBack, popoverAsks, typedKey, typing, watchTyping, type Answer, type Gate } from "./held.svelte";
   import { nextMode, pickerKind, settleMs, tail, typingHoldMs } from "./logic";
   import { shell } from "./app";
+  import { draftOf } from "../composer/draft.svelte";
 
   let { session }: { session: Session } = $props();
   const app = shell();
@@ -87,12 +88,14 @@
   };
 
   // Typing held by the card: the end of the message with the keys kept for
-  // it, while they are typed. (Typing that stays in the message box, which
-  // keeps the focus while it is written, is the composer's to show.)
+  // it, while they are typed: what the message box holds (its draft, with
+  // the letters typed before the card took its place) and the keys held
+  // after them. (Typing that stays in the message box, which keeps the
+  // focus while it is written, is the composer's to show.)
   const heldShown = $derived.by(() => {
     void tick;
     if (taken || !heldText || now() - heldAt >= typingHoldMs) return "";
-    const text = (typing.at > shownAt - 60_000 ? typing.value : "") + heldText;
+    const text = draftOf(session.id).text + heldText;
     return text.trim() ? tail(text, 40) : "";
   });
 
