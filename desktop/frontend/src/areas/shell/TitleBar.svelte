@@ -6,13 +6,14 @@
   import { Icon, Kbd, Tile } from "../../lib/ui";
   import { getApp } from "./app.svelte";
   import { openPalette } from "./actions";
+  import { kyroAsks } from "../prompts/logic";
 
   const app = getApp();
   const s = $derived(app.active);
   const state = $derived(
     !s || s.info.state === "ended"
       ? "idle"
-      : s.prompt || s.status?.state === "waiting"
+      : kyroAsks(s.prompt) || s.status?.state === "waiting"
         ? "needs_you"
         : s.status?.state === "working"
           ? "working"

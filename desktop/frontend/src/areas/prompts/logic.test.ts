@@ -10,6 +10,7 @@ import {
   goalDoc,
   inline,
   isGuard,
+  kyroAsks,
   litPieces,
   markFirstChange,
   mdBlocks,
@@ -184,6 +185,17 @@ describe("pickers", () => {
       { id: "i1", label: "No, exit" },
     ],
   };
+
+  it("says Needs you for what Kyro asks, not for a picker the user opened", () => {
+    const item = (kind: string, fields: object) => ({ id: "x", kind, fields }) as unknown as Item;
+    expect(kyroAsks(item("permission", {}))).toBe(true);
+    expect(kyroAsks(item("question", {}))).toBe(true);
+    expect(kyroAsks(item("picker", trust))).toBe(true);
+    expect(kyroAsks(item("picker", { title: "Fork a new session from where?", options: [] }))).toBe(false);
+    expect(kyroAsks(item("picker", { title: "Go back to before which message?", options: [] }))).toBe(false);
+    expect(kyroAsks(item("field", { label: "API key" }))).toBe(false);
+    expect(kyroAsks(undefined)).toBe(false);
+  });
 
   it("knows the trust and fork questions", () => {
     expect(pickerKind(trust)).toBe("trust");

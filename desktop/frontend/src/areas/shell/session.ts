@@ -1,6 +1,7 @@
 // What a session's row, title and status say about it, from its state parts.
 
 import type { Session } from "../../lib/session/store.svelte";
+import { kyroAsks } from "../prompts/logic";
 
 export type Mark = "working" | "needs" | "done" | "ended" | "";
 
@@ -10,7 +11,7 @@ export function mark(s: Session | undefined): Mark {
   if (!s) return "";
   if (s.info.state === "ended" || s.bye) return "ended";
   const title = s.t.state.desktop?.title?.state;
-  if (title === "needs_you" || s.status?.state === "waiting" || s.prompt) return "needs";
+  if (title === "needs_you" || s.status?.state === "waiting" || kyroAsks(s.prompt)) return "needs";
   if (title === "working" || s.status?.state === "working") return "working";
   if (title === "done") return "done";
   return "";

@@ -482,6 +482,17 @@ export function pickerKind(f: PickerFields): PickerKind {
   return "picker";
 }
 
+/** Whether an open prompt is Kyro asking the user (a permission, a
+ * question, the folder's trust when a session opens), which the title bar
+ * and the rail call "Needs you", as the engine's own title part does; a
+ * picker or a field the user opened (fork, rewind, Bench, a setting's
+ * values, a key) is not. */
+export function kyroAsks(p: Item | undefined): boolean {
+  if (!p) return false;
+  if (p.kind === "permission" || p.kind === "question") return true;
+  return p.kind === "picker" && pickerKind(p.fields as PickerFields) === "trust";
+}
+
 // The engine's question when /goal comes with a goal still set (goal.go
 // newGoal): "A goal is set already: <goal>. Replace it with this one?"
 const replaceGoalLead = "A goal is set already: ";
