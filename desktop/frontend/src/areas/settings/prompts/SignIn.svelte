@@ -23,7 +23,8 @@
 <Modal title="Sign in to your Kyro console" onclose={ondismiss}>
   <SignInBox {title} {backend} />
   {#snippet buttons()}
-    {#if stop}<button type="button" class="btn danger" onclick={() => onpick(stop)}>Stop</button>{/if}
+    <!-- Stop only stops the waiting: nothing is destroyed, so a plain button (as the first run's) -->
+    {#if stop}<button type="button" class="btn" onclick={() => onpick(stop)}>Stop</button>{/if}
     {#if again}<button type="button" class="btn" onclick={() => onpick(again)}><Icon name="external" />Open the page again</button>{/if}
   {/snippet}
 </Modal>
