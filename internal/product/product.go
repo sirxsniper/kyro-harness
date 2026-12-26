@@ -123,6 +123,15 @@ var desktopWords = strings.NewReplacer(
 	"change the server in /settings → Servers and keys", "change the server in Settings › Models and servers",
 	"another Kyro Code", "another Kyro Desktop session",
 	"Kyro Code", "Kyro Desktop",
+	// the terminal's commands where the window has a control for them: the
+	// permission rules in Settings, the goal's Resume and Clear in the
+	// right panel's Work tab
+	"/settings → Permission rules to undo it.", "Undo it in Settings › Permissions and safety › Permission rules.",
+	"Each /goal resume gives it one turn; /goal clear ends it.", "Each Resume in the Work tab gives it one turn; Clear ends it.",
+	"/goal resume tries again once that is fixed; /goal clear ends it.", "Resume in the Work tab tries again once that is fixed; Clear ends it.",
+	"/goal resume carries it on; /goal clear ends it.", "Resume carries it on and Clear ends it, in the Work tab.",
+	"/goal resume carries it on.", "Resume in the Work tab carries it on.",
+	"or /goal clear ends it.", "or Clear in the Work tab ends it.",
 )
 
 // Terminal reports whether the app is the terminal app.
