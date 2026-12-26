@@ -1,0 +1,96 @@
+package ui
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
+)
+
+// Paths are where Kyro Desktop keeps its things. Home is the app's own
+// folder (%APPDATA%\Kyro Desktop; $KYRO_DESKTOP_HOME for tests and
+// portable use): the engine's settings, sessions, sign-ins and memory live
+// there exactly as Kyro Code's live in ~/.kyro, and the window's own files
+// under Home\desktop. Nothing here ever touches ~/.kyro.
+type Paths struct {
+	Home     string // the app's home folder
+	Own      string // the window's own files: prefs.json, projects.json
+	Logs     string // the window's and the sessions' logs
+	Blobs    string // the files the sessions' events refer to, by SHA-256
+	Attach   string // pictures and pastes the window hands to a session
+	WebView  string // WebView2's data (machine-local)
+	CoreExe  string // the session core's program file
+	Isolated bool   // Home came from $KYRO_DESKTOP_HOME
+	// Env is the environment as the app started, before the window's
+	// library changed it (it blanks WebView2's variables): the sessions
+	// get this one, as a terminal would give it.
+	Env []string
+	// DebugPort opens WebView2's debugging port on 127.0.0.1 for the E2E
+	// tests ($KYRO_DESKTOP_CDP_PORT, honoured only with a throwaway home:
+	// the real app never opens one).
+	DebugPort int
+}
+
+// NewPaths works the folders out (it makes none).
+func NewPaths() Paths {
+	product.Set(product.KyroDesktop)
+	home, _ := product.Home()
+	p := Paths{Home: home, Isolated: os.Getenv("KYRO_DESKTOP_HOME") != "", Env: os.Environ()}
+	if n, err := strconv.Atoi(os.Getenv("KYRO_DESKTOP_CDP_PORT")); err == nil && p.Isolated && n > 1024 && n < 65536 && !reservedPorts[n] {
+		p.DebugPort = n
+	}
+	p.Own = filepath.Join(home, "desktop")
+	p.Logs = filepath.Join(home, "logs", "desktop")
+	p.Blobs = filepath.Join(home, "cache", "blobs")
+	p.Attach = filepath.Join(home, "tmp", "desktop-attach")
+	p.WebView = filepath.Join(p.Own, "webview")
+	if !p.Isolated && runtime.GOOS == "windows" {
+		if local, err := os.UserCacheDir(); err == nil { // %LOCALAPPDATA%
+			p.WebView = filepath.Join(local, "Kyro Desktop", "WebView2")
+		}
+	}
+	p.CoreExe = os.Getenv("KYRO_DESKTOP_CORE")
+	if p.CoreExe == "" {
+		name := "kyro-desktop-core"
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		if exe, err := os.Executable(); err == nil {
+			p.CoreExe = filepath.Join(filepath.Dir(exe), name)
+		}
+	}
+	return p
+}
+
+// reservedPorts are never used, not even by a test.
+var reservedPorts = map[int]bool{8080: true, 8090: true, 8091: true, 8092: true, 8888: true, 18080: true}
+
+// BrowserArgs are WebView2's extra arguments: the debugging port, for the
+// E2E tests only.
+func (p Paths) BrowserArgs() []string {
+	if p.DebugPort == 0 {
+		return nil
+	}
+	return []string{"--remote-debugging-port=" + strconv.Itoa(p.DebugPort), "--remote-allow-origins=http://127.0.0.1:" + strconv.Itoa(p.DebugPort)}
+}
+
+// InstanceID is the single-instance lock's name: one window per home
+// folder, so a test's throwaway home never meets the real app.
+func (p Paths) InstanceID() string {
+	if !p.Isolated {
+		return "uk.skynest.kyro.desktop"
+	}
+	sum := sha256.Sum256([]byte(p.Home))
+	return "uk.skynest.kyro.desktop." + hex.EncodeToString(sum[:6])
+}
+
+// Make makes the folders the window writes to.
+func (p Paths) Make() {
+	for _, d := range []string{p.Own, p.Logs, p.Blobs, p.Attach} {
+		os.MkdirAll(d, 0o700)
+	}
+}
