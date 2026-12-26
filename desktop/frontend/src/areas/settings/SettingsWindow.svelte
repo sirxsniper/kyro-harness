@@ -85,9 +85,13 @@
     update: "updates",
     doctor: "updates",
   };
-  // svelte-ignore state_referenced_locally (read once, when the window opens)
-  const asked = sectionProp ?? shell?.ui.nav.arg ?? "";
-  const section = aliases[asked] ?? asked;
+  const asked = $derived(sectionProp ?? shell?.ui.nav.arg ?? "");
+  const section = $derived(aliases[asked] ?? asked);
+  let mounted = $state(false);
+  $effect(() => {
+    const want = section;
+    if (mounted && want && sections.some((x) => x.id === want)) void jump(want, false);
+  });
   const onclose = () => (oncloseProp ? oncloseProp() : shell?.back());
 
   setSettings({
@@ -137,24 +141,33 @@
       },
       { root: main, rootMargin: "800px 0px" },
     );
-    const spy = new IntersectionObserver(
-      (es) => {
-        for (const e of es) if (e.isIntersecting) current = (e.target as HTMLElement).dataset.sec!;
-      },
-      { root: main, rootMargin: "0px 0px -75% 0px" },
-    );
     for (const el of main.querySelectorAll<HTMLElement>("section[data-sec]")) {
       load.observe(el);
-      spy.observe(el);
     }
-    if (section && section !== sections[0].id) void jump(section, false);
+    mounted = true; // then the section asked for (an effect: it may change while open)
     return () => {
       load.disconnect();
-      spy.disconnect();
       stops.forEach((f) => f());
       engine.stop();
     };
   });
+
+  let spying = false;
+  let jumping = false;
+  function spyScroll() {
+    if (spying || jumping) return;
+    spying = true;
+    requestAnimationFrame(() => {
+      spying = false;
+      const line = main.getBoundingClientRect().top + 120;
+      let at = sections[0].id;
+      for (const el of main.querySelectorAll<HTMLElement>("section[data-sec]")) {
+        if (el.getBoundingClientRect().top <= line) at = el.dataset.sec!;
+      }
+      if (main.scrollTop + main.clientHeight >= main.scrollHeight - 4) at = sections.at(-1)!.id;
+      current = at;
+    });
+  }
 
   /** Scrolls the page (only the page: never the window around it) to an element. */
   function scrollTo(el: HTMLElement, center = false) {
@@ -169,10 +182,12 @@
     const upTo = sections.slice(0, sections.findIndex((s) => s.id === id) + 1);
     for (const s of upTo) near[s.id] = true;
     current = id;
+    jumping = true;
     scrollTo(el);
     await Promise.all(upTo.map((s) => s.load().catch(() => undefined)));
     await tick();
     scrollTo(el);
+    requestAnimationFrame(() => (jumping = false));
     if (label) {
       // A search result: the row itself, once the section has loaded.
       setTimeout(() => {
@@ -205,12 +220,12 @@
 <svelte:window onkeydown={key} />
 
 <div class="kds win" data-testid="settings">
-  <header class="bar" style:--wails-draggable={chrome ? "drag" : undefined}>
-    <div class="bar-title">
-      <Tile size={16} />
-      <span>Settings — {appInfo.name || "Kyro Desktop"}</span>
-    </div>
-    {#if chrome}
+  {#if chrome}
+    <header class="bar" style:--wails-draggable="drag">
+      <div class="bar-title">
+        <Tile size={16} />
+        <span>Settings — {appInfo.name || "Kyro Desktop"}</span>
+      </div>
       <div class="caps" style:--wails-draggable="no-drag">
         <button type="button" aria-label="Minimise" onclick={() => backend.window("minimise")}>
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" /></svg>
@@ -222,12 +237,8 @@
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9" stroke="currentColor" /></svg>
         </button>
       </div>
-    {:else}
-      <button type="button" class="btn ghost small close" onclick={onclose} aria-keyshortcuts="Escape">
-        <Icon name="close" size={14} />Close<kbd>Esc</kbd>
-      </button>
-    {/if}
-  </header>
+    </header>
+  {/if}
 
   <div class="body">
     <nav aria-label="Settings sections">
@@ -274,7 +285,12 @@
       {#if engine.said.reload}<span class={["saved", engine.said.reload.level]} role="status">{engine.said.reload.text}</span>{/if}
     </nav>
 
-    <main bind:this={main}>
+    {#if !chrome}
+      <button type="button" class="btn ghost small close" onclick={onclose} aria-keyshortcuts="Escape" aria-label="Close settings">
+        <Icon name="close" size={14} />Close<kbd aria-hidden="true">Esc</kbd>
+      </button>
+    {/if}
+    <main bind:this={main} onscroll={spyScroll}>
       <div class="page">
         {#each sections as s (s.id)}
           <section id={"set-" + s.id} data-sec={s.id} aria-labelledby={"h-" + s.id}>
@@ -339,7 +355,11 @@
     text-overflow: ellipsis;
   }
   .close {
-    margin-right: 8px;
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    z-index: 2;
+    background: var(--k-bg);
   }
   .close kbd {
     margin-left: 2px;
@@ -369,6 +389,7 @@
     color: #fff;
   }
   .body {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
