@@ -102,6 +102,11 @@ func (m *model) deskPics() []any {
 			if k.NoProof != "" {
 				row["no_proof"] = k.NoProof
 			}
+			if r := k.Review(); r != (tools.PicReview{}) {
+				// What the model wrote of it: the Pictures tab's Seen,
+				// Wrong and Missing.
+				row["review"] = map[string]any{"seen": r.Seen, "wrong": r.Wrong, "missing": r.Missing}
+			}
 		}
 		out = append(out, row)
 	}
