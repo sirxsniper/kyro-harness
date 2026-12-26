@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apply, emptyTranscript, openPrompt } from "./reduce";
+import { apply, emptyTranscript, itemOf, openPrompt } from "./reduce";
 
 describe("the session protocol's events", () => {
   it("builds a streamed reply and keeps the state", () => {
@@ -41,5 +41,36 @@ describe("the session protocol's events", () => {
     expect(openPrompt(t)).toBeUndefined();
     const ack = apply(t, { type: "command_ack", command_id: "d1", status: "accepted", what: "ran" });
     expect(ack?.command_id).toBe("d1");
+  });
+});
+
+describe("the index", () => {
+  it("finds items by id through replaces, removes and snapshots", () => {
+    const t = emptyTranscript();
+    apply(t, { type: "item_add", id: "a1", kind: "assistant_message", fields: { text: "", done: false } });
+    apply(t, { type: "item_add", id: "p2", kind: "question", fields: { text: "Which?" } });
+    apply(t, { type: "item_add", id: "a1", kind: "assistant_message", fields: { text: "again", done: false } });
+    apply(t, { type: "item_append", id: "a1", field: "text", text: "!" });
+    expect(itemOf(t, "a1")?.fields).toEqual({ text: "again!", done: false });
+    expect(t.items.map((x) => x.id)).toEqual(["a1", "p2"]);
+    expect(openPrompt(t)?.id).toBe("p2");
+    apply(t, { type: "item_remove", id: "p2" });
+    expect(openPrompt(t)).toBeUndefined();
+    expect(itemOf(t, "p2")).toBeUndefined();
+    apply(t, { type: "snapshot", reason: "rewind", omitted: 0, items: [{ id: "f9", kind: "field", fields: { label: "Key" } }] });
+    expect(itemOf(t, "a1")).toBeUndefined();
+    expect(openPrompt(t)?.id).toBe("f9");
+    apply(t, { type: "item_append", id: "f9", field: "label", text: " here" });
+    expect(t.items[0].fields).toEqual({ label: "Key here" });
+  });
+
+  it("keeps the newest open prompt when a prompt is replaced", () => {
+    const t = emptyTranscript();
+    apply(t, { type: "item_add", id: "p1", kind: "picker", fields: { title: "A" } });
+    apply(t, { type: "item_add", id: "p2", kind: "picker", fields: { title: "B" } });
+    apply(t, { type: "item_add", id: "p1", kind: "picker", fields: { title: "A again" } });
+    expect(openPrompt(t)?.id).toBe("p2");
+    apply(t, { type: "item_update", id: "p2", fields: { resolved: { by: "cancelled" } } });
+    expect(openPrompt(t)?.fields).toEqual({ title: "A again" });
   });
 });
