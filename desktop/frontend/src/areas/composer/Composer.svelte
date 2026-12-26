@@ -30,6 +30,7 @@
   import SendControls from "./parts/SendControls.svelte";
   import SlashMenu from "./parts/SlashMenu.svelte";
   import Tray from "./parts/Tray.svelte";
+  import WorkStrip from "./parts/WorkStrip.svelte";
   import { takeHeld } from "../prompts";
   import { bytesBase64, fuzzy, isLongPaste, isPicture, lineCount, mention, mentionAt, splitRange, textBase64, type FileRow } from "./text";
 
@@ -907,6 +908,10 @@
         <Icon name="bench" size={16} />
         <span>{limitLine}<span class="sub">The turn that reached 100% was the last; messages wait for the reset.</span></span>
       </div>
+    {/if}
+
+    {#if !host.rightPanel}
+      <WorkStrip {session} onopen={() => host.open("work")} />
     {/if}
 
     {#if compaction}
