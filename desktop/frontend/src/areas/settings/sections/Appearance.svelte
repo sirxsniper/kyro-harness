@@ -145,13 +145,12 @@
     </Row>
     <Row
       label="Pictures in the conversation"
-      desc="Screenshots and the pictures tools take, shown in the conversation. Off: a line of text each, which opens the picture."
+      desc="Screenshots and attached pictures show as pictures. Off: a line of text each."
       said={prefs.said.pictures}>
-      {#snippet lead()}<Icon name="image" size={14} />{/snippet}
       <span class="state-word">{prefs.p.pictures !== false ? "On" : "Off"}</span>
       <Toggle label="Pictures in the conversation" checked={prefs.p.pictures !== false} onchange={(v) => prefs.set({ pictures: v })} />
     </Row>
-    <Row label="Picture size" desc="How large a picture shows in the conversation; a click opens it whole." said={prefs.said.pictureSize}>
+    <Row label="Picture size" desc="The most room one picture takes in the conversation; never larger than its pixels." said={prefs.said.pictureSize}>
       <Segmented
         label="Picture size"
         options={[
