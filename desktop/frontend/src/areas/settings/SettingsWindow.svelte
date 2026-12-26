@@ -192,8 +192,8 @@
       // A search result: the row itself, once the section has loaded.
       setTimeout(() => {
         const want = label.toLowerCase();
-        const hit = [...el.querySelectorAll<HTMLElement>(".row-label, .caption, .item-name")].find((n) => n.textContent?.trim().toLowerCase().startsWith(want));
-        const row = hit?.closest<HTMLElement>(".row, .group, .item") ?? hit;
+        const hit = [...el.querySelectorAll<HTMLElement>(".row-label, .sub-label, .caption, .item-name")].find((n) => n.textContent?.trim().toLowerCase().startsWith(want));
+        const row = hit?.closest<HTMLElement>(".row, .sub, .group, .item") ?? hit;
         if (row) scrollTo(row, true);
         (row?.querySelector<HTMLElement>("button, input, [tabindex]") ?? row)?.focus({ preventScroll: true });
       }, 160);

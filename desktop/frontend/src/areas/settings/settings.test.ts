@@ -88,7 +88,7 @@ describe("prompt texts", () => {
     expect(stepOf(p("Choose a model to start."))).toBe("model");
     expect(stepOf(p("How much should Kyro ask you? (Shift+Tab changes it any time)"))).toBe("mode");
     // After the code is confirmed the server is named on the same step, never back on Connect.
-    expect(stepOf({ id: "p2", kind: "field" as const, fields: { label: "Signed in as Test User (member), 1 model. Name this server" } })).toBe("signin");
+    expect(stepOf({ id: "p2", kind: "field" as const, fields: { label: "Signed in as Test User (member), 1 model. Name this server" } as never })).toBe("signin");
   });
 
   it("reads an MCP server's sign-in box, its address joined back", () => {

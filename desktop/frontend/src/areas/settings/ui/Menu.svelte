@@ -27,6 +27,7 @@
     items,
     trigger,
     triggerClass = "btn icon",
+    triggerLabel,
     align = "end",
   }: {
     /** The button's accessible name ("More for github"). */
@@ -35,6 +36,8 @@
     /** The button's look (default: the more icon). */
     trigger?: Snippet;
     triggerClass?: string;
+    /** The button's accessible name when it shows a trigger (a select: "Compact when idle: After 10 min"). */
+    triggerLabel?: string;
     align?: "start" | "end";
   } = $props();
 
@@ -70,7 +73,7 @@
 <button
   type="button"
   class={triggerClass}
-  aria-label={trigger ? undefined : label}
+  aria-label={triggerLabel ?? (trigger ? undefined : label)}
   aria-haspopup="menu"
   aria-expanded={open}
   popovertarget={id}

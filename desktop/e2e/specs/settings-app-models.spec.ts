@@ -233,13 +233,13 @@ test("behaviour: compact when idle, format after edits, review plans, bench resu
   await waitSettings(app, (s) => s.bench_open_browser === !was);
   await settled(bench);
 
-  await sec.getByRole("button", { name: /^Compact when idle:/ }).click();
-  const seen = await drive(page, [
-    { title: /fills at least/i, pick: /^25%/ },
-    { title: /when nothing has happened/i, pick: /after 10 min/ },
-  ]);
-  expect(seen.length).toBeGreaterThan(0);
+  // Compact when idle: the design's two selects (after N min, from N% full); the engine's two boxes answered by the window.
+  await expect(sec.getByRole("button", { name: "Compact when idle: After 10 min" })).toBeVisible();
+  await sec.getByRole("button", { name: /^Only from: from 15% full/ }).click();
+  await page.getByRole("menuitemradio", { name: "from 25% full" }).click();
   await waitSettings(app, (s) => s.idle_compact_minutes === 10 && s.idle_compact_percent === 25);
+  await expect(sec.getByRole("button", { name: /^Only from: from 25% full/ })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await shot(app, "behaviour-engine-rows");
   // Nothing of these changes in the conversation.
   await page.keyboard.press("Escape");
