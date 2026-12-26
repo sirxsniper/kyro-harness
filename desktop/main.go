@@ -76,6 +76,12 @@ func main() {
 		Windows: application.WindowsOptions{WebviewUserDataPath: paths.WebView, AdditionalBrowserArgs: paths.BrowserArgs()},
 		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 	})
+	// Past New, this is the only Kyro Desktop of this home folder (a second
+	// one hands its arguments to the first and exits inside New): with
+	// --quit there is nothing to close.
+	if hasArg(os.Args[1:], "--quit") {
+		return
+	}
 	place := prefs.Window
 	opts := application.WebviewWindowOptions{
 		Name: "main", Title: "Kyro Desktop",
