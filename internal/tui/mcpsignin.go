@@ -25,8 +25,10 @@ type terminalPick string
 
 // mcpSignIn asks a server where to sign in to it and opens the page.
 func (m *model) mcpSignIn(name string) tea.Cmd {
-	if m.rc.cmd.res != nil {
-		return m.rc.cmd.res.refuse("Signing in to an MCP server is only done in the terminal.")
+	if r := m.rc.cmd.res; r != nil && !(r.desk && m.desk != nil) {
+		// A page is elsewhere; Kyro Desktop's window is on this computer,
+		// where the browser opens, as the terminal is.
+		return r.refuse("Signing in to an MCP server is only done in the terminal.")
 	}
 	if m.running {
 		return m.say("Wait for Kyro to finish first.", "warn")

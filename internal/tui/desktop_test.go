@@ -187,3 +187,27 @@ func TestDesktopKeepsPictures(t *testing.T) {
 		t.Fatalf("the picture's standing = %v", pic)
 	}
 }
+
+// Kyro Desktop's window is on this computer: the rows a page may not choose
+// because they act here (a browser page, the clipboard) are its to choose;
+// an editor that would hold a terminal and quitting stay off. A console
+// page keeps the terminal's rule.
+func TestDesktopPicksWhatActsOnThisComputer(t *testing.T) {
+	m, _ := deskModel(t)
+	open := pickItem{"Open the page again", "in your browser", terminalPick("open")}
+	edit := pickItem{"Open in notepad", "change anything; saved when you close it", "edit"}
+	quit := pickItem{"No, quit", "", "quit"}
+	if why := m.pickOffPage(open); why != "" {
+		t.Fatalf("the window may not open the page: %s", why)
+	}
+	if m.pickOffPage(edit) == "" || m.pickOffPage(quit) == "" {
+		t.Fatal("the window may choose the editor or quit")
+	}
+	if strings.Contains(m.pickOffPage(edit), "terminal") {
+		t.Fatalf("Kyro Desktop's words name the terminal: %s", m.pickOffPage(edit))
+	}
+	m.desk = nil
+	if m.pickOffPage(open) == "" {
+		t.Fatal("a console page may open the page on this computer")
+	}
+}
