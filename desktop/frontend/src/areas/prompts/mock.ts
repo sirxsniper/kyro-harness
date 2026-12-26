@@ -221,7 +221,7 @@ function questions(core: MockCore, word: string): boolean {
       const doc = core.add("document", { header: "Goal", text: goalMd });
       core.add("question", {
         header: "Goal", document: doc, allow_text: true, text_max: 4000, text_label: "Change them", placeholder: "say what to change",
-        text: "Are these the success criteria for this goal? Kyro runs each one on every verify. The goal is met only when all of them pass after the last change.",
+        text: "Are these the success criteria for this goal? Kyro runs each one on every check. The goal is met only when all of them pass after the last change.",
         options: [{ id: "o0", label: "Yes, these are right", description: "Kyro records them and the work starts", recommended: true }],
       });
       return true;
@@ -231,7 +231,7 @@ function questions(core: MockCore, word: string): boolean {
       core.add("question", {
         header: "Checks", document: doc, allow_text: true, text_max: 4000, text_label: "Keep them", placeholder: "say why",
         text: "Change the workflow's checks? Reason given: the e2e suite needs a running server.",
-        options: [{ id: "o0", label: "Change them", description: "verify runs the proposed list from now on" }],
+        options: [{ id: "o0", label: "Change them", description: "checks run the proposed list from now on" }],
       });
       return true;
     }

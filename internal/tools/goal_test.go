@@ -42,7 +42,7 @@ func TestAgreeAsksAndRecords(t *testing.T) {
 	if q.Show != "Goal: The tests pass\n\n1. `go test ./...`: the tests pass\n2. `go vet ./...`: vet is clean\n" {
 		t.Fatalf("shown: %q", q.Show)
 	}
-	want := "Are these the success criteria for this goal? Kyro runs each one on every verify. The goal is met only when all of them pass after the last change."
+	want := "Are these the success criteria for this goal? Kyro runs each one on every check. The goal is met only when all of them pass after the last change."
 	if q.Text != want || q.Header != "Goal" || strings.Join(q.Options, "|") != "Yes, these are right" || q.Details[0] != "Kyro records them and the work starts" || q.Recommended != 0 || q.Other != "Change them" {
 		t.Fatalf("the question: %+v", q)
 	}
