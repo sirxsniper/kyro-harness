@@ -210,11 +210,12 @@ func deskGoal(g *tools.Goal) map[string]any {
 }
 
 // deskSettingHidden are the /settings rows Kyro Desktop does not show:
-// terminal things (the screen's layout, theme, colours, status line,
-// pictures in the terminal) and Kyro Code's own updates. deskSettingOwn
-// are those the window has its own of (its prefs).
+// terminal things (the screen's layout, theme, colours, pictures in the
+// terminal) and Kyro Code's own updates. The status line's command is
+// shown: its first line is the window's status bar's right (status.hint).
+// deskSettingOwn are those the window has its own of (its prefs).
 var (
-	deskSettingHidden = map[string]bool{"screen": true, "theme": true, "colours": true, "statusline": true, "pictures": true, "updates": true}
+	deskSettingHidden = map[string]bool{"screen": true, "theme": true, "colours": true, "pictures": true, "updates": true}
 	deskSettingOwn    = map[string]bool{"motion": true, "thinking": true}
 )
 

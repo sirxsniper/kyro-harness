@@ -449,6 +449,7 @@ export interface StatusPart {
     gpu_mem_used?: number;
     gpu_mem_total?: number;
   };
+  /** Your status command's first line (Settings › Appearance › Status bar command): the status bar's right. */
   hint?: string;
 }
 

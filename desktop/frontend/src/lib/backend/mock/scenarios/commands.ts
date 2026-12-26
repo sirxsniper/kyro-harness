@@ -53,7 +53,7 @@ const settingsGroups = [
       { key: "screen", label: "Screen layout", value: "full window", desktop: "hidden" as const },
       { key: "theme", label: "Theme", value: "kyro", desktop: "hidden" as const },
       { key: "colours", label: "Colours", value: "auto", desktop: "hidden" as const },
-      { key: "statusline", label: "Status line", value: "off", desktop: "hidden" as const },
+      { key: "statusline", label: "Status line", value: "off" },
       { key: "pictures", label: "Pictures in the conversation", value: "auto", desktop: "hidden" as const },
       { key: "motion", label: "Motion", value: "full: the logo and Bypass move", desktop: "own" as const },
     ],
