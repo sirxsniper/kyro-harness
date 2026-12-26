@@ -147,7 +147,8 @@
   <div class="group" {@attach seen(() => (visible = true))}>
     <div class="caption-row">
       <h3 class="caption">Servers</h3>
-      <span class="meta">{engine.value("servers")}</span>
+      <!-- while the list is read again after a change, the caption counts the rows shown, never more than them -->
+      <span class="meta">{engine.stale.servers && engine.lists.servers ? `${servers.length} ${servers.length === 1 ? "server" : "servers"}` : engine.value("servers")}</span>
     </div>
     <div class="card">
       {#if !engine.lists.servers}
