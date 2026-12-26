@@ -78,11 +78,22 @@ function joinWrapped(lines: string[], width: number): string {
 }
 
 /** The folder a run's card names (tildified: "~\…\bench\runs\<run>"), as
- * a full path when it is the run the desktop part has. */
+ * a full path: the run the desktop part has, or an earlier one in the same
+ * runs folder (each run is a folder of its own there). */
 export function benchFolder(shown: string, known?: string): string {
   if (!known) return shown;
-  const tail = (p: string) => p.split(/[\\/]/).filter(Boolean).slice(-1)[0] ?? "";
-  return tail(shown) === tail(known) ? known : shown;
+  const parts = (p: string) => p.split(/[\\/]/).filter(Boolean);
+  const sp = parts(shown);
+  const kp = parts(known);
+  if (sp.at(-1) === kp.at(-1)) return known;
+  const run = sp.at(-1);
+  const last = kp.at(-1);
+  if (run && last && sp.length >= 2 && kp.length >= 2 && sp.at(-2) === kp.at(-2)) {
+    const trimmed = known.replace(/[\\/]+$/, "");
+    const sep = known.includes("\\") ? "\\" : "/";
+    return trimmed.slice(0, trimmed.length - last.length).replace(/[\\/]+$/, "") + sep + run;
+  }
+  return shown;
 }
 
 /** A file the card's "Try it" or "Report" names in the run's folder

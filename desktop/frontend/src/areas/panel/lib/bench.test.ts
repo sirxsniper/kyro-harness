@@ -57,8 +57,12 @@ describe("bench result card", () => {
     expect(parseBenchCard("BENCH is a word")).toBeUndefined();
   });
 
-  it("names the run's folder in full when it is the known run", () => {
+  it("names the run's folder in full: the known run, or an earlier one in the same runs folder", () => {
     expect(benchFolder("~\\home\\bench\\runs\\2026-run", "C:\\Users\\x\\home\\bench\\runs\\2026-run")).toBe("C:\\Users\\x\\home\\bench\\runs\\2026-run");
-    expect(benchFolder("~\\home\\bench\\runs\\older", "C:\\Users\\x\\home\\bench\\runs\\2026-run")).toBe("~\\home\\bench\\runs\\older");
+    expect(benchFolder("~\\home\\bench\\runs\\older", "C:\\Users\\x\\home\\bench\\runs\\2026-run")).toBe("C:\\Users\\x\\home\\bench\\runs\\older");
+    expect(benchFolder("~/bench/runs/older", "/home/x/bench/runs/2026-run")).toBe("/home/x/bench/runs/older");
+    // not a run folder beside the known one: left as the card says it
+    expect(benchFolder("~\\elsewhere\\older", "C:\\Users\\x\\home\\bench\\runs\\2026-run")).toBe("~\\elsewhere\\older");
+    expect(benchFolder("~\\home\\bench\\runs\\older")).toBe("~\\home\\bench\\runs\\older");
   });
 });
