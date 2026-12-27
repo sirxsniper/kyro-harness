@@ -3086,6 +3086,10 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
 			return nil
 		}
+		// The call's row says what it asks about while its card waits: the
+		// arguments' updates come at most every 150 ms while they stream,
+		// so the last one (with the file's name) may never have been said.
+		ui.Event(Event{Kind: EvToolArgs, Tool: name, CallID: tc.ID, Summary: summary, Size: len(tc.Function.Arguments), Sub: a.sub})
 		a.perm.RLock()
 		remember, rememberLabel := a.checker.Remember(name, args)
 		a.perm.RUnlock()
