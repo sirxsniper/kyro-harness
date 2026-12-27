@@ -1,4 +1,4 @@
-Kyro Desktop 0.1.2 says truly where your sign-in and your keys are kept, and the server's row in Settings reads cleanly at any width.
+Kyro Desktop 0.1.2 says truly where your sign-in and your keys are kept, the server's row in Settings reads cleanly at any width, and remote control has been tested from the console's web page, with what that found fixed.
 
 ## Where things are kept
 
@@ -19,7 +19,26 @@ Some sentences in the window said more than the code does. They now say what it 
 
 ## Remote control
 
-Placeholder: the remote-control changes go here.
+Until now remote control was only tested from the app's side. For this release a session was watched from the console's web page, end to end: the real app, and a real Kyro console running on the test PC with test accounts and its test model (never the real console or a real account).
+
+What was checked, and works:
+
+- Signing in to the console with the code, then turning remote control on for a session.
+- The page shows the conversation so far, and a new reply as it is written, with tool rows and their results and permission cards.
+- The window says "1 watching" while the page is open, and "0 watching" when it closes.
+- From the page: send a message, answer a permission card with yes, or with no and a reason (the model is told the reason), answer a question, change the mode, run a command such as /help, and stop a turn. Commands a page may not run (copy, keys, worktree, quit, remote control) are not offered there, and Kyro refuses them if one is sent.
+- Another account and a browser that is not signed in cannot see or use the session.
+- End on the page, and turning remote control off in the window, both end the page's view cleanly.
+- When Kyro Desktop quits, the page says remote control ended. When you open the session again and turn remote control on, the same page comes back to life by itself.
+- The page at phone width: everything fits, nothing scrolls sideways.
+
+What was wrong, and is fixed:
+
+- When remote control was ended from the page (End), by a sign-out or by the console, the window turned it off without a word. Now the conversation says why, and Settings › Remote control shows "Off" with the reason until you turn it on again.
+- While a permission card waited, the page's row for writing a file said "Writing Write". Now it names the file.
+- After Stop from the page, a "Stopping…" line stayed on the page for a minute under a turn that had already stopped. It is gone.
+- Kyro Desktop now tells the console that it is Kyro Desktop. With the console's matching update, the page says "in Kyro Desktop" where it said "in the terminal" (for example "Remote control ended in Kyro Desktop."), and it shows "Writing a file" instead of the tool's name until the file's name is known.
+- Settings › Remote control's list of what a page can do was wrong in two places. It said a page cannot run help: it can, but it cannot run keys. It said "It never loads a model": a page can choose a model that is not loaded, and it asks first. It now says "It never loads a model unasked."
 
 ## Updating from 0.1.1
 
@@ -50,3 +69,4 @@ To remove it, use Settings › Apps › Installed apps › Kyro Desktop › Unin
 - Taking back a queued message takes back all of them, not only the newest.
 - A model server that refuses every request that offers tools gets an error on each turn; Kyro does not yet try again without tools.
 - The Anthropic API is used directly only at api.anthropic.com; any other address is spoken to as an OpenAI-compatible server.
+- When you approve Kyro Desktop's sign-in on the console's page, the page still calls it "Kyro Code on <your PC>, Kyro Desktop on Windows 11" and says you can go back to Kyro Code.
