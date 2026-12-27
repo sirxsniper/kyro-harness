@@ -70,6 +70,11 @@ type Hello struct {
 	Folder     string `json:"folder,omitempty"`
 	Host       string `json:"host,omitempty"`
 	Version    string `json:"kyro_version,omitempty"`
+	// App is the program sharing the session, as its window says it:
+	// "Kyro Code" or "Kyro Desktop" (product.Name()), so a page names it
+	// and never says "the terminal" of a desktop window. A console that
+	// does not know it leaves it.
+	App string `json:"app,omitempty"`
 }
 
 // FileRef is a file a page uploaded, as a command names it.

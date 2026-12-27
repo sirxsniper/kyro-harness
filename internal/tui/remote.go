@@ -257,7 +257,7 @@ func (m *model) rcStart() tea.Cmd {
 	}
 	cfg := remote.Config{
 		Base:      p.BaseURL,
-		Hello:     remote.Hello{Session: id, Title: m.rcTitle(), Folder: folder, Host: host, Version: m.o.Version},
+		Hello:     remote.Hello{Session: id, Title: m.rcTitle(), Folder: folder, Host: host, Version: m.o.Version, App: product.Name()},
 		Tokens:    rcTokens{s: s, base: p.BaseURL},
 		Transport: provider.Transport(),
 		UserAgent: provider.UserAgent(version.Version, runtime.GOOS),

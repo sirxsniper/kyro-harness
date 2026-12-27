@@ -34,7 +34,7 @@ type run struct {
 func start(t *testing.T, c *remotetest.Console, m *remote.Mirror, tok *remotetest.Tokens) *run {
 	t.Helper()
 	r := &run{m: m, tok: tok, uploads: filepath.Join(t.TempDir(), ".kyro", "uploads")}
-	r.l = remote.Start(remote.Config{Base: c.Base() + "/v1", Hello: remote.Hello{Session: "kyro-test-session-1", Title: "Fix the retry", Folder: "/src/app", Host: "Test-PC", Version: "0.1.66"},
+	r.l = remote.Start(remote.Config{Base: c.Base() + "/v1", Hello: remote.Hello{Session: "kyro-test-session-1", Title: "Fix the retry", Folder: "/src/app", Host: "Test-PC", Version: "0.1.66", App: "Kyro Desktop"},
 		Tokens: tok, UserAgent: "KyroHarness/test", Mirror: m, Dir: t.TempDir(), Uploads: r.uploads,
 		Deliver: func(cmd remote.Command) {
 			r.mu.Lock()
@@ -96,7 +96,7 @@ func TestLinkSnapshotThenEvents(t *testing.T) {
 		t.Fatalf("handshake headers: %v", h)
 	}
 	hello := c.Hellos()[0]
-	if hello["session"] != "kyro-test-session-1" || hello["title"] != "Fix the retry" || hello["kyro_version"] != "0.1.66" || hello["resume_from"].(float64) != 0 {
+	if hello["session"] != "kyro-test-session-1" || hello["title"] != "Fix the retry" || hello["kyro_version"] != "0.1.66" || hello["app"] != "Kyro Desktop" || hello["resume_from"].(float64) != 0 {
 		t.Fatalf("hello: %v", hello)
 	}
 	s := r.waitStatus(t, "connected", func(s remote.Status) bool { return s.State == remote.Connected })

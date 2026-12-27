@@ -408,7 +408,7 @@ func (l *Link) serve(ctx context.Context, conn *Conn) outcome {
 	start := time.Now()
 	acked := l.ackedSeq()
 	if err := l.write(conn, Hello{Session: l.cfg.Hello.Session, ResumeFrom: acked, Title: l.cfg.Hello.Title, Folder: l.cfg.Hello.Folder,
-		Host: l.cfg.Hello.Host, Version: l.cfg.Hello.Version}, "hello"); err != nil {
+		Host: l.cfg.Hello.Host, Version: l.cfg.Hello.Version, App: l.cfg.Hello.App}, "hello"); err != nil {
 		return outcome{why: "the connection dropped"}
 	}
 	// The first frame is ready.
