@@ -22,7 +22,7 @@ import (
 
 func (m *model) say(text string, level string) tea.Cmd {
 	m.rcNotice(text, level, nil)
-	if r := m.rc.cmd.res; r != nil {
+	if r := m.rc.cmd.res; r != nil && !m.deskQuiet(text) {
 		r.said(text, level) // a page's command: the line goes with its result
 	}
 	m.rc.cover++

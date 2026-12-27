@@ -334,7 +334,9 @@ them (a console page's are refused). A refusal is `status: refused`,
 ### 6.2 The `desktop` state part
 
 `conversation` (its log: changes with `/new`, `/resume`, `/fork`) · `remote`
-{state, url, viewers, why} (remote control to the console, while on) ·
+{state, url, viewers, why} (remote control to the console, while on; after
+the console, a page's End or a sign-out ended it, {state: "ended", why}
+until it is turned on again, so Settings says why it is off) ·
 `git` {branch, dirty (-1 not known yet)} (read while the window shows the
 session, after each turn and as tools change files) · `changed` [{path,
 added, removed, binary}] (every file this conversation changed, newest

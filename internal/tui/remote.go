@@ -461,6 +461,14 @@ func (m *model) rcOnStatus(s remote.Status) tea.Cmd {
 			}
 			return tea.Batch(m.rcSay(why, level), m.hlEnd(why, s.EndedBy, exit))
 		}
+		if m.desk != nil {
+			// Kyro Desktop's window draws the conversation's items, never
+			// the terminal's lines: why it ended is a notice there (the
+			// switch in Settings says it too, deskPart), or the window
+			// lost remote control without a word when the page's End, a
+			// sign-out or the console ended it.
+			return m.say(why, level)
+		}
 		return m.rcSay(why, level)
 	}
 	return nil

@@ -743,12 +743,20 @@ func (m *model) rcDropUnread(ids *[]string, n int) {
 	}
 }
 
+// deskQuiet reports a line Kyro Desktop keeps out of the conversation and
+// out of a page's command results: "Stopping…", which its activity strip
+// says while the turn stops; the turn's end says Stopped. (A page watching
+// the session kept it a minute as its Stop's answer, after the turn had
+// stopped: in Kyro Code the notice is in the conversation and goes with
+// the turn's end.)
+func (m *model) deskQuiet(text string) bool {
+	return text == "Stopping…" && m.desk != nil
+}
+
 // rcNotice mirrors a line the screen says, with the fields of a line that
 // says what to do apart (sayHint: hint, code, action; nil for none).
 func (m *model) rcNotice(text, level string, extra map[string]any) {
-	if text == "Stopping…" && m.desk != nil {
-		// Kyro Desktop's activity strip says it while the turn stops; the
-		// conversation keeps only the "Stopped." that follows.
+	if m.deskQuiet(text) {
 		return
 	}
 	text = product.Say(text) // Kyro Desktop's words in its window

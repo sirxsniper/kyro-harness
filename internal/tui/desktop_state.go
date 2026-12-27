@@ -246,6 +246,11 @@ func (m *model) deskPart() map[string]any {
 			r["why"] = s.Why
 		}
 		p["remote"] = r
+	} else if s := m.rc.status; s.State == remote.Ended && s.Why != "" {
+		// Ended by the console, the page or a sign-out, not by the user's
+		// own switch: Settings says why it is off, until it is turned on
+		// again.
+		p["remote"] = map[string]any{"state": s.State, "why": s.Why}
 	}
 	if m.git.branch != "" {
 		p["git"] = map[string]any{"branch": m.git.branch, "dirty": m.git.dirty}
