@@ -9,6 +9,8 @@
   import Modal from "../ui/Modal.svelte";
   import Icon from "../ui/Icon.svelte";
   import { readMcpSignIn } from "./text";
+  import { settings } from "../ctx.svelte";
+  import { mcpSignInKept } from "../../../lib/ui/kept";
 
   let {
     title,
@@ -19,6 +21,8 @@
   }: { title: string; options: PromptOption[]; backend: Backend; onpick: (o: PromptOption) => void; ondismiss: () => void } = $props();
 
   const box = $derived(readMcpSignIn(title));
+  // Where the sign-in is kept: where the keys go (lib/ui/kept.ts).
+  const kept = mcpSignInKept(settings()?.app);
   const again = $derived(findOption(options, "Open the page again"));
   const copyOpt = $derived(findOption(options, "Copy the address"));
   const paste = $derived(findOption(options, "Paste the address"));
@@ -49,6 +53,7 @@
     <span>Waiting for you to sign in</span>
   </p>
   <div class="bar" aria-hidden="true"><span></span></div>
+  <p class="kept">{kept}</p>
   {#snippet buttons()}
     {#if stop}<button type="button" class="btn" onclick={() => onpick(stop)}>Stop</button>{/if}
     {#if paste}<button type="button" class="btn" onclick={() => onpick(paste)}>Paste the address…</button>{/if}
@@ -88,6 +93,12 @@
     gap: 8px;
     font: 500 13px/18px var(--k-font);
     color: var(--k-text2);
+  }
+  .kept {
+    margin: 0;
+    font: 400 12.5px/18px var(--k-font);
+    color: var(--k-text3);
+    overflow-wrap: anywhere;
   }
   .bar {
     height: 4px;

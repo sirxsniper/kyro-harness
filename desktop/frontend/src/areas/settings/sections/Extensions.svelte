@@ -439,7 +439,7 @@
             <label class="field-label">Environment, one NAME=value a line<textarea class="input mono area" rows="2" bind:value={f.env} placeholder={"API_KEY=${MY_KEY}"}></textarea></label>
           {/if}
           <Check bind:checked={f.share}><span>Share with the project</span><span class="row-desc">Saved in .kyro/settings.json for everyone</span></Check>
-          <p class="row-desc">Keys stay out of the file: <code>{"${NAME}"}</code> reads one from the environment; Kyro offers that for a key written out here.</p>
+          <p class="row-desc"><code>{"${NAME}"}</code> reads a key from the environment. A key written out here is saved in the settings file as it is, unless you take the <code>{"${NAME}"}</code> Kyro offers in its place.</p>
           {#if formErr}<p class="row-note bad" role="alert">{formErr}</p>{/if}
           <div class="dlg-buttons">
             <button type="button" class="btn" onclick={() => (adding = false)}>Cancel</button>

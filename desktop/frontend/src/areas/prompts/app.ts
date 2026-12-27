@@ -5,13 +5,15 @@
 // either the area keeps its own toasts and dialogs and the backend is the
 // app's (lib/backend).
 
-import type { Backend, Level } from "../../lib/contract";
+import type { AppInfo, Backend, Level } from "../../lib/contract";
 import { backend as appBackend } from "../../lib/backend";
 import type { Session, Sessions } from "../../lib/session/store.svelte";
 
 /** What the area uses of the shell's App (a structural subset of it). */
 export interface ShellApp {
   backend: Backend;
+  /** The app (its folder: where the sign-ins are kept), once booted. */
+  info?: AppInfo;
   sessions: Sessions;
   /** Shows a session in the conversation view. */
   show(id: string): void;

@@ -17,6 +17,7 @@
   import { seen } from "../ui/seen";
   import { agentsValue, capital, modelFacts, rowValue } from "../ui/words";
   import { contextSize } from "../../../lib/ui/context";
+  import { secretsKept } from "../../../lib/ui/kept";
 
   const ctx = settings();
   const { engine, app, backend } = ctx;
@@ -76,7 +77,8 @@
       }),
   );
 
-  const keyStore = $derived(app.platform === "windows" ? "Windows Credential Manager" : app.platform === "darwin" ? "the Keychain" : "the Secret Service");
+  // Where the keys and the Kyro account sign-ins really are (lib/ui/kept.ts).
+  const kept = $derived(secretsKept(app));
 
   const status = $derived(engine.session?.status);
   const modelOption = $derived.by(() => {
@@ -217,7 +219,7 @@
           <Icon name="plus" size={14} />Add a server
         </button>
         <span class="hint">
-          Keys and sign-ins live in {keyStore}, never in a settings file.
+          {kept}
           {#if checkedAt}Checked {new Date(checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} ·{/if}
           <button type="button" class="link" disabled={pinging} onclick={ping}>{pinging ? "Checking…" : checkedAt ? "Check again" : "Check the servers"}</button>
         </span>

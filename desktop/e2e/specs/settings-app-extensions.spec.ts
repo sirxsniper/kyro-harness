@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { test, expect, type App } from "../lib/fixtures.ts";
 import { until } from "../lib/env.ts";
-import { openSettings, readJSON, section, shot, stub, stubCalls, waitSettings } from "./settings-lib.ts";
+import { keysFile, openSettings, readJSON, section, shot, stub, stubCalls, waitSettings } from "./settings-lib.ts";
 
 /** A minimal MCP server over stdio (newline-delimited JSON-RPC): one tool, echo. */
 const mcpServer = `
@@ -305,6 +305,8 @@ test("MCP sign-in: a server at an address that needs one, signed in from Setting
     expect(at, text).toBeGreaterThan(0);
     const address = text.slice(at).split(/\n\s*\n/)[0].replace(/\s+/g, "");
     await expect(page.getByRole("dialog").filter({ hasText: "Sign in to the MCP server kd-web" })).toBeVisible();
+    // It says where the sign-in goes: where this home keeps its keys (a throwaway home: its keys.json, never Credential Manager).
+    await expect(page.getByRole("dialog").filter({ hasText: "Sign in to the MCP server kd-web" })).toContainText(`Its sign-in is kept in ${keysFile(app)}, never in a settings file.`);
     await shot(app, "extensions-mcp-sign-in-box");
     const r = await fetch(address, { redirect: "manual" });
     expect(r.status).toBe(302);
@@ -315,6 +317,8 @@ test("MCP sign-in: a server at an address that needs one, signed in from Setting
     await expect(item).toContainText(/1 tool/, { timeout: 30_000 });
     await expect(item).toContainText(/signed in/);
     expect(mcp.log).toContain("POST /token");
+    // ...and it is there, not in a settings file.
+    expect(Object.keys(readJSON<Record<string, string>>(keysFile(app)) ?? {}).some((k) => k.startsWith("mcp:")), "an mcp: entry in keys.json").toBe(true);
     await shot(app, "extensions-mcp-signed-in");
 
     // Sign out: the sign-in forgotten, the server asks again.

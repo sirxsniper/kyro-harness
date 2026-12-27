@@ -8,7 +8,8 @@
   import Icon from "../Icon.svelte";
   import Modal from "./Modal.svelte";
   import type { Answer, Gate } from "../held.svelte";
-  import { promptsBackend } from "../app";
+  import { promptsBackend, shell } from "../app";
+  import { mcpSignInKept, signInKept } from "../../../lib/ui/kept";
   import { signInParts } from "../logic";
   import { toast } from "../toasts.svelte";
 
@@ -22,6 +23,9 @@
   const pasteRow = $derived(row(/^paste the address/i));
   const stopRow = $derived(row(/^stop/i));
   const address = $derived(parts.direct || parts.address);
+  // Where the sign-in is kept: a Kyro account's in a file in the app's
+  // signin folder, an MCP server's where the keys go (lib/ui/kept.ts).
+  const kept = $derived(parts.kind === "mcp" ? mcpSignInKept(shell()?.info) : signInKept(shell()?.info));
 
   function pick(id: string | undefined) {
     if (!id || pending || gate.settling()) return;
@@ -75,8 +79,8 @@
           <span class="small">Only if the page could not reach Kyro</span>
         </div>
       {/if}
-      <p class="small">Its sign-in is kept in Windows Credential Manager, never in a settings file.</p>
     {/if}
+    <p class="small">{kept}</p>
   </div>
   {#if error}<div class="kdp-error" role="alert">{error}</div>{/if}
   <div class="kdp-buttons">
@@ -125,6 +129,7 @@
     font-size: 12.5px !important;
     line-height: 18px !important;
     color: var(--text-3) !important;
+    overflow-wrap: anywhere;
   }
   .wait {
     display: flex;

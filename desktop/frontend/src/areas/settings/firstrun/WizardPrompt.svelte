@@ -5,6 +5,7 @@
   // Each answer is the engine's own (answer with the option's id or text).
   import { untrack } from "svelte";
   import type { Backend, Item, PromptOption } from "../../../lib/contract";
+  import type { Place } from "../../../lib/ui/kept";
   import Icon from "../ui/Icon.svelte";
   import Tile from "../ui/Tile.svelte";
   import SignInBox from "../prompts/SignInBox.svelte";
@@ -13,7 +14,8 @@
   import { choiceIcon } from "./steps";
 
   type Answer = { option_id?: string; action?: string; text?: string; dismiss?: boolean };
-  let { item, backend, onanswer }: { item: Item; backend: Backend; onanswer: (a: Answer) => void } = $props();
+  // place: the app's folder, for where a sign-in is kept.
+  let { item, backend, onanswer, place }: { item: Item; backend: Backend; onanswer: (a: Answer) => void; place?: Place } = $props();
 
   type F = {
     title?: string;
@@ -103,7 +105,7 @@
   {#if done}<p class="done"><Icon name="check" size={16} />{done.line}</p>{/if}
   <h2 class="h">{title}</h2>
   {#if kind === "signin"}
-    <SignInBox title={f.title ?? ""} {backend} />
+    <SignInBox title={f.title ?? ""} {backend} {place} />
     <div class="nav">
       {#if stop}<button type="button" class="btn" onclick={() => go(stop.id)}>Stop</button>{/if}
       {#if again}<button type="button" class="btn" onclick={() => go(again.id)}><Icon name="external" size={14} />Open the page again</button>{/if}
@@ -206,7 +208,7 @@
           autofocus />
       </label>
       {#if f.hint}<p class="note"><Icon name="info" size={14} />{f.hint}</p>{/if}
-      {#if f.mask}<p class="note"><Icon name="lock" size={14} />A key from the environment is never sent to a host off your network without asking.</p>{/if}
+      {#if f.mask}<p class="note"><Icon name="lock" size={14} />A key read from an environment variable is never saved, and never sent over plain http to a server off your local network.</p>{/if}
       <div class="nav">
         <button type="button" class="btn" onclick={() => onanswer({ dismiss: true })}>Back</button>
         <button type="submit" class="btn primary">Continue</button>

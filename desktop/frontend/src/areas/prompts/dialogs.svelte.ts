@@ -109,7 +109,7 @@ export const asks = {
   removeServer: (name: string, inUse: boolean) =>
     confirmDialog({
       title: `Remove ${name}?`,
-      body: `${inUse ? "It holds the model in use. " : ""}Its sign-in ends on the console too, and its key is deleted from this computer.`,
+      body: `${inUse ? "It holds the model in use. " : ""}Its Kyro account sign-in, if it has one, ends on the console too, and its key is deleted from this computer unless another server uses it.`,
       buttons: [
         { label: "Keep it", value: "keep" },
         { label: "Remove it", value: "go", style: "danger" },

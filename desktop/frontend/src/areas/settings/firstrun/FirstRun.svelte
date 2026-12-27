@@ -395,7 +395,7 @@
             </div>
           {:else if prompt && !trust}
             {#key prompt.id}
-              <WizardPrompt item={prompt} {backend} onanswer={(a) => answer(prompt, a)} />
+              <WizardPrompt item={prompt} {backend} place={app} onanswer={(a) => answer(prompt, a)} />
             {/key}
           {:else if !trust}
             <div class="wait">

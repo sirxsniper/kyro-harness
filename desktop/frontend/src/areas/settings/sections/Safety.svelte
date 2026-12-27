@@ -423,7 +423,7 @@
   <div class="group">
     <h3 class="caption">Kept safe</h3>
     <div class="card">
-      {#each [["key", "Secrets", "Passwords and keys you type or paste become $KYRO_SECRET_1… before anything sees them; each use asks first; forgotten when the session closes."], ["history", "Snapshots", "Every turn is saved with git so Undo and Rewind can restore files; not in your home folder, a disk's top or folders over 30,000 files."], ["book", "Kyro's own files", "KYRO.md and .kyro/ are yours: changes are asked every time; deleting one is refused."]] as [icon, name, text] (name)}
+      {#each [["key", "Secrets", "Passwords and keys you type or paste become $KYRO_SECRET_1… before anything sees them; each use asks first (not in Bypass); kept in memory only, forgotten when the session closes."], ["history", "Snapshots", "Every turn is saved with git so Undo and Rewind can restore files; not in your home folder, a disk's top or folders over 30,000 files."], ["book", "Kyro's own files", "KYRO.md and .kyro/ are yours: changes are asked every time; deleting one is refused."]] as [icon, name, text] (name)}
         <div class="item">
           <span class="item-icon" aria-hidden="true"><Icon name={icon === "history" ? "refresh" : (icon as IconName)} /></span>
           <div class="item-main"><span class="item-name">{name}</span><span class="item-sub">{text}</span></div>

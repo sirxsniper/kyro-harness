@@ -5,7 +5,7 @@ This policy covers the two programs built from this repository:
 - **Kyro Code**, the terminal app (`kyro`), on macOS, Linux and Windows.
 - **Kyro Desktop**, the Windows app, installed (`KyroDesktop-Setup-x64.exe`) or portable (`KyroDesktop-x64.exe`).
 
-Last changed 26 December 2026. Changes to this page are in the repository's history.
+Last changed 27 December 2026. Changes to this page are in the repository's history.
 
 ## In short
 
@@ -70,7 +70,7 @@ The `screenshot` and `browser` tools open pages in a headless browser on your co
 - **Where:** the Kyro console you sign in to (for example `https://kyro.skynest.uk`, run by the project's author), at the sign-in addresses it publishes (`/.well-known/oauth-authorization-server`).
 - **What:** a standard device sign-in (OAuth 2.0); after it, the access token with each request to that console, and refreshes of that token.
 - **When:** only after you pick **Sign in with your Kyro account**, `kyro login`, or the sign-in in Kyro Desktop's first run or settings. An API key needs no sign-in.
-- **Turn it off:** `kyro logout`, or Sign out under Servers and keys. The tokens are kept in the `signin` folder of the app's own folder until then.
+- **Turn it off:** `kyro logout`, or Sign out under Servers and keys. Until then the tokens are kept in a file for that console in the `signin` folder of the app's own folder (`~/.kyro/signin`, `%APPDATA%\Kyro Desktop\signin`), never in the system key store.
 
 ### Remote control (only while you turn it on)
 
@@ -78,10 +78,11 @@ The `screenshot` and `browser` tools open pages in a headless browser on your co
 - **What:** what the session shows on screen from the moment you turn it on: your messages and their files, the replies, tool calls and their output, the status bar. Passwords and keys you typed or pasted are sent as their `$NAME`, never their value. Files you send from the page pass through the console, which keeps them in memory only until the remote ends, and are saved on your computer (other than pictures and small texts, in the project's `.kyro/uploads/`).
 - **When:** only after `/remote-control`, `kyro --rc`, or Settings › Remote control in Kyro Desktop. It never starts by itself.
 - **Turn it off:** `/remote-control off`, **End** on the page, signing out, or quitting the session. See [remote-control.md](remote-control.md).
+- **What stays on your computer:** the page's address, saved with the conversation, so it opens the same page again. The link has no key of its own: it uses your Kyro account sign-in.
 
 ### Extensions you add
 
-MCP servers, plugins and hooks reach only the servers, repositories and commands you add. `kyro plugin add` and `update` fetch the plugin's git repository; `kyro mcp login` signs in to that MCP server. Kyro adds none of these by itself.
+MCP servers, plugins and hooks reach only the servers, repositories and commands you add. `kyro plugin add` and `update` fetch the plugin's git repository; `kyro mcp login` signs in to that MCP server, and its sign-in is kept where the keys are (below). A key you write out in an MCP server's settings is saved in that settings file as it is, unless you take the `${NAME}` Kyro offers in its place, which reads it from your environment. Kyro adds none of these by itself.
 
 ### Commands the model runs
 
@@ -95,16 +96,20 @@ The model can run commands and programs for your task, and they may use the netw
 
 ## What stays on your computer
 
-**Kyro Code** keeps everything in `~/.kyro` (or the folder `KYRO_HOME` names): settings, sessions, memory, undo snapshots, sign-in tokens (`signin/`), logs, and `update.json`. API keys are in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager), or in `~/.kyro/keys.json`, readable only by you, where there is no store. A project's own plans, rules and uploads are in its `.kyro` folder.
+**Kyro Code** keeps everything in `~/.kyro` (or the folder `KYRO_HOME` names): settings, sessions, memory, undo snapshots, Kyro account sign-ins (a file for each console in `signin/`), logs, and `update.json`. API keys, the Exa key and MCP sign-ins are in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager); they go in `keys.json` in that folder where there is no store, where it refuses a key, and on Windows for a folder that `KYRO_HOME` puts anywhere but `~/.kyro`. A key read from an environment variable is never saved. A project's own plans, rules and uploads are in its `.kyro` folder.
 
-**Kyro Desktop** keeps everything in `%APPDATA%\Kyro Desktop` (sessions, settings, sign-ins, memory, logs, downloaded updates), with the window's web data in `%LOCALAPPDATA%\Kyro Desktop\WebView2`. API keys are in Windows Credential Manager, under names that start with `Kyro Desktop/`. The portable app keeps all of it in the `Kyro Desktop Data` folder beside itself, except API keys, which it also keeps in Windows Credential Manager.
+On macOS and Linux, Kyro makes its sign-in files and `keys.json` readable only by you. On Windows it sets no permissions of its own: they take the folder's, and `~/.kyro`, in your own profile, is closed to other accounts on the computer (not to its administrators). A `KYRO_HOME` elsewhere is as open as that folder.
+
+**Kyro Desktop** keeps everything in `%APPDATA%\Kyro Desktop` (sessions, settings, memory, logs, downloaded updates, and Kyro account sign-ins, a file for each console in `signin\`), with the window's web data in `%LOCALAPPDATA%\Kyro Desktop\WebView2`. API keys, the Exa key and MCP sign-ins are in Windows Credential Manager, under names that start with `Kyro Desktop/` (a key it refuses goes in `keys.json` in `%APPDATA%\Kyro Desktop`). Both folders are in your own profile: other accounts on the computer cannot open them (its administrators can).
+
+The portable app keeps all of it in the `Kyro Desktop Data` folder beside itself, its keys and MCP sign-ins too (in `keys.json` there), never in Windows Credential Manager. Anyone who can open that folder can read them, so put the portable app in a folder only you can open.
 
 Kyro Desktop looks in Kyro Code's folder only to offer, and on your yes run, the import of your Kyro Code settings, and never changes it.
 
 ## Removing the apps and your data
 
 - **Kyro Code:** `kyro uninstall` asks whether to remove the program only, or everything: the program, settings, sessions, memory and keys.
-- **Kyro Desktop:** Settings › Apps › Installed apps › Kyro Desktop › Uninstall. It removes the program, its shortcuts and its registry entries, and asks whether to delete `%APPDATA%\Kyro Desktop` and `%LOCALAPPDATA%\Kyro Desktop` as well. Keys you saved stay in Windows Credential Manager until you remove them there. For the portable app, delete the program and its `Kyro Desktop Data` folder; its keys too stay in Windows Credential Manager until you remove them there.
+- **Kyro Desktop:** Settings › Apps › Installed apps › Kyro Desktop › Uninstall. It removes the program, its shortcuts and its registry entries, and asks whether to delete `%APPDATA%\Kyro Desktop` (your Kyro account sign-ins with it) and `%LOCALAPPDATA%\Kyro Desktop` as well. Keys and MCP sign-ins in Windows Credential Manager stay there until you remove them there (Control Panel › Credential Manager › Windows Credentials, the entries that start with `Kyro Desktop/`). For the portable app, delete the program and its `Kyro Desktop Data` folder: its keys and sign-ins go with the folder.
 
 ## Contact
 

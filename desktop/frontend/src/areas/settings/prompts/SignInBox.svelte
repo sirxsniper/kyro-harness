@@ -5,8 +5,10 @@
   import type { Backend } from "../../../lib/contract";
   import Icon from "../ui/Icon.svelte";
   import { readSignIn } from "./text";
+  import { signInKept, type Place } from "../../../lib/ui/kept";
 
-  let { title, backend }: { title: string; backend: Backend } = $props();
+  // place: the app's folder, to say where the sign-in is kept (lib/ui/kept.ts).
+  let { title, backend, place }: { title: string; backend: Backend; place?: Place } = $props();
   const box = $derived(readSignIn(title));
   let copied = $state(false);
 
@@ -30,6 +32,7 @@
   <span>Waiting for you to confirm{box.left ? ` · the code works for ${box.left}` : ""}</span>
 </p>
 <div class="bar" aria-hidden="true"><span></span></div>
+<p class="kept">{signInKept(place)}</p>
 
 <style>
   .code {
@@ -65,6 +68,12 @@
     gap: 8px;
     font: 500 13px/18px var(--k-font);
     color: var(--k-text2);
+  }
+  .kept {
+    margin: 0;
+    font: 400 12.5px/18px var(--k-font);
+    color: var(--k-text3);
+    overflow-wrap: anywhere;
   }
   .bar {
     height: 4px;

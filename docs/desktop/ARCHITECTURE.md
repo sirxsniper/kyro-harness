@@ -273,7 +273,8 @@ Targets the next phases keep (PLAN.md, d, says how they are measured):
 | Name in every user-visible string | Kyro Code | Kyro Desktop |
 | The model's first line | "You are Kyro, a coding agent in the user's terminal" | "… in the Kyro Desktop app on the user's computer" |
 | Home folder | `~/.kyro` (`$KYRO_HOME`) | `%APPDATA%\Kyro Desktop` (`$KYRO_DESKTOP_HOME`); Linux later `~/.config/kyro-desktop` |
-| Keys and sign-ins | Credential Manager `kyro-harness:<name>` (for `~/.kyro`; keys.json for another `KYRO_HOME`) | Credential Manager `Kyro Desktop/<name>` for `%APPDATA%\Kyro Desktop` (keys.json for another `KYRO_DESKTOP_HOME`); Keychain/Secret Service `kyro-desktop` |
+| Keys (servers' API keys, Exa's) and MCP sign-ins | Credential Manager `kyro-harness:<name>` (for `~/.kyro`; keys.json for another `KYRO_HOME`) | Credential Manager `Kyro Desktop/<name>` for `%APPDATA%\Kyro Desktop` (keys.json for another `KYRO_DESKTOP_HOME`, the portable app's `Kyro Desktop Data` among them); Keychain/Secret Service `kyro-desktop` |
+| Kyro account sign-ins | `~/.kyro/signin/<server>.json` | `<home>\signin\<server>.json`; never in the key store. Kyro sets no permissions on Windows: the file is as private as its folder (only the installed app's is in the user's profile) |
 | User-Agent | `kyro-harness/<v> (Windows)` | `kyro-desktop/<v> (Windows)` (made again when the core sets the app) |
 | Device name on the console | `<computer>, Windows 11` | `<computer>, Kyro Desktop on Windows 11` |
 | The model's first line | in the user's terminal; `~/.kyro/…` | in the Kyro Desktop app on the user's computer; the home's real path |
@@ -284,8 +285,10 @@ Targets the next phases keep (PLAN.md, d, says how they are measured):
 
 Inside the home folder the engine keeps what Kyro Code keeps in `~/.kyro`
 (settings.json, KYRO.md "your instructions", sessions, snapshots, memory,
-commands, skills, agents, guides, plugins, logs, tmp). The window's own files
-are under `desktop\` (prefs.json with its key bindings, projects.json) and
+commands, skills, agents, guides, plugins, logs, tmp, the Kyro account
+sign-ins in `signin\`, and `keys.json` where the key store is not used).
+The window's own files are under `desktop\` (prefs.json with its key
+bindings, projects.json) and
 `logs\desktop\`, the blob cache under `cache\blobs\`, files handed to a
 session under `tmp\desktop-attach\`. WebView2's data is machine-local, in
 `%LOCALAPPDATA%\Kyro Desktop\WebView2`. Project files (KYRO.md, AGENTS.md,
@@ -296,9 +299,10 @@ The window's key bindings live in prefs.json, not in the home's
 the core reads; the design spec's "Import from Kyro Code" copies the
 matching actions.
 
-The first run may offer to copy Kyro Code's servers, keys, sign-ins and
-files (`ImportOffer`, `Import`): offered, never silent, and ~/.kyro is only
-read. Open item for the owner (console side, out of this repository): the
+The first run may offer to copy Kyro Code's servers, keys and files
+(`ImportOffer`, `Import`): offered, never silent, and ~/.kyro is only
+read. Kyro account sign-ins are not copied (a refresh token shared by two
+apps would sign one out): Kyro Desktop signs in on its own. Open item for the owner (console side, out of this repository): the
 console's OAuth client id stays `kyro-harness`, so the console lists the
 device's sign-in under Kyro Code's client until it registers a
 `kyro-desktop` client; the remote-control chat list says "Kyro Code" too.

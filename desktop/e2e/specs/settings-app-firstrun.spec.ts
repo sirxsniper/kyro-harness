@@ -173,6 +173,8 @@ test("first run: the Kyro console's device sign-in against a fake console, then 
           await expect(fr.locator(".code")).toHaveText("KDTS-7Q4X", { timeout: 20_000 });
           await expect(fr).toContainText(kyro.url + "/device");
           await expect(fr.getByRole("status")).toContainText("Waiting for you to confirm");
+          // Where the sign-in will be kept: a file in this home's signin folder (a throwaway home is as open as its folder).
+          await expect(fr).toContainText(`Your sign-in is kept in a file in ${join(app.home.dir, "signin")}. Anyone who can open that folder can read it.`);
           await expect(fr.locator("nav[aria-label='Setup steps'] li[aria-current=step]")).toContainText("Sign in");
           code = "KDTS-7Q4X";
           await shot(app, "firstrun-kyro-sign-in-code");
