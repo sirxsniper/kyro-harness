@@ -32,11 +32,17 @@ func (m *model) rcState(first bool) {
 	if m.suggest != "" {
 		in["suggestion"] = m.suggest
 	}
+	if m.desk != nil && m.desk.backN > 0 {
+		in["back"] = map[string]any{"text": m.desk.back, "n": m.desk.backN}
+	}
 	mr.SetState("input", in)
 	mr.SetState("controls", m.rcControls())
 	mr.SetState("commands", m.rcCommandsList())
 	mr.SetState("capabilities", m.rcCapabilities())
 	mr.SetState("queue", m.rcQueue())
+	if m.desk != nil {
+		mr.SetState("desktop", m.deskPart()) // Kyro Desktop's own (desktop_state.go)
+	}
 }
 
 // rcStatusPart is the status bar and the header.
@@ -120,26 +126,37 @@ func (m *model) rcStatusPart() map[string]any {
 		st["branch"] = br
 	}
 	var chips []any
-	add := func(text, style string) {
+	// Each chip says what it is (kind), so a page can make it a button
+	// without reading its words: bypass, ultracode (moving while its wave
+	// does), filters, goal, jobs, agents, checks.
+	add := func(text, style, kind string) map[string]any {
 		if text = strings.TrimSpace(ansi.Strip(text)); text != "" {
-			chips = append(chips, map[string]any{"text": text, "style": style})
+			c := map[string]any{"text": text, "style": style, "kind": kind}
+			chips = append(chips, c)
+			return c
 		}
+		return nil
 	}
 	if m.a.Mode() == permission.Full {
-		add("▲ BYPASS", "danger")
+		add("▲ BYPASS", "danger", "bypass")
 	}
-	for _, part := range strings.Split(ansi.Strip(m.switchChips()), "  ") {
-		add(part, "warn")
+	if m.ultraOn() {
+		if c := add(m.ultraChipNow(), "warn", "ultracode"); c != nil && m.ultraWaves() {
+			c["moving"] = true
+		}
 	}
-	add(m.goalChip(), "default")
+	if _, on, ok := m.a.Toggle("filters"); ok && !on {
+		add(uncensoredChip(), "warn", "filters")
+	}
+	add(m.goalChip(), "default", "goal")
 	jobs, agents := m.backgroundCounts()
 	if jobs > 0 {
-		add("↻ "+plural1(jobs, "job", "jobs"), "warn")
+		add("↻ "+plural1(jobs, "job", "jobs"), "warn", "jobs")
 	}
 	if agents > 0 {
-		add("◇ "+plural1(agents, "agent", "agents"), "default")
+		add("◇ "+plural1(agents, "agent", "agents"), "default", "agents")
 	}
-	add(m.checksChip(s), "warn")
+	add(m.checksChip(s), "warn", "checks")
 	if len(chips) > 0 {
 		st["chips"] = chips
 	}
@@ -162,9 +179,27 @@ func round1(f float64) float64 { return float64(int(f*10+0.5)) / 10 }
 // rcMachine is the header's machine as the page shows it: the loads in
 // whole percents and the memory in steps of 100 MiB (so an idle session's
 // state changes when the figures shown do, not at every sample), the GPU's
-// memory as the header has it, and nothing that is not known yet.
+// memory as the header has it, and nothing that is not known yet; gpus is
+// every GPU (the first is gpu), host the computer's name.
 func rcMachine(hw hwInfo) map[string]any {
 	mc := map[string]any{"cpu": hw.CPU, "threads": hw.Threads, "system": hw.OS}
+	if hw.Host != "" {
+		mc["host"] = hw.Host
+	}
+	if len(hw.GPUs) > 0 {
+		gpus := make([]any, 0, len(hw.GPUs))
+		for _, g := range hw.GPUs {
+			row := map[string]any{"name": g.Name}
+			if g.Pct >= 0 {
+				row["load"] = math.Round(g.Pct)
+			}
+			if g.MemTotal > 0 {
+				row["mem_used"], row["mem_total"] = memStep(g.MemUsed), g.MemTotal
+			}
+			gpus = append(gpus, row)
+		}
+		mc["gpus"] = gpus
+	}
 	if hw.CPUPct >= 0 {
 		mc["cpu_load"] = math.Round(hw.CPUPct)
 	}

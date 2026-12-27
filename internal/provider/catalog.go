@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -384,6 +385,11 @@ func LocalCandidates() []Preset {
 // DetectLocal asks every local candidate at once for its models, within the
 // timeout, and returns the ones that answered, with their models.
 func DetectLocal(timeout time.Duration) []Detected {
+	if os.Getenv("KYRO_NO_LOCAL_SCAN") == "1" {
+		// Tests that must not touch this computer's model ports (another
+		// program's server on 8080) find nothing here.
+		return nil
+	}
 	cands := LocalCandidates()
 	found := make([]Detected, len(cands))
 	done := make(chan struct{}, len(cands))

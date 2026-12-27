@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
@@ -259,16 +260,14 @@ func (s *Settings) SetSubagents(n int) {
 	s.MaxSubagents = &n
 }
 
-// Dir is Kyro's home folder (~/.kyro, or $KYRO_HOME).
+// Dir is Kyro's home folder (~/.kyro, or $KYRO_HOME): the app's own
+// (product.Home), so Kyro Desktop keeps its settings, sessions and
+// sign-ins in a folder of its own.
 func Dir() string {
-	if d := os.Getenv("KYRO_HOME"); d != "" {
+	if d, ok := product.Home(); ok {
 		return d
 	}
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return ".kyro"
-	}
-	return filepath.Join(h, ".kyro")
+	return ".kyro"
 }
 
 // Path joins parts under Kyro's home folder.
@@ -669,39 +668,57 @@ func ReadProjectRules(root string) (Rules, error) {
 // settings.local.json that cannot be read is left as it is, with an error:
 // rewriting it would lose its servers, hooks and rules.
 func AddProjectAllow(root, pattern string) error {
+	return AddProjectRule(root, false, "allow", pattern)
+}
+
+// AddProjectRule saves a rule for the project: shared, in
+// .kyro/settings.json, or only on this computer, in settings.local.json
+// (which git is told to ignore). effect is allow, ask or deny. A file that
+// cannot be read is left as it is, with an error: rewriting it would lose
+// its servers, hooks and rules.
+func AddProjectRule(root string, shared bool, effect, pattern string) error {
+	if effect != "allow" && effect != "ask" && effect != "deny" {
+		return fmt.Errorf("a rule allows, asks or denies, not %q", effect)
+	}
+	name := "settings.local.json"
+	if shared {
+		name = "settings.json"
+	}
 	dir := filepath.Join(root, ".kyro")
 	m := map[string]any{}
-	if _, err := readProjectFile(root, "settings.local.json", &m); err != nil {
+	if _, err := readProjectFile(root, name, &m); err != nil {
 		return fmt.Errorf("%v; fix the file to save rules there", err)
 	}
 	perms, ok := m["permissions"].(map[string]any)
 	if !ok && m["permissions"] != nil {
-		return errors.New(`.kyro/settings.local.json has "permissions" that is not an object; the rule was not saved`)
+		return fmt.Errorf(`.kyro/%s has "permissions" that is not an object; the rule was not saved`, name)
 	}
 	if perms == nil {
 		perms = map[string]any{}
 	}
-	var allow []any
-	if a, ok := perms["allow"].([]any); ok {
-		allow = a
-	} else if perms["allow"] != nil {
-		return errors.New(`.kyro/settings.local.json has "allow" that is not a list; the rule was not saved`)
+	var list []any
+	if a, ok := perms[effect].([]any); ok {
+		list = a
+	} else if perms[effect] != nil {
+		return fmt.Errorf(`.kyro/%s has "%s" that is not a list; the rule was not saved`, name, effect)
 	}
-	for _, x := range allow {
+	for _, x := range list {
 		if x == pattern {
 			return nil
 		}
 	}
-	perms["allow"] = append(allow, pattern)
+	perms[effect] = append(list, pattern)
 	m["permissions"] = perms
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
-	if err := writeAtomic(filepath.Join(dir, "settings.local.json"), append(b, '\n'), 0o644); err != nil {
+	if err := writeAtomic(filepath.Join(dir, name), append(b, '\n'), 0o644); err != nil {
 		return err
 	}
-	ensureGitignored(root, ".kyro/settings.local.json")
+	if !shared {
+		ensureGitignored(root, ".kyro/settings.local.json")
+	}
 	return nil
 }
 

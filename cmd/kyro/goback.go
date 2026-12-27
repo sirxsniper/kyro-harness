@@ -60,13 +60,15 @@ func runUpdate(args []string) error {
 }
 
 // updateTo installs the release tag, checked as any update is, and holds it.
+// You run it, so it sends your GitHub token when there is one.
 func updateTo(tag string) error {
 	if tag == version.Version {
 		return holdAt(tag, "Kyro "+tag+" is the version you have.")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	resp, err := ghGet(ctx, releasesAPI()+"tags/"+tag, "application/vnd.github+json")
+	token := githubToken()
+	resp, err := ghGet(ctx, releasesAPI()+"tags/"+tag, "application/vnd.github+json", token)
 	if err != nil {
 		return fmt.Errorf("%s: %w", tag, err)
 	}
@@ -77,7 +79,7 @@ func updateTo(tag string) error {
 	}
 	reg, _ := bg.Register(bg.Entry{Kind: bg.KindUpdate, State: bg.StateWorking}, version.Version)
 	defer reg.Close()
-	if err := installRelease(ctx, &rel, func(s string) { tui.Say("", s) }); err != nil {
+	if err := installRelease(ctx, &rel, token, func(s string) { tui.Say("", s) }); err != nil {
 		return err
 	}
 	return holdAt(tag, "Installed "+tag+". Start kyro again to use it.")

@@ -4,7 +4,27 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
+
+// Kyro Desktop's every-time card says why it asks on the line above
+// ("stops a program Kyro did not start"), so the question names what would
+// stop (design spec 8g); Kyro Code's question is as it was.
+func TestStopAskInKyroDesktopsWords(t *testing.T) {
+	one, two := []Proc{{PID: 25360, Name: "notepad.exe"}}, []Proc{{PID: 812, Name: "ssh.exe"}, {PID: 900, Name: "nginx.exe"}}
+	if got := stopAsk(one); got != "Stop notepad.exe (PID 25360), which Kyro did not start? It belongs to another program." {
+		t.Fatalf("Kyro Code: %q", got)
+	}
+	product.Set(product.KyroDesktop)
+	t.Cleanup(func() { product.Set(product.KyroCode) })
+	if got := stopAsk(one); got != "It would stop: notepad.exe (pid 25360), which another program started." {
+		t.Fatalf("Kyro Desktop: %q", got)
+	}
+	if got := stopAsk(two); got != "It would stop: ssh.exe (pid 812) and nginx.exe (pid 900), which other programs started." {
+		t.Fatalf("Kyro Desktop, two: %q", got)
+	}
+}
 
 // A table of processes, as Checker.Procs gives it: the user's ssh tunnel
 // and nginx, a php server the user started before Kyro, and Kyro's own

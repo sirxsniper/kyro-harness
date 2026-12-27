@@ -6,3 +6,7 @@
 kyro-session-*.md
 /cmd/kyro/kyro
 /cmd/kyro/kyro.exe
+
+# Windows resources exist only while a build runs: Kyro Code's release builds
+# (scripts/release.sh) and Kyro Desktop's session core
+cmd/kyro/*.syso

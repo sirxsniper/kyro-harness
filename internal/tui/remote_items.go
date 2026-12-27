@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
@@ -26,19 +27,26 @@ import (
 // rcItems is what the items being written are.
 type rcItems struct {
 	text, reason string    // the main agent's reply and reasoning being streamed (item ids)
+	replies      [2]string // the turn's last two replies done (item ids, the newest last), for EvDraft
 	reasonAt     time.Time // when that reasoning began
 	calls        map[string]string
 	progress     map[string][]string
 	turnUser     map[int]string // a turn's user message, for a rewind
 	lastUser     string
+	// The user messages Kyro has not read yet, as items: told for its next
+	// step (told, oldest first; the inbox's last ones are the unread ones)
+	// and kept for after this step or turn (queued). Taken back, they go
+	// (rcDropUnread): a page never shows as sent what Kyro never read.
+	told, queued []string
 	todo         string
 	todoTurn     int             // the turn the task list item was written in
 	wf, wfKey    string          // the workflow item, and its fields as last sent
 	wfLast       *tools.Workflow // the workflow it shows
 	turn         int             // the turn running now (0: between turns)
 	runs         map[int]bool
-	from         *rcFrom // the page message being sent now
-	stopping     string  // the "Stopping…" notice
+	runsEnded    map[int]bool // the runs whose item says how they ended (rcRunsEnded)
+	from         *rcFrom      // the page message being sent now
+	stopping     string       // the "Stopping…" notice, gone when the turn ends
 	turnStarted  time.Time
 	noticeAt     map[string]string // the latest notice id by tag
 	thinkMs      int64             // the turn's reasoning so far, in ms
@@ -52,6 +60,7 @@ func (m *model) rcTurnBegin(n int) {
 	it := &m.rc.items
 	it.turn = n
 	it.thinkMs = 0
+	it.replies = [2]string{}
 	it.inAt, it.outAt = m.a.TokensInOut()
 	m.regSync(true) // kyro ps: working
 }
@@ -63,6 +72,10 @@ type rcFrom struct {
 	attachments []any
 	pastes      []any
 	afterTurn   bool
+	// shown is the message as Kyro Desktop's window shows it: as written,
+	// without the lines naming its files, which show as chips under it
+	// ("" for the text sent).
+	shown string
 }
 
 // callItem is the item id of a call: "t." and its id (a made-up one when
@@ -153,6 +166,14 @@ func (m *model) rcEvent(e agent.Event) {
 			return
 		}
 		m.rcReplyDone(e.Refusal)
+	case agent.EvDraft:
+		// The reply before the last was a draft Kyro asked for again: a
+		// page folds it under the reply that says it all again.
+		if e.Sub != "" || it.replies[0] == "" || !mr.Has(it.replies[0]) {
+			return
+		}
+		mr.Update(it.replies[0], remote.Fields{"draft": true})
+		it.replies[0] = ""
 	case agent.EvToolArgs:
 		m.rcCloseReasoning()
 		id := m.callItem(e)
@@ -218,7 +239,7 @@ func (m *model) rcEvent(e agent.Event) {
 	case agent.EvToolEnd:
 		m.rcToolEnd(e, parent)
 	case agent.EvNotice:
-		f := remote.Fields{"text": e.Text, "level": levelOf(e.Level)}
+		f := remote.Fields{"text": product.Say(e.Text), "level": levelOf(e.Level)} // Kyro Desktop's words in its window
 		if e.Sub != "" {
 			f["sub"] = e.Sub
 		}
@@ -247,7 +268,7 @@ func (m *model) rcEvent(e agent.Event) {
 			return
 		}
 		if e.Text != "" {
-			mr.Add("n", "notice", "", remote.Fields{"text": e.Text, "level": levelOf(e.Level), "tag": "goal", "event": e.Summary, "turn": e.Turn})
+			mr.Add("n", "notice", "", remote.Fields{"text": product.Say(e.Text), "level": levelOf(e.Level), "tag": "goal", "event": e.Summary, "turn": e.Turn})
 		}
 	case agent.EvCompacted:
 		title := compactTitle(m.compacting)
@@ -262,8 +283,44 @@ func (m *model) rcEvent(e agent.Event) {
 			return
 		}
 		m.rcReplyDone("")
+		m.rcRunsEnded()
 		m.rcTurnEnd(e)
 		m.rcWorkflow(false)
+	}
+	if e.Sub == "" && (e.Kind == agent.EvToolEnd || e.Kind == agent.EvNotice) {
+		m.rcRunsEnded()
+	}
+}
+
+// rcRunsEnded ends the items of the subagent runs that ended: a run the
+// turn waited for outside the background list (the reviewer of /review)
+// has no background event to end its item, which said "running" for good.
+func (m *model) rcRunsEnded() {
+	it := &m.rc.items
+	if len(it.runs) == len(it.runsEnded) {
+		return
+	}
+	mr := m.mirror()
+	for _, r := range m.a.Runs() {
+		if r.State == "running" || !it.runs[r.ID] || it.runsEnded[r.ID] {
+			continue
+		}
+		id := "run" + strconv.Itoa(r.ID)
+		if !mr.Has(id) {
+			continue
+		}
+		if it.runsEnded == nil {
+			it.runsEnded = map[int]bool{}
+		}
+		it.runsEnded[r.ID] = true
+		f := remote.Fields{"state": r.State}
+		if !r.Ended.IsZero() {
+			f["ended_at"] = r.Ended.UnixMilli()
+		}
+		if r.Report != "" {
+			f["report"] = remote.Text(r.Report, "report.md")
+		}
+		mr.Update(id, f)
 	}
 }
 
@@ -278,6 +335,7 @@ func (m *model) rcReplyDone(refusal string) {
 			mr.Update(it.text, remote.Fields{"text": nil, "refusal": refusal, "done": true})
 		} else {
 			mr.Update(it.text, remote.Fields{"done": true})
+			it.replies = [2]string{it.replies[1], it.text}
 		}
 		it.text = ""
 	} else if refusal != "" {
@@ -307,8 +365,8 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 		status = "attention"
 	case e.IsError && (e.Display == "declined" || strings.HasPrefix(e.Display, "blocked") || strings.HasPrefix(e.Display, "needs approval") || e.Display == "not allowed by this command"):
 		status = "denied"
-	case e.IsError && e.Display == "stopped":
-		status = "stopped"
+	case e.IsError && (e.Display == "stopped" || strings.HasPrefix(e.Display, "stopped ·")):
+		status = "stopped" // "stopped · 1.1s": a command stopped with its agent or turn
 	case e.IsError:
 		status = "error"
 	}
@@ -351,12 +409,15 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 	}
 	if len(e.Images) > 0 {
 		var pics []any
+		var blobs []*remote.Blob
 		for i, img := range e.Images {
 			b := remote.NewBlob(img.Data, fmt.Sprintf("%s-%d%s", e.Tool, i+1, extFor(img.MIME)), img.MIME)
 			b.Alt = img.Note
 			pics = append(pics, b)
+			blobs = append(blobs, b)
 		}
 		f["images"] = pics
+		m.deskPicture(e, blobs) // Kyro Desktop's Pictures tab
 	}
 	if e.Took > 0 {
 		f["duration_ms"] = e.Took.Milliseconds()
@@ -445,7 +506,7 @@ func (m *model) rcBackground(e agent.Event) {
 		if id == "" {
 			id = "bg" + strconv.Itoa(bg.ID)
 		}
-		f["role"], f["title"], f["task"], f["activity"], f["tool_calls"], f["background"] = bg.Role, bg.Name(), bg.Task, bg.Activity, bg.Tools, true
+		f["role"], f["title"], f["task"], f["activity"], f["tool_calls"], f["background"] = bg.Role, bg.Name(), bg.Task, agentActivity(*bg), bg.Tools, !bg.Inline
 		if bg.Report != "" {
 			f["report"] = remote.Text(bg.Report, "report.md")
 		}
@@ -491,8 +552,67 @@ func (m *model) rcBackground(e agent.Event) {
 	}
 }
 
+// agentActivity is what an agent does now as the screen says it: the
+// tool's label, not its name ("Shell npm test", not "run_shell_command
+// npm test", which is how the model is told it).
+func agentActivity(bg tools.BackgroundItem) string {
+	a := bg.ScreenActivity()
+	name, rest, _ := strings.Cut(a, " ")
+	if l, known := toolLabel[name]; known {
+		return strings.TrimSpace(l + " " + rest)
+	}
+	return a
+}
+
+// rcJobTails sends the last lines of each shell job that runs, when they
+// change: a job's start and end come as events, its output does not, and
+// the window's work view (and a console page) show it as it comes. Looked
+// at with the state (four times a second in a turn, every 2 s idle while
+// the window shows the session); a job's log is read once a second at most.
+func (m *model) rcJobTails() {
+	if m.a == nil {
+		return
+	}
+	mr := m.mirror()
+	for _, bg := range m.a.Background() {
+		if bg.Kind != tools.KindShell || !bg.Running || len(bg.Tail) == 0 {
+			continue
+		}
+		id := "job" + strconv.Itoa(bg.ID)
+		if f := mr.Get(id); f == nil || sameLines(f["tail"], bg.Tail) {
+			continue
+		}
+		mr.Update(id, remote.Fields{"tail": anyStrings(bg.Tail)})
+	}
+}
+
+// sameLines reports whether a field sent before holds these lines (as
+// the mirror keeps text: cleaned).
+func sameLines(v any, lines []string) bool {
+	was, _ := v.([]any)
+	if len(was) != len(lines) {
+		return false
+	}
+	for i, l := range lines {
+		if s, _ := was[i].(string); s != remote.Clean(l) {
+			return false
+		}
+	}
+	return true
+}
+
 // rcTurnEnd is a turn's closing lines as an item.
 func (m *model) rcTurnEnd(e agent.Event) {
+	// The stop is done: "Stopping…" goes, and the turn's end says Stopped.
+	if id := m.rc.items.stopping; id != "" {
+		m.mirror().Remove(id)
+		m.rc.items.stopping = ""
+	}
+	// The turn may have written files: the @ list reads the folder again
+	// when next asked (rcComplete), not on a timer.
+	m.rc.files.mu.Lock()
+	m.rc.files.at = time.Time{}
+	m.rc.files.mu.Unlock()
 	status := ""
 	switch {
 	case e.Unverified && e.NoChecks:
@@ -557,7 +677,13 @@ func (m *model) rcTurnEnd(e agent.Event) {
 // rcUser mirrors a message the user sent: from the terminal, or from a
 // page (from), with its note.
 func (m *model) rcUser(text, note string, shell, private bool) {
-	f := remote.Fields{"text": text, "from": "terminal"}
+	m.rcUserAdd(m.rcUserFields(text, note, shell, private))
+}
+
+// rcUserFields are a user message's fields, as rcUser mirrors them.
+func (m *model) rcUserFields(text, note string, shell, private bool) remote.Fields {
+	// at: when it was sent (Kyro Desktop's sessions view shows the time).
+	f := remote.Fields{"text": text, "from": "terminal", "at": time.Now().UnixMilli()}
 	if note != "" {
 		f["note"] = note
 	}
@@ -569,6 +695,9 @@ func (m *model) rcUser(text, note string, shell, private bool) {
 	}
 	if fr := m.rc.items.from; fr != nil {
 		f["from"], f["command_id"] = "remote", fr.id
+		if fr.shown != "" {
+			f["text"] = fr.shown
+		}
 		if len(fr.attachments) > 0 {
 			f["attachments"] = fr.attachments
 		}
@@ -576,6 +705,11 @@ func (m *model) rcUser(text, note string, shell, private bool) {
 			f["pastes"] = fr.pastes
 		}
 	}
+	return f
+}
+
+// rcUserAdd mirrors a user message with its fields (rcUserFields).
+func (m *model) rcUserAdd(f remote.Fields) {
 	turn := len(m.a.Turns()) + 1
 	f["turn"] = turn
 	id := m.mirror().Add("u", "user_message", "", f)
@@ -587,14 +721,53 @@ func (m *model) rcUser(text, note string, shell, private bool) {
 	it.turnUser[turn] = id
 }
 
+// rcDropUnread takes away the last n of ids, user messages Kyro never read
+// (taken back to the box, or given back by a stop), and forgets them all.
+func (m *model) rcDropUnread(ids *[]string, n int) {
+	all := *ids
+	*ids = nil
+	if n > len(all) {
+		n = len(all)
+	}
+	it := &m.rc.items
+	for _, id := range all[len(all)-n:] {
+		m.mirror().Remove(id)
+		if it.lastUser == id {
+			it.lastUser = ""
+		}
+		for turn, u := range it.turnUser {
+			if u == id {
+				delete(it.turnUser, turn)
+			}
+		}
+	}
+}
+
+// deskQuiet reports a line Kyro Desktop keeps out of the conversation and
+// out of a page's command results: "Stopping…", which its activity strip
+// says while the turn stops; the turn's end says Stopped. (A page watching
+// the session kept it a minute as its Stop's answer, after the turn had
+// stopped: in Kyro Code the notice is in the conversation and goes with
+// the turn's end.)
+func (m *model) deskQuiet(text string) bool {
+	return text == "Stopping…" && m.desk != nil
+}
+
 // rcNotice mirrors a line the screen says, with the fields of a line that
 // says what to do apart (sayHint: hint, code, action; nil for none).
 func (m *model) rcNotice(text, level string, extra map[string]any) {
+	if m.deskQuiet(text) {
+		return
+	}
+	text = product.Say(text) // Kyro Desktop's words in its window
 	f := remote.Fields{"text": text, "level": levelOf(level)}
 	if tag := noticeTag(text); tag != "" {
 		f["tag"] = tag
 	}
 	for k, v := range extra {
+		if hint, ok := v.(string); ok && k == "hint" {
+			v = product.Say(hint) // what to do, in the window's words too
+		}
 		f[k] = v
 	}
 	if code, _ := extra["code"].(string); code == "no_model" {
@@ -647,7 +820,7 @@ func (m *model) rcReset(reason string) {
 	// The conversation changed (/new, /resume, /fork): while remote
 	// control is on it keeps the chat, which the new conversation's log
 	// records, so it comes back to this chat when it is opened again.
-	if m.rcOn() {
+	if m.rcLinked() {
 		m.rc.recorded = ""
 		m.rcRecord()
 	}
@@ -740,6 +913,7 @@ var noticeTags = []struct {
 	{"Queued for when", "queued"}, {"Stopping…", "stopped"}, {"Stopped.", "stopped"}, {"Taken back", "taken_back"},
 	{"Your messages Kyro had not read", "taken_back"}, {"Kyro carries on", "carry_on"}, {"Weekly", "weekly_limit"},
 	{"Hook", "hook"}, {"Bypass", "bypass"}, {"No model is chosen", "no_model"},
+	{"Auto: free hand", "mode"}, {"Ask: reads freely", "mode"}, // setMode's lines: a page draws them quiet
 }
 
 // noticeTag is what kind of line a notice is, from its words.

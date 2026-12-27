@@ -2,8 +2,10 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -332,6 +334,115 @@ func TestMainFlowsHaveTheirOwnItems(t *testing.T) {
 	}
 }
 
+// Stopping a turn says "Stopping…" while it stops; once the turn has
+// ended (its end says Stopped, and the line after it what to do), that
+// line goes: the conversation says the stop once, not three times.
+func TestStoppingLineGoesWhenTheTurnEnds(t *testing.T) {
+	m, _ := rcModel(t, nil)
+	m.startTurn("Write a long story")
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "Once upon a time"}))
+	m.stop()
+	notices := func() (out []string) {
+		for _, it := range m.mirror().Items() {
+			if it.Kind == "notice" {
+				out = append(out, fmt.Sprint(it.Fields["text"]))
+			}
+		}
+		return out
+	}
+	if n := notices(); !slices.Contains(n, "Stopping…") {
+		t.Fatalf("while it stops: %q", n)
+	}
+	m.Update(evMsg(agent.Event{Kind: agent.EvTurnEnd}))
+	n := notices()
+	if slices.Contains(n, "Stopping…") || !slices.Contains(n, "Stopped. Tell Kyro what to do differently.") {
+		t.Fatalf("after the turn: %q", n)
+	}
+	var end remote.Item
+	for _, it := range m.mirror().Items() {
+		if it.Kind == "turn_end" {
+			end = it
+		}
+	}
+	if end.Fields["outcome"] != "stopped" {
+		t.Fatalf("the turn's end: %v", end.Fields)
+	}
+}
+
+// A reply Kyro asked for again (its "Checked:" block last) comes back whole:
+// the one before it is marked a draft, so a page folds it instead of
+// showing the summary twice; a reply of the turn before is never marked.
+func TestTheReplyAskedForAgainMakesTheFirstADraft(t *testing.T) {
+	m, _ := rcModel(t, nil)
+	replies := func() (out []remote.Item) {
+		for _, it := range m.mirror().Items() {
+			if it.Kind == "assistant_message" {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	m.startTurn("What is 2 + 2?")
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "4"}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvReplyDone}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvTurnEnd}))
+	m.startTurn("Add multiply to calc.py")
+	m.Update(evMsg(agent.Event{Kind: agent.EvDraft})) // nothing of this turn to mark yet
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "Added multiply.\n\nChecked: python test_calc.py passed.\n\nThe changes are uncommitted."}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvReplyDone}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvText, Text: "Added multiply. The changes are uncommitted.\n\nChecked: python test_calc.py passed."}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvReplyDone}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvDraft}))
+	m.Update(evMsg(agent.Event{Kind: agent.EvTurnEnd}))
+	r := replies()
+	if len(r) != 3 {
+		t.Fatalf("replies: %v", r)
+	}
+	if r[0].Fields["draft"] != nil || r[2].Fields["draft"] != nil || r[1].Fields["draft"] != true {
+		t.Fatalf("only the first reply of the second turn is a draft: %v / %v / %v", r[0].Fields, r[1].Fields, r[2].Fields)
+	}
+}
+
+// A page's messages Kyro has not read yet (told for its next step, kept for
+// after this turn) show in the conversation while they wait; taken back,
+// they go from it, while one Kyro already read stays: a page never shows as
+// sent what Kyro never read.
+func TestTakenBackMessagesLeaveTheConversation(t *testing.T) {
+	m, _ := rcModel(t, nil)
+	m.startTurn("Write a long story")
+	users := func() (out []string) {
+		for _, it := range m.mirror().Items() {
+			if it.Kind == "user_message" {
+				out = append(out, fmt.Sprint(it.Fields["text"]))
+			}
+		}
+		return out
+	}
+	m.deliver("read the readme first", &rcDeliver{res: &rcResult{id: "a"}})
+	m.a.TakeInbox() // Kyro read it at its next step: the inbox is empty again
+	m.deliver("check the tests too", &rcDeliver{res: &rcResult{id: "b"}})
+	m.deliver("then commit it", &rcDeliver{res: &rcResult{id: "c"}, afterTurn: true})
+	want := []string{"Write a long story", "read the readme first", "check the tests too", "then commit it"}
+	if got := users(); !slices.Equal(got, want) {
+		t.Fatalf("while they wait: %q", got)
+	}
+	back := m.takeBack()
+	if !strings.Contains(back, "check the tests too") || !strings.Contains(back, "then commit it") || strings.Contains(back, "readme") {
+		t.Fatalf("taken back: %q", back)
+	}
+	if got := users(); !slices.Equal(got, want[:2]) {
+		t.Fatalf("after the take back: %q", got)
+	}
+	// Sent again after this turn and sent on when the turn ends: it stays.
+	m.deliver("then commit it", &rcDeliver{res: &rcResult{id: "d"}, afterTurn: true})
+	if next := m.takeQueued(); next != "then commit it" {
+		t.Fatalf("sent on: %q", next)
+	}
+	if m.takeBack() != "" || len(users()) != 3 {
+		t.Fatalf("a message sent on is not taken back: %q", users())
+	}
+}
+
 // A command the screen does not know is refused; a page cannot quit Kyro.
 func TestRemoteRefusesWhatOnlyTheTerminalDoes(t *testing.T) {
 	m, _ := rcModel(t, nil)
@@ -436,10 +547,30 @@ func TestMachineState(t *testing.T) {
 		t.Fatalf("4 MiB more changes the state: %v vs %v", a["ram_used"], b["ram_used"])
 	}
 	u := rcMachine(hwInfo{CPU: "Ryzen", CPUPct: -1, GPU: "GPU", GPUPct: -1})
-	for _, k := range []string{"cpu_load", "gpu_load", "ram_used", "gpu_mem_used"} {
+	for _, k := range []string{"cpu_load", "gpu_load", "ram_used", "gpu_mem_used", "host", "gpus"} {
 		if _, ok := u[k]; ok {
 			t.Fatalf("%s sent while unknown: %v", k, u)
 		}
+	}
+}
+
+// Every GPU nvidia-smi lists is in the machine part, one row each, with
+// the computer's name (design spec 5g: one row per GPU, "MATRIX · Windows
+// 11"); the first is still the header's GPU.
+func TestMachineStateHasEveryGPUAndTheHost(t *testing.T) {
+	gpus := parseGPUs("NVIDIA GeForce RTX 5090, 19456, 32607, 72\nNVIDIA GeForce RTX 5060 Ti, 3072, 16311, [N/A]\n")
+	if len(gpus) != 2 || gpus[0].Name != "RTX 5090" || gpus[1].Name != "RTX 5060 Ti" || gpus[0].Pct != 72 || gpus[1].Pct != -1 || gpus[1].MemTotal != 16311<<20 {
+		t.Fatalf("gpus = %+v", gpus)
+	}
+	mc := rcMachine(hwInfo{Host: "MATRIX", OS: "Windows 11", CPU: "Ryzen", CPUPct: -1, GPU: gpus[0].Name, GPUPct: gpus[0].Pct, GPUs: gpus})
+	rows, _ := mc["gpus"].([]any)
+	if mc["host"] != "MATRIX" || len(rows) != 2 || mc["gpu"] != "RTX 5090" {
+		t.Fatalf("machine = %v", mc)
+	}
+	if second := rows[1].(map[string]any); second["name"] != "RTX 5060 Ti" || second["mem_total"] != uint64(16311<<20) {
+		t.Fatalf("the second GPU = %v", second)
+	} else if _, ok := second["load"]; ok {
+		t.Fatalf("an unknown load sent: %v", second)
 	}
 }
 

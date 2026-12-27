@@ -1,0 +1,25 @@
+{
+  "models": [
+    {"id": "fake-tools", "context": 131072, "max_output": 32768, "reasoning": true, "efforts": ["low", "medium", "high"]},
+    {"id": "fake-plain", "context": 32768, "no_tools": true, "no_reasoning": true},
+    {"id": "fake-strict", "context": 32768, "no_tools": true, "reject_tools": true},
+    {"id": "fake-vision", "context": 262144, "vision": true, "reasoning": true},
+    {"id": "fake-think-tags", "context": 65536, "reasoning": true, "think_tags": true},
+    {"id": "fake-not-loaded", "context": 65536, "loaded": false}
+  ],
+  "turns": [
+    {"name": "long", "match": {"user": "(?i)^long"}, "reply": [{"long_reasoning": 200, "tps": 2000}, {"long": 20000, "tps": 1000}]},
+    {"name": "slow", "match": {"user": "(?i)^slow"}, "reply": [{"wait_ms": 4000, "ping": true}, {"text": "Sorry, that took a while."}]},
+    {"name": "limit", "match": {"user": "(?i)^weekly"}, "reply": [{"error": {"status": 429, "message": "Weekly limit reached", "headers": {"x-should-retry": "false", "x-kyro-week-used-percent": "100"}}}]},
+    {"name": "busy", "match": {"user": "(?i)^busy"}, "reply": [{"error": {"status": 503, "message": "the server is busy", "retry_after": 1}}]},
+    {"name": "too-long", "match": {"user": "(?i)^too long"}, "reply": [{"error": {"status": 400, "message": "the request exceeds the available context size", "code": "context_length_exceeded"}}]},
+    {"name": "crash", "match": {"user": "(?i)^crash"}, "reply": [{"text": "Starting to answer"}, {"error": {"message": "the model crashed"}}]},
+    {"name": "drop", "match": {"user": "(?i)^drop"}, "reply": [{"text": "Half an ans"}, {"drop": true}]},
+    {"name": "hang", "match": {"user": "(?i)^hang"}, "reply": [{"text": "Thinking about"}, {"hang": true}]},
+    {"name": "refuse", "match": {"user": "(?i)^refuse"}, "finish": "refusal", "reply": [{"text": "I can't help with that."}]},
+    {"name": "cut", "match": {"user": "(?i)^cut"}, "finish": "length", "reply": [{"text": "This reply stops at the cap"}]},
+    {"name": "week", "match": {"user": "(?i)^week"}, "headers": {"x-kyro-week-used-percent": "91"}, "reply": [{"text": "Most of the week is used."}]},
+    {"name": "big-context", "match": {"user": "(?i)^fill"}, "usage": {"prompt": 120000, "completion": 50}, "reply": [{"text": "That filled the context."}]}
+  ],
+  "default": {"reply": [{"reasoning": "A short thought."}, {"text": "Fake reply from {{model}} to: {{user}}"}]}
+}

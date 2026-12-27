@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,7 @@ type installed struct {
 	self      string
 	bad       bool // the checksums do not match
 	downloads int
+	auths     []string // Authorization of each request
 }
 
 func program(v string) string { return "kyro " + v }
@@ -35,6 +37,7 @@ func newInstalled(t *testing.T, v string) *installed {
 	in := &installed{t: t, self: filepath.Join(t.TempDir(), "kyro.exe")}
 	tags := []string{"v0.1.72", "v0.1.80", "v0.1.81", "v0.1.82"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		in.auths = append(in.auths, r.Header.Get("Authorization"))
 		_, what, _ := strings.Cut(r.URL.Path, "/releases/")
 		if what == "latest" {
 			what = "tags/" + tags[len(tags)-1]
@@ -163,6 +166,36 @@ func TestUpdateToAVersionAndBack(t *testing.T) {
 	if in.downloads != 0 {
 		t.Fatalf("%d downloads", in.downloads)
 	}
+}
+
+// Your GitHub token goes only with kyro update, which you run: the release
+// it reads and both downloads carry it. The install Kyro makes by itself
+// (Updates: Install automatically) sends none.
+func TestOnlyKyroUpdateSendsTheToken(t *testing.T) {
+	sent := func(in *installed, want string) {
+		t.Helper()
+		if len(in.auths) != 3 {
+			t.Fatalf("%d requests, want the release and two downloads", len(in.auths))
+		}
+		for i, a := range in.auths {
+			if a != want {
+				t.Fatalf("request %d sent Authorization %q, want %q", i+1, a, want)
+			}
+		}
+	}
+	for _, args := range [][]string{nil, {"v0.1.81"}} {
+		in := newInstalled(t, "v0.1.80")
+		if err := in.run(args...); err != nil {
+			t.Fatal(err)
+		}
+		sent(in, "Bearer test-token")
+	}
+	in := newInstalled(t, "v0.1.80")
+	if err := installTag(context.Background(), "v0.1.82"); err != nil {
+		t.Fatal(err)
+	}
+	in.want("v0.1.82", "v0.1.80", "")
+	sent(in, "")
 }
 
 // What cannot be installed changes nothing and holds nothing.

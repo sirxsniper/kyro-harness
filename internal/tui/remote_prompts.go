@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -235,7 +236,7 @@ func (m *model) rcPicker(p *picker) remote.Fields {
 		items = p.all
 	}
 	m.rc.ask.opts = items
-	f := remote.Fields{"title": remote.Clean(p.title)}
+	f := remote.Fields{"title": remote.Clean(product.Say(p.title))}
 	var options []any
 	for i, it := range items {
 		if i >= 1000 {
@@ -258,7 +259,7 @@ func (m *model) rcPicker(p *picker) remote.Fields {
 		if p.cur > 0 && p.cur-1 == i && p.all == nil {
 			one["current"] = true
 		}
-		if why := pickTerminalOnly(it); why != "" {
+		if why := m.pickOffPage(it); why != "" {
 			one["disabled"], one["description"] = true, why
 		}
 		options = append(options, one)
@@ -277,7 +278,7 @@ func (m *model) rcPicker(p *picker) remote.Fields {
 		f["wrap"] = true
 	}
 	if p.note != "" {
-		f["note"] = p.note
+		f["note"] = product.Say(p.note)
 	}
 	var actions []any
 	for _, k := range p.keys {
@@ -301,6 +302,35 @@ func pickTerminalOnly(it pickItem) string {
 		return "Only in the terminal"
 	case strings.Contains(l, "open in the editor") || strings.Contains(l, "in your editor"):
 		return "Only in the terminal"
+	}
+	return ""
+}
+
+// pickOffPage is pickTerminalOnly for the prompt as this session shows it.
+// A session of Kyro Desktop's runs on the user's own computer, as the
+// terminal does: what a terminalPick row does (a browser page opened, the
+// clipboard) happens there, so the window offers it. What needs the
+// terminal itself stays off: an editor that would hold a terminal (the
+// window opens files in their own app), and quitting (the window's own).
+// /instructions' "Open in" is the window's to do: its editor opens the
+// file beside it (Desktop.Edit).
+func (m *model) pickOffPage(it pickItem) string {
+	if m.desk == nil {
+		return pickTerminalOnly(it)
+	}
+	if _, ok := it.Value.(terminalPick); ok {
+		return ""
+	}
+	if it.Value == "edit" && m.desk.edit != nil {
+		return ""
+	}
+	l := strings.ToLower(it.Label)
+	switch {
+	case strings.HasPrefix(l, "no, quit"):
+		return "Quit from Kyro Desktop's window"
+	case strings.HasPrefix(l, "open in ") && strings.Contains(strings.ToLower(it.Detail), "saved when you close it"),
+		strings.Contains(l, "open in the editor") || strings.Contains(l, "in your editor"):
+		return "Not in Kyro Desktop: open the file itself"
 	}
 	return ""
 }
@@ -468,7 +498,11 @@ func (m *model) rcAnswer(c rcCmdMsg, res *rcResult) tea.Cmd {
 			break
 		}
 		it := p.opts[i]
-		if pickTerminalOnly(it) != "" {
+		if res.desk && m.desk != nil {
+			if why := m.pickOffPage(it); why != "" {
+				return res.refuse(why + ".")
+			}
+		} else if pickTerminalOnly(it) != "" {
 			return res.refuse("That choice is made in the terminal only.")
 		}
 		if c.Action != "" {

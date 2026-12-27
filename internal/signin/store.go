@@ -15,9 +15,11 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 )
 
-// A server's sign-in is kept in <Kyro's folder>/signin/<server>.json,
-// readable only by the user (on Windows, in the user's own profile folder,
-// as keys.json is), with <server>.lock beside it. Every write replaces the
+// A server's sign-in is kept in <Kyro's folder>/signin/<server>.json, with
+// <server>.lock beside it: on macOS and Linux readable only by the user
+// (0600); on Windows the file takes its folder's permissions, which keep
+// other accounts out in the user's own profile folder (config.OnlyYou).
+// It is never put in the system's key store. Every write replaces the
 // file whole (a temporary file renamed over it), so a reader never sees half
 // of one; a refresh holds the lock from reading the tokens to saving the
 // new pair, so one process at a time uses a refresh token.
@@ -233,4 +235,20 @@ func lockFile(ctx context.Context, path string) (func(), error) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// PathIn is the file a server's sign-in is kept in under another app's
+// home folder (Kyro Desktop's import looks at Kyro Code's, reading only).
+func PathIn(home, server string) string {
+	return filepath.Join(home, "signin", fileName(server)+".json")
+}
+
+// AccountIn is the account a sign-in file names ("" for none; ok false when
+// there is no sign-in there).
+func AccountIn(path string) (name string, ok bool) {
+	st, err := readFile(path)
+	if err != nil || st == nil {
+		return "", false
+	}
+	return st.Name, true
 }

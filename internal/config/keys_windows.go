@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // sharingError reports a file another program holds open: Windows refuses
@@ -18,9 +20,11 @@ func sharingError(err error) bool {
 }
 
 // Windows keeps the keys in its Credential Manager: generic credentials
-// named kyro-harness:<name>, kept on this computer for this user. Only the
-// user's own ~/.kyro uses it: another folder (KYRO_HOME) keeps its keys in
-// its own keys.json, so a throwaway one never touches the real keys.
+// named kyro-harness:<name> (Kyro Desktop's: "Kyro Desktop/<name>"), kept
+// on this computer for this user. Only the app's own folder uses it (the
+// user's ~/.kyro, or %APPDATA%\Kyro Desktop): another folder (KYRO_HOME,
+// KYRO_DESKTOP_HOME) keeps its keys in its own keys.json, so a throwaway
+// one never touches the real keys.
 
 const winStoreName = "Windows Credential Manager"
 
@@ -68,11 +72,46 @@ type credential struct {
 	UserName       *uint16
 }
 
+// pfx is the prefix of this app's keys in the store: Kyro Code's
+// kyro-harness: (credPrefix), Kyro Desktop's "Kyro Desktop/".
+func pfx() string {
+	if p := product.Get().CredPrefix; p != "" {
+		return p
+	}
+	return credPrefix
+}
+
+// appData is the signed-in user's own roaming AppData folder, whatever the
+// environment says; the tests name another.
+var appData = func() string {
+	p, err := windows.KnownFolderPath(windows.FOLDERID_RoamingAppData, 0)
+	if err != nil {
+		return ""
+	}
+	return p
+}
+
 // credHome reports whether Kyro's folder is the one whose keys live in the
-// store: .kyro in the signed-in user's own folder.
+// store: .kyro in the signed-in user's own folder (Kyro Code), or the
+// app's own folder in the user's AppData (Kyro Desktop).
 func credHome() bool {
+	if id := product.Get(); id.HomeDefault != nil {
+		a := appData()
+		return a != "" && strings.EqualFold(filepath.Clean(Dir()), filepath.Join(a, id.Name))
+	}
 	p := userProfile()
 	return p != "" && strings.EqualFold(filepath.Clean(Dir()), filepath.Join(p, ".kyro"))
+}
+
+// inProfile reports whether path is inside the signed-in user's own folder,
+// whose permissions keep other accounts out.
+func inProfile(path string) bool {
+	p := userProfile()
+	if p == "" || path == "" {
+		return false
+	}
+	p, path = strings.ToLower(filepath.Clean(p)), strings.ToLower(filepath.Clean(path))
+	return strings.HasPrefix(path, strings.TrimSuffix(p, `\`)+`\`)
 }
 
 // credUsable reports whether the store holds this folder's keys and answers.
@@ -93,7 +132,13 @@ func credShut() bool { return credHome() && !credUsable() }
 // credRead reads the entry of a key: the name as it was stored (Windows
 // finds it in any letter case) and the value.
 func credRead(name string) (stored, value string, err error) {
-	target, err := windows.UTF16PtrFromString(credPrefix + name)
+	return credReadIn(pfx(), name)
+}
+
+// credReadIn is credRead for the keys under another prefix (Kyro Code's,
+// read by Kyro Desktop's import).
+func credReadIn(prefix, name string) (stored, value string, err error) {
+	target, err := windows.UTF16PtrFromString(prefix + name)
 	if err != nil {
 		return "", "", err
 	}
@@ -102,7 +147,7 @@ func credRead(name string) (stored, value string, err error) {
 		return "", "", e
 	}
 	defer procCredFree.Call(uintptr(unsafe.Pointer(c)))
-	stored = strings.TrimPrefix(windows.UTF16PtrToString(c.TargetName), credPrefix)
+	stored = strings.TrimPrefix(windows.UTF16PtrToString(c.TargetName), prefix)
 	if c.BlobSize > 0 && c.Blob != nil {
 		value = string(unsafe.Slice(c.Blob, c.BlobSize))
 	}
@@ -133,7 +178,7 @@ func credSet(name, value string) error {
 	if stored, _, err := credRead(name); err == nil && stored != name {
 		return errors.New("the store has a key of the same name in other letter case")
 	}
-	target, err := windows.UTF16PtrFromString(credPrefix + name)
+	target, err := windows.UTF16PtrFromString(pfx() + name)
 	if err != nil {
 		return err
 	}
@@ -167,7 +212,7 @@ func credDelete(name string) error {
 	if err != nil {
 		return err
 	}
-	target, err := windows.UTF16PtrFromString(credPrefix + name)
+	target, err := windows.UTF16PtrFromString(pfx() + name)
 	if err != nil {
 		return err
 	}
@@ -182,7 +227,7 @@ func credNames() ([]string, error) {
 	if !credHome() {
 		return nil, nil
 	}
-	filter, err := windows.UTF16PtrFromString(credPrefix + "*")
+	filter, err := windows.UTF16PtrFromString(pfx() + "*")
 	if err != nil {
 		return nil, err
 	}
@@ -197,10 +242,19 @@ func credNames() ([]string, error) {
 	defer procCredFree.Call(uintptr(unsafe.Pointer(list)))
 	var out []string
 	for _, c := range unsafe.Slice(list, n) {
-		if name, ok := strings.CutPrefix(windows.UTF16PtrToString(c.TargetName), credPrefix); ok && c.Type == credGeneric {
+		if name, ok := strings.CutPrefix(windows.UTF16PtrToString(c.TargetName), pfx()); ok && c.Type == credGeneric {
 			out = append(out, name)
 		}
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// credCodeGet is Kyro Code's key of that name in the store, whichever app
+// runs (Kyro Desktop's import reads it).
+func credCodeGet(name string) string {
+	if stored, value, err := credReadIn(credPrefix, name); err == nil && stored == name {
+		return value
+	}
+	return ""
 }

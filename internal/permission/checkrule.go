@@ -3,6 +3,7 @@ package permission
 import (
 	"errors"
 	"fmt"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"strings"
 )
 
@@ -73,9 +74,9 @@ func CheckRule(text string, allow bool, host string, names []string, meant func(
 			return pre + body, nil
 		}
 		if n, ok := meant(r.tool); ok {
-			return "", fmt.Errorf("Kyro Code has no tool %s: its own is %s", r.tool, n)
+			return "", fmt.Errorf("%s has no tool %s: its own is %s", product.Name(), r.tool, n)
 		}
-		return "", fmt.Errorf("Kyro Code has no tool %s. A tool of an MCP server is written server__tool", r.tool)
+		return "", fmt.Errorf("%s has no tool %s. A tool of an MCP server is written server__tool", product.Name(), r.tool)
 	}
 	some := func(ok func(string) bool) bool {
 		for _, n := range match {
@@ -117,7 +118,7 @@ func checkKind(body string) error {
 			return nil
 		}
 	}
-	return errors.New("Kyro Code has no such kind: write Kind(edit project), Kind(delete project), Kind(web), or a kind with its command, such as Kind(leave git push)")
+	return errors.New(product.Name() + " has no such kind: write Kind(edit project), Kind(delete project), Kind(web), or a kind with its command, such as Kind(leave git push)")
 }
 
 // loosensRun reports a kyro command that starts a session with fewer checks

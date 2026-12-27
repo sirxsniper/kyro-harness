@@ -15,11 +15,17 @@ type pathEnv struct {
 	scratch, realScratch string // Kyro's own scratch folder ($KYRO_TMP), if known
 	kyroHome             string // Kyro's own folder (~/.kyro), if known
 	realKyroHome         string
-	tmp                  []string
-	fold                 bool // file names ignore case (macOS, Windows)
-	win                  bool // Windows: paths are compared in Kyro's one form (see winCanon)
-	remote               bool // a host's paths, which are never looked up here
-	ps                   bool // the commands run in PowerShell (see Checker.PowerShell)
+	// appHomes are the other Kyro app's own folders (Kyro Desktop's for
+	// Kyro Code, Kyro Code's for Kyro Desktop), as written and with links
+	// followed: their settings, hooks, sign-ins and keys are guarded as
+	// this app's own are, so one app's session never changes the other's
+	// checks or reads its keys unasked.
+	appHomes []string
+	tmp      []string
+	fold     bool // file names ignore case (macOS, Windows)
+	win      bool // Windows: paths are compared in Kyro's one form (see winCanon)
+	remote   bool // a host's paths, which are never looked up here
+	ps       bool // the commands run in PowerShell (see Checker.PowerShell)
 	// steps counts the lookups on disk realPath makes while a line is
 	// judged (see classifier.spend), and reals keeps what it found.
 	steps func(int)
@@ -106,6 +112,23 @@ func (e *pathEnv) setKyroHome(kh, scratch string) {
 	e.tmp = append(e.tmp, s)
 	if r != s {
 		e.tmp = append(e.tmp, r)
+	}
+}
+
+// setAppHome records the other Kyro app's own folder (appHomes).
+func (e *pathEnv) setAppHome(dir string) {
+	if dir = e.canon(dir); dir == "" || !path.IsAbs(dir) {
+		return
+	}
+	dir = path.Clean(dir)
+	for _, h := range []string{e.kyroHome, e.realKyroHome} {
+		if h != "" && e.underFold(dir, h) && e.underFold(h, dir) {
+			return // the same folder
+		}
+	}
+	e.appHomes = append(e.appHomes, dir)
+	if r := e.realPath(dir); r != dir {
+		e.appHomes = append(e.appHomes, r)
 	}
 }
 
@@ -697,7 +720,7 @@ func (e *pathEnv) kyroSecretRoots() []string {
 			out = append(out, h+"/.kyro/signin", h+"/.kyro/keys.json")
 		}
 	}
-	for _, h := range []string{e.kyroHome, e.realKyroHome} {
+	for _, h := range append([]string{e.kyroHome, e.realKyroHome}, e.appHomes...) {
 		if h != "" {
 			out = append(out, h+"/signin", h+"/keys.json")
 		}
@@ -830,7 +853,7 @@ func (e *pathEnv) secretPath(p string) bool {
 	}
 	// Kyro's own folder wherever KYRO_HOME puts it: its sign-ins and the
 	// keys file when there is no system key store.
-	for _, h := range []string{e.kyroHome, e.realKyroHome} {
+	for _, h := range append([]string{e.kyroHome, e.realKyroHome}, e.appHomes...) {
 		if h != "" && (e.underFold(p, h+"/signin") || same(p, h+"/keys.json")) {
 			return true
 		}
@@ -888,6 +911,15 @@ func (e *pathEnv) kyroFile(abs string) bool {
 		}
 		for _, h := range []string{e.kyroHome, e.realKyroHome} {
 			if h != "" && e.underFold(p, h) {
+				return true
+			}
+		}
+	}
+	// The other Kyro app's folder, its scratch and bench folders included:
+	// none of it is this session's.
+	for _, p := range []string{abs, e.realPath(abs)} {
+		for _, h := range e.appHomes {
+			if e.underFold(p, h) {
 				return true
 			}
 		}

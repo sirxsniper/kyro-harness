@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -326,7 +327,9 @@ type Info struct {
 	Started time.Time
 	Title   string // its name, or its first message
 	Named   bool   // the title is a name the user gave it
+	Fork    bool   // a fork of another session
 	Turns   int
+	Files   int    // the files its edit and write calls changed
 	Text    string // what was said, for searching (the start of it, for a long session)
 }
 
@@ -489,46 +492,141 @@ func List(dir string) []Info {
 		if !strings.HasSuffix(e.Name(), ".jsonl") {
 			continue
 		}
-		p := filepath.Join(dir, e.Name())
-		info := Info{Path: p}
-		if t, err := time.ParseInLocation("2006-01-02T15-04-05", strings.TrimSuffix(e.Name(), ".jsonl"), time.Local); err == nil {
-			info.Started = t
-		}
-		// A compaction rewrites the messages it keeps after a reset; reading
-		// past resets keeps a compacted session's title and turns, and a
-		// kept message is counted once.
-		msgs, _ := load(p, false)
-		typed := map[string]bool{}
-		var text strings.Builder
-		for _, m := range msgs {
-			if text.Len() < searchMax && (m.Role == "user" || m.Role == "assistant") {
-				t := StripNotes(FlatText(m.Content))
-				if !strings.HasPrefix(t, "[Kyro]") && !strings.HasPrefix(t, "[Summary of") {
-					text.WriteString(t + "\n")
-				}
-			}
-			if m.Role == "user" {
-				if s, ok := TypedText(m.Content); ok && !typed[s] {
-					typed[s] = true
-					if info.Title == "" {
-						info.Title = firstLine(s)
-					}
-					info.Turns++
-				}
-			}
-		}
-		info.Text = text.String()
-		if name, fork := meta(p); name != "" {
-			info.Title, info.Named = name, true
-		} else if fork && info.Title != "" {
-			info.Title += " (fork)"
-		}
-		if info.Turns > 0 {
+		if info, ok := Read(filepath.Join(dir, e.Name())); ok {
 			out = append(out, info)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Started.After(out[j].Started) })
 	return out
+}
+
+// Read describes one saved session, as List does; ok is false for one
+// with no turn yet (List leaves those out).
+func Read(p string) (info Info, ok bool) {
+	info = Info{Path: p}
+	if t, err := time.ParseInLocation("2006-01-02T15-04-05", strings.TrimSuffix(filepath.Base(p), ".jsonl"), time.Local); err == nil {
+		info.Started = t
+	}
+	// A compaction rewrites the messages it keeps after a reset; reading
+	// past resets keeps a compacted session's title and text.
+	msgs, _ := load(p, false)
+	var text strings.Builder
+	for _, m := range msgs {
+		if text.Len() < searchMax && (m.Role == "user" || m.Role == "assistant") {
+			t := StripNotes(FlatText(m.Content))
+			if !strings.HasPrefix(t, "[Kyro]") && !strings.HasPrefix(t, "[Summary of") {
+				text.WriteString(t + "\n")
+			}
+		}
+		if m.Role == "user" && info.Title == "" {
+			if s, ok := TypedText(m.Content); ok {
+				info.Title = firstLine(s)
+			}
+		}
+	}
+	info.Text = text.String()
+	info.Turns, info.Files = kept(p)
+	name, fork := meta(p)
+	info.Fork = fork
+	if name != "" {
+		info.Title, info.Named = name, true
+	} else if fork && info.Title != "" {
+		info.Title += " (fork)"
+	}
+	return info, info.Turns > 0
+}
+
+// kept counts the messages the user typed that the conversation holds now,
+// or that a compaction folded into its summary (each counted once), and the
+// files its edit and write calls changed, counted the same way: a reset
+// followed by a new summary is a compaction, whose earlier turns and files
+// still count; one without (a rewind) took the messages it left out away,
+// and the files only they changed.
+func kept(path string) (turns, files int) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0
+	}
+	defer f.Close()
+	compacted := map[string]bool{} // typed before a compaction
+	var seg, before []string       // typed since the last reset, and in the part before it
+	compactedFiles := map[string]bool{}
+	segFiles, beforeFiles := map[string]bool{}, map[string]bool{}
+	summary, prev := "", "" // the summary in this part, and in the one before the reset
+	newPart := false        // a reset was read, nothing typed after it yet
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	for sc.Scan() {
+		var r struct {
+			Kind string          `json:"kind"`
+			Msg  json.RawMessage `json:"msg"`
+		}
+		if json.Unmarshal(sc.Bytes(), &r) != nil {
+			continue
+		}
+		switch r.Kind {
+		case "reset":
+			before, seg, prev, summary, newPart = seg, nil, summary, "", true
+			beforeFiles, segFiles = segFiles, map[string]bool{}
+		case "message":
+			var m provider.Message
+			if json.Unmarshal(r.Msg, &m) != nil {
+				continue
+			}
+			for _, tc := range m.ToolCalls {
+				if tc.Function.Name != "write_file" && tc.Function.Name != "edit" {
+					continue
+				}
+				var a struct {
+					Path string `json:"file_path"`
+				}
+				if json.Unmarshal([]byte(tc.Function.Arguments), &a) == nil && a.Path != "" {
+					segFiles[filepath.Clean(a.Path)] = true
+				}
+			}
+			if m.Role != "user" {
+				continue
+			}
+			if arr, ok := m.Content.([]any); ok {
+				m.Content = loadParts(arr)
+			}
+			if t := FlatText(m.Content); strings.HasPrefix(t, "[Summary of the earlier conversation]") {
+				if newPart && t != prev {
+					// a compaction: the turns before it are in its summary
+					for _, s := range before {
+						compacted[s] = true
+					}
+					for f := range beforeFiles {
+						compactedFiles[f] = true
+					}
+					before, beforeFiles = nil, map[string]bool{}
+				}
+				summary = t
+				continue
+			}
+			if s, ok := TypedText(m.Content); ok {
+				newPart = false
+				seg = append(seg, s)
+			}
+		}
+	}
+	n := 0
+	for s := range compacted {
+		if !slices.Contains(seg, s) {
+			n++
+		}
+	}
+	seen := map[string]bool{}
+	for _, s := range seg {
+		if !seen[s] {
+			seen[s] = true
+			n++
+		}
+	}
+	for f := range segFiles {
+		compactedFiles[f] = true
+	}
+	return n, len(compactedFiles)
 }
 
 func firstLine(s string) string {
@@ -677,6 +775,44 @@ func load(path string, resets bool) ([]provider.Message, error) {
 		}
 	}
 	return msgs, sc.Err()
+}
+
+// SentTimes is when each message the user typed was first written to the
+// log, by its text (TypedText's): when it was sent. A compaction or a
+// rewind writes the messages it keeps again later, which the first time
+// leaves out. Kyro Desktop's sessions view shows it beside each message.
+func SentTimes(path string) map[string]time.Time {
+	out := map[string]time.Time{}
+	f, err := os.Open(path)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	for sc.Scan() {
+		var r struct {
+			T    time.Time       `json:"t"`
+			Kind string          `json:"kind"`
+			Msg  json.RawMessage `json:"msg"`
+		}
+		if json.Unmarshal(sc.Bytes(), &r) != nil || r.Kind != "message" || r.T.IsZero() {
+			continue
+		}
+		var m provider.Message
+		if json.Unmarshal(r.Msg, &m) != nil || m.Role != "user" {
+			continue
+		}
+		if arr, ok := m.Content.([]any); ok {
+			m.Content = loadParts(arr)
+		}
+		if s, ok := TypedText(m.Content); ok {
+			if _, seen := out[s]; !seen {
+				out[s] = r.T
+			}
+		}
+	}
+	return out
 }
 
 // loadParts is a message's parts as read back: the parts themselves when a

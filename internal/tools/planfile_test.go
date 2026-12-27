@@ -82,7 +82,7 @@ func TestApprovePlanAsksWhatComesNext(t *testing.T) {
 		q := (*asked)[0]
 		if q.Header != "Plan" || q.Show != tagsPlan || q.Text != "Approve this plan (.kyro/plans/tags.md)?" ||
 			strings.Join(q.Options, "|") != "Build it with a workflow|Build it now|Keep it for later" ||
-			strings.Join(q.Details, "|") != "build, critique, review, fix, final checks; recommended for bigger work|no workflow; recommended for small work|approved as it is; /build builds it" ||
+			strings.Join(q.Details, "|") != "build, critique, review, fix, final checks; for bigger work|no workflow; for small work|approved as it is; /build builds it" ||
 			q.Recommended != 1 || q.Other != "Change it" || q.OtherDetail != "say what to change" {
 			t.Fatalf("%s: the question: %+v", answer, q)
 		}

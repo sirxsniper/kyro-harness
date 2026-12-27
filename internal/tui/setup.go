@@ -200,8 +200,17 @@ func Secret(labelText string) (string, error) {
 	return readField("  "+labelText+": ", true, int(os.Stdin.Fd()), term.IsTerminal, askField)
 }
 
+// SayTo, when set, takes the lines Say would print, by kind: a program
+// that answers in data rather than on a terminal (Kyro Desktop's requests
+// for what kyro plugin, kyro mcp and kyro doctor do).
+var SayTo func(kind, text string)
+
 // Say prints a styled line during setup.
 func Say(kind, text string) {
+	if SayTo != nil {
+		SayTo(kind, text)
+		return
+	}
 	prepareTerminal()
 	switch kind {
 	case "title":

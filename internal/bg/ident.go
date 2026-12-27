@@ -2,7 +2,10 @@ package bg
 
 import (
 	"debug/buildinfo"
+	"runtime/debug"
 	"strings"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // Kyro Code's own Go build: the main package every release and every build
@@ -27,6 +30,12 @@ func Identify(path string) (version string, ok bool) {
 	if err != nil || bi.Path != MainPackage || bi.Main.Path != Module {
 		return "", false
 	}
+	// cmd/kyro built with the desktop tag is Kyro Desktop's session core:
+	// Kyro Desktop's, never Kyro Code's (kyro --kill leaves it alone), and
+	// the other way round.
+	if desktopBuild(bi.Settings) != !product.Terminal() {
+		return "", false
+	}
 	for _, s := range bi.Settings {
 		if s.Key != "-ldflags" {
 			continue
@@ -43,4 +52,19 @@ func Identify(path string) (version string, ok bool) {
 		return v, true
 	}
 	return "", true
+}
+
+// desktopBuild reports a build made with the desktop tag.
+func desktopBuild(settings []debug.BuildSetting) bool {
+	for _, s := range settings {
+		if s.Key != "-tags" {
+			continue
+		}
+		for _, t := range strings.Split(s.Value, ",") {
+			if strings.TrimSpace(t) == "desktop" {
+				return true
+			}
+		}
+	}
+	return false
 }

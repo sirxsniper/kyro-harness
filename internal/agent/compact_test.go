@@ -637,3 +637,34 @@ func TestFitTokensWithNoBudget(t *testing.T) {
 		}
 	}
 }
+
+// The context report's largest items say what each is: a tool's output
+// with its call as the screen sums it up, or which message the user typed;
+// the terminal's Largest lines stay as they were.
+func TestContextNamesItsLargestItems(t *testing.T) {
+	a, _ := newTestAgent(t, "http://127.0.0.1:1", permission.Full, &recUI{}, true)
+	a.msgs = []provider.Message{
+		{Role: "user", Content: "please fix the settings page " + strings.Repeat("and more ", 300)},
+		{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "c1", Function: provider.FuncCall{Name: "run_shell_command", Arguments: `{"command":"npm test"}`}}}},
+		{Role: "tool", Name: "run_shell_command", ToolCallID: "c1", Content: strings.Repeat("test output line\n", 900)},
+		{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "c2", Function: provider.FuncCall{Name: "read_file", Arguments: `{"file_path":"web/settings.css"}`}}}},
+		{Role: "tool", Name: "read_file", ToolCallID: "c2", Content: strings.Repeat("body { color: red }\n", 400)},
+		{Role: "assistant", Content: "done"},
+	}
+	r := a.Context()
+	if len(r.Items) != 3 {
+		t.Fatalf("items = %+v", r.Items)
+	}
+	if it := r.Items[0]; it.Tool != "run_shell_command" || it.Summary != "npm test" || it.Tokens <= r.Items[1].Tokens {
+		t.Fatalf("largest = %+v", it)
+	}
+	if it := r.Items[1]; it.Tool != "read_file" || !strings.Contains(it.Summary, "settings.css") {
+		t.Fatalf("second = %+v", it)
+	}
+	if it := r.Items[2]; it.User != 1 || it.Tool != "" {
+		t.Fatalf("third = %+v", it)
+	}
+	if len(r.Largest) != 2 || !strings.HasPrefix(r.Largest[0], "run_shell_command output · ") {
+		t.Fatalf("the terminal's lines changed: %v", r.Largest)
+	}
+}

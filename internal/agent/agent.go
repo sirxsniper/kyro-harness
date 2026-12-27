@@ -75,6 +75,21 @@ func (a *Agent) DropTools(names []string) {
 	a.perm.Unlock()
 }
 
+// AddRule puts a rule just saved into the running checker at once: effect
+// is allow, ask or deny (anything else is ignored).
+func (a *Agent) AddRule(effect, rule string) {
+	a.perm.Lock()
+	defer a.perm.Unlock()
+	switch effect {
+	case "allow":
+		a.checker.Rules.Allow = append(a.checker.Rules.Allow, rule)
+	case "ask":
+		a.checker.Rules.Ask = append(a.checker.Rules.Ask, rule)
+	case "deny":
+		a.checker.Rules.Deny = append(a.checker.Rules.Deny, rule)
+	}
+}
+
 // DropRule takes a saved rule out of the running checker at once.
 func (a *Agent) DropRule(rule string) {
 	drop := func(l []string) []string {
@@ -270,6 +285,7 @@ type Agent struct {
 	msgs       []provider.Message
 	lastPrompt int
 	charsPer   float64 // characters per token, measured on the last call (0: not yet)
+	perPiece   float64 // tokens a streamed piece held on the last reply (0: not yet; see liveTokens)
 	learned    int     // a window the server proved smaller than it reports (0: none)
 	ownID      string  // the conversation's id while there is no session log (see affinity)
 	answeredBy string  // the model the server last said answered in place of the one asked (see answeredLine)
@@ -806,7 +822,7 @@ func (a *Agent) SetModel(m Model) {
 	a.mu.Lock()
 	old := a.cfg.Main
 	a.cfg.Main = m
-	a.learned, a.charsPer = 0, 0 // another model or server: learn afresh
+	a.learned, a.charsPer, a.perPiece = 0, 0, 0 // another model or server: learn afresh
 	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = m.Info.ID, m.Provider, windowOf(m.Info.Context, a.cfg.ContextLimit)
 	a.mu.Unlock()
 	a.cfg.Log.Event("model", m.Provider+"/"+m.Info.ID)
@@ -825,7 +841,7 @@ func (a *Agent) SetModel(m Model) {
 func (a *Agent) ClearModel() {
 	a.mu.Lock()
 	a.cfg.Main = Model{}
-	a.learned, a.charsPer = 0, 0
+	a.learned, a.charsPer, a.perPiece = 0, 0, 0
 	a.lastStats.Model, a.lastStats.Provider, a.lastStats.CtxMax = "", "", 0
 	a.mu.Unlock()
 	a.cfg.Log.Event("model", "")
@@ -1604,6 +1620,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	// the step whose reply it may still be delivered for: a step that runs
 	// calls, or a note about the proof, moves past it.
 	report, reportAt, reportStep := "", time.Time{}, -1
+	// draft is the reply (its words) a note of Kyro's about the proof just
+	// asked the model to write again (or to prove first); the reply that
+	// comes back whole in its place, with no calls, makes it a draft on the
+	// screens (EvDraft). A note that asks nothing of the work (the task
+	// list's, what still runs) keeps that reply as the answer (report), so
+	// it never makes a draft.
+	draft := ""
 	turnStart := time.Now()
 	a.turnAt = turnStart
 	// proofFrom is where the changes this turn must prove begin: its own
@@ -1691,6 +1714,16 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 			a.cfg.Log.Event("text_tool_call", len(res.ToolCalls))
 		}
 		end.Tools += len(res.ToolCalls)
+		if draft != "" {
+			// The reply asked for again, written whole and ending the turn,
+			// takes the place of the one before it: not a line added to
+			// that one, nor a step with calls (the proof asked for).
+			if _, w := takeNext(res.Content); len(res.ToolCalls) == 0 && (res.FinishReason == "stop" || res.FinishReason == "") && redone(draft, w) {
+				a.ui.Event(Event{Kind: EvDraft, Sub: a.sub})
+				a.cfg.Log.Event("draft", nil)
+			}
+			draft = ""
+		}
 		if res.LastTurn {
 			end.Reason = "last_turn"
 			// The week's last turn: show the reply and end here. Every
@@ -1919,6 +1952,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				// and no proof that it failed before the change: said once
 				// more.
 				failNoted = true
+				draft = words
 				a.cfg.Log.Event("failing_noted", nil)
 				a.add(provider.Message{Role: "user", Content: a.failedAgainText()})
 				continue
@@ -1957,6 +1991,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 						}
 						shotAsks++
 						shotAskedAt = a.state.LastChange()
+						draft = words
 						a.cfg.Log.Event("shot_asked", map[string]any{"missing": a.state.ShotsMissing()})
 						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeShotAsked})
 						a.add(provider.Message{Role: "user", Content: note})
@@ -1965,6 +2000,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				case checkProveIt:
 					if proofAsks < 2 && !(proofAsks > 0 && said) && !a.state.TrivialSince(proofFrom) {
 						proofAsks++
+						draft = words
 						a.cfg.Log.Event("proof_asked", map[string]any{"files": len(a.state.SinceProof())})
 						a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: NoticeProofAsked})
 						a.add(provider.Message{Role: "user", Content: note})
@@ -2006,6 +2042,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				// user asked for was not made. Whatever was left undone must
 				// say so, in words a reader cannot miss.
 				toldUnasked = true
+				draft = words
 				a.add(provider.Message{Role: "user", Content: "[Kyro] If you left anything undone that deletes, overwrites or cannot be undone (one the request asked for, or one no one could answer a question about), write your reply again and say in it that it needs the user's approval. Otherwise repeat your reply as it was."})
 				continue
 			}
@@ -2023,6 +2060,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				// Failing checks have notes of their own, and a question
 				// waits for the user.
 				unprovenNoted = true
+				draft = words
 				a.cfg.Log.Event("unproven_noted", nil)
 				a.add(provider.Message{Role: "user", Content: unprovenNote(a.state)})
 				continue
@@ -2041,6 +2079,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				none := !has && a.sub == "" && !said && !unprovenNoted && !a.state.ChecksFailed() && !reCheckedSaid.MatchString(words) && (report == "" || a.state.LastChange().After(reportAt))
 				if has && !last || none {
 					blockAsked = true
+					draft = words
 					a.cfg.Log.Event("checked_asked", map[string]any{"none": none})
 					a.add(provider.Message{Role: "user", Content: a.checkedNote(turnStart, none)})
 					continue
@@ -2052,6 +2091,13 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 				end.Reason = "done"
 			}
 			end.Reply = strings.TrimSpace(res.Content)
+			if a.sub == "" && end.Reply == "" && ctx.Err() == nil {
+				// A reply with no words for the user (a model that wrote its
+				// answer in its thinking, and only its suggestion of the next
+				// message as its reply) would end the turn in silence.
+				a.ui.Event(Event{Kind: EvNotice, Level: "warn", Text: wordlessNotice(a.stats().Model, res.Reasoning)})
+				a.cfg.Log.Event("wordless_reply", map[string]any{"thinking": len(res.Reasoning)})
+			}
 			if a.sub == "" {
 				held := ""
 				if reportStep == step {
@@ -2179,6 +2225,49 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	return nil
 }
 
+// redone reports a reply asked for again that was written whole: words of
+// its own at least half as long as the reply before it, not a line added.
+func redone(was, now string) bool {
+	now = strings.TrimSpace(now)
+	return now != "" && 2*len(now) >= len(strings.TrimSpace(was))
+}
+
+// liveTokens is how many tokens a reply has streamed so far, for the speed
+// shown while it writes. A server that drafts (MTP, a draft model) sends
+// several tokens in one piece (Kyro's engine on DeepSeek: about 2.9), so
+// counting pieces showed half the speed or less. The pieces count with the
+// tokens a piece held on the last reply (perPiece, 0 before one is known),
+// and never fewer than the characters at 4.5 a token, which stays under
+// the tokens of prose, code and tool calls alike, so a server that sends
+// one token a piece still reads by its pieces.
+func liveTokens(pieces, chars int, perPiece float64) float64 {
+	return max(float64(pieces)*max(perPiece, 1), float64(chars)/4.5)
+}
+
+// perPieceOf is the tokens a streamed piece held in a whole reply, as its
+// usage counts them (0 when it does not say, or the reply is too short to
+// tell). Usage that counts tokens the stream never showed (a server's
+// hidden reasoning: fewer than 2 characters a token) is not taken.
+func perPieceOf(res *provider.Result) float64 {
+	if res == nil || res.Usage.CompletionTokens <= 0 || res.Chunks < 16 {
+		return 0
+	}
+	toks := float64(res.Usage.CompletionTokens)
+	if float64(outputChars(res))/toks < 2 {
+		return 0
+	}
+	return min(max(toks/float64(res.Chunks), 1), 8)
+}
+
+// outputChars is what a reply wrote: its words, its thinking and its calls.
+func outputChars(res *provider.Result) int {
+	n := len(res.Content) + len(res.Reasoning)
+	for _, tc := range res.ToolCalls {
+		n += len(tc.Function.Name) + len(tc.Function.Arguments)
+	}
+	return n
+}
+
 // call sends the conversation to the model and streams the reply.
 func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	a.mu.Lock()
@@ -2201,6 +2290,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	a.mu.Lock()
 	a.sentLen = len(a.msgs)
 	system := a.cfg.System
+	perPiece := a.perPiece
 	log, record := a.cfg.Log, a.sub == "" && m.Client.SignsReasoning() && system != a.sysLogged
 	if record {
 		a.sysLogged = system
@@ -2328,7 +2418,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 	defer gotFirst.Do(func() { close(firstCh) })
 
 	var first time.Time
-	chunks := 0
+	chunks, outChars := 0, 0
 	lastEmit := time.Now()
 	// Calls written as text stay off the screen; a server whose calls are
 	// always native (Anthropic) has all its words shown. Such a server's
@@ -2376,7 +2466,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			}
 			// The reply starts over: nothing the dropped one streamed counts,
 			// for what is held back, the loop guards or the word filters.
-			first, chunks = time.Time{}, 0
+			first, chunks, outChars = time.Time{}, 0, 0
 			gate, next = callGate{off: gate.off}, nextGate{}
 			argsTool, argsLen, argsSaid = "", 0, time.Time{}
 			argsHead.Reset()
@@ -2444,6 +2534,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
 		}
 		chunks++
+		outChars += len(d.Reasoning) + len(d.Content) + len(d.Args)
 		if d.ToolName != "" {
 			argsTool, argsID, argsLen = d.ToolName, d.ToolID, 0
 			argsHead.Reset()
@@ -2468,7 +2559,7 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		}
 		if now.Sub(lastEmit) > 250*time.Millisecond && now.Sub(first) > 300*time.Millisecond {
 			lastEmit = now
-			st.LiveTPS = float64(chunks) / now.Sub(first).Seconds()
+			st.LiveTPS = liveTokens(chunks, outChars, perPiece) / now.Sub(first).Seconds()
 			a.ui.Event(Event{Kind: EvStats, Stats: st})
 		}
 	}
@@ -2558,15 +2649,18 @@ func (a *Agent) call(ctx context.Context) (*provider.Result, error) {
 		a.lastPrompt = res.Usage.PromptTokens + res.Usage.CompletionTokens
 		a.charsPer = min(max(float64(sentChars)/float64(res.Usage.PromptTokens), 1.5), 6)
 	}
+	if k := perPieceOf(res); k > 0 {
+		a.perPiece = k
+	}
 	ls := &a.lastStats
 	ls.Working = false
 	ls.LiveTPS = 0
 	if res.GenTime > 0 {
-		toks := res.Usage.CompletionTokens
-		if toks == 0 {
-			toks = res.Chunks
+		toks := float64(res.Usage.CompletionTokens)
+		if toks == 0 { // no usage: its pieces, as the speed while it wrote counted them
+			toks = liveTokens(res.Chunks, outputChars(res), a.perPiece)
 		}
-		ls.LastTPS = float64(toks) / res.GenTime.Seconds()
+		ls.LastTPS = toks / res.GenTime.Seconds()
 	}
 	// A call that went out while another of Kyro's own ran on the server
 	// waited behind it or shared the server with it: its time to the first
@@ -2992,6 +3086,10 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "needs approval: " + v.Reason, IsError: true, Sub: a.sub})
 			return nil
 		}
+		// The call's row says what it asks about while its card waits: the
+		// arguments' updates come at most every 150 ms while they stream,
+		// so the last one (with the file's name) may never have been said.
+		ui.Event(Event{Kind: EvToolArgs, Tool: name, CallID: tc.ID, Summary: summary, Size: len(tc.Function.Arguments), Sub: a.sub})
 		a.perm.RLock()
 		remember, rememberLabel := a.checker.Remember(name, args)
 		a.perm.RUnlock()

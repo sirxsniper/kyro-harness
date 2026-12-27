@@ -1,0 +1,55 @@
+{
+  "models": [
+    {"id": "fake-tools", "context": 131072, "max_output": 32768, "reasoning": true}
+  ],
+  "tps": 400,
+  "turns": [
+    {"name": "plan-approve", "match": {"tool": "write_file", "any": "PLAN[.]md"}, "reply": [{"tool": "approve_plan", "args": {"plan_file": "PLAN.md", "then": "keep"}}]},
+    {"name": "write", "match": {"user": "(?i)write a file"}, "reply": [
+      {"reasoning": "I will write hello.txt."},
+      {"text": "Writing hello.txt."},
+      {"tool": "write_file", "args": {"file_path": "hello.txt", "content": "Hello from the fake model.\n"}}
+    ]},
+    {"name": "edit", "match": {"user": "(?i)edit the file"}, "reply": [
+      {"tool": "edit", "args": {"file_path": "hello.txt", "old_string": "Hello", "new_string": "Hi"}}
+    ]},
+    {"name": "read", "match": {"user": "(?i)read the file"}, "reply": [
+      {"tool": "read_file", "args": {"file_path": "hello.txt"}}
+    ]},
+    {"name": "shell", "match": {"user": "(?i)run a command"}, "reply": [
+      {"text": "Running it."},
+      {"tool": "run_shell_command", "args": {"command": "echo fake-shell-ok"}}
+    ]},
+    {"name": "job", "match": {"user": "(?i)start a job"}, "reply": [
+      {"tool": "run_shell_command", "args": {"command": "ping -n 30 127.0.0.1", "is_background": true}}
+    ]},
+    {"name": "jobs", "match": {"user": "(?i)list the jobs"}, "reply": [
+      {"tool": "jobs", "args": {"action": "list"}}
+    ]},
+    {"name": "todo", "match": {"user": "(?i)make a list"}, "reply": [
+      {"tool": "todo_write", "args": {"todos": [
+        {"content": "Read the code", "status": "completed"},
+        {"content": "Write the change", "status": "in_progress"},
+        {"content": "Run the tests", "status": "pending"}
+      ]}}
+    ]},
+    {"name": "ask", "match": {"user": "(?i)ask me"}, "reply": [
+      {"tool": "ask_user", "args": {"question": "Which colour should the button be?", "header": "Colour", "options": [
+        {"label": "Red", "description": "Loud"},
+        {"label": "Blue", "description": "Calm", "recommended": true}
+      ]}}
+    ]},
+    {"name": "plan", "match": {"user": "(?i)plan it"}, "reply": [
+      {"tool": "write_file", "args": {"file_path": "PLAN.md", "content": "# Plan\n\n1. Do the thing.\n2. Test it.\n"}}
+    ]},
+    {"name": "helper", "match": {"user": "(?i)use a helper"}, "reply": [
+      {"tool": "agent", "args": {"role": "explorer", "task": "List the files in this folder and report them.", "title": "Look around"}}
+    ]},
+    {"name": "picture", "match": {"user": "(?i)take a picture"}, "reply": [
+      {"tool": "screenshot", "args": {"url": "about:blank", "width": 400, "height": 300, "wait_ms": 100}}
+    ]},
+    {"name": "after-ask", "match": {"tool": "ask_user"}, "reply": [{"text": "You answered: {{tool_result}}"}]},
+    {"name": "after-tool", "match": {"after": "tool"}, "reply": [{"text": "The {{tool}} step finished: {{tool_result}}"}]}
+  ],
+  "default": {"reply": [{"text": "Fake reply to: {{user}}"}]}
+}

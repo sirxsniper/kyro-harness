@@ -7,6 +7,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
@@ -57,6 +58,13 @@ func TestIdleCompactSettings(t *testing.T) {
 	}
 	if idleCompactText(s) != "after 10 min, above 15%" {
 		t.Fatal(idleCompactText(s))
+	}
+	// Kyro Desktop's boards say it "from 15%" (it compacts at 15% too)
+	product.Set(product.KyroDesktop)
+	desk := idleCompactText(s)
+	product.Set(product.KyroCode)
+	if desk != "after 10 min, from 15%" {
+		t.Fatal(desk)
 	}
 	zero := 0
 	s.IdleCompactMinutes = &zero

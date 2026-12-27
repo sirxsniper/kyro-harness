@@ -10,6 +10,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // /mcp: the MCP servers, each to turn on or off, connect again, or look
@@ -110,7 +111,7 @@ func mcpState(st ext.ServerStatus) string {
 func (m *model) mcpActions(st ext.ServerStatus) tea.Cmd {
 	lasts := "saved in your settings"
 	if st.Source != "user" {
-		lasts = "until you close Kyro Code: the server is not in your own settings"
+		lasts = "until you close " + product.Name() + ": the server is not in your own settings"
 	}
 	look := pickItem{"Show its tools", drawableLine(strings.Join(st.Tools, ", ")), "show"}
 	if st.State == ext.StateFailed {
@@ -207,7 +208,7 @@ func (m *model) mcpSetOn(name string, on bool) tea.Cmd {
 	}
 	line := "The MCP server " + drawableLine(name) + " is " + onOff(on)
 	if !saved {
-		line += " until you close Kyro Code; the file it is set in stays as it is"
+		line += " until you close " + product.Name() + "; the file it is set in stays as it is"
 	}
 	return m.mcpChanged(name, line+".", gone)
 }

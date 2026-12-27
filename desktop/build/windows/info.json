@@ -1,0 +1,19 @@
+{
+	"fixed": {
+		"file_version": "0.1.2",
+		"product_version": "0.1.2"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "0.1.2",
+			"ProductVersion": "0.1.2",
+			"CompanyName": "Daniel Cojocaru",
+			"FileDescription": "Kyro Desktop",
+			"LegalCopyright": "© 2026 Daniel Cojocaru",
+			"ProductName": "Kyro Desktop",
+			"InternalName": "kyro-desktop",
+			"OriginalFilename": "kyro-desktop.exe",
+			"Comments": "The Kyro coding agent on your desktop"
+		}
+	}
+}

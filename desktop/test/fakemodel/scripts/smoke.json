@@ -1,0 +1,22 @@
+{
+  "models": [
+    {"id": "fake-model", "context": 131072, "max_output": 32768, "reasoning": true, "efforts": ["low", "medium", "high"]}
+  ],
+  "tps": 200,
+  "turns": [
+    {
+      "name": "greet",
+      "match": {"user": "(?i)^hello"},
+      "reply": [
+        {"reasoning": "The user says hello. I will answer briefly."},
+        {"text": "Hello! I am the fake model. Your message was: {{user}}"}
+      ]
+    }
+  ],
+  "default": {
+    "reply": [
+      {"reasoning": "Answering a scripted test message."},
+      {"text": "Fake reply to: {{user}}"}
+    ]
+  }
+}

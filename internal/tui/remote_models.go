@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // A page chooses the model as /model does (the console's
@@ -202,7 +203,7 @@ func (m *model) rcSetModel(name string, raw json.RawMessage, res *rcResult) tea.
 	}
 	list := m.o.ListModels
 	if list == nil {
-		return res.refuse("Kyro Code has no model " + value + ".")
+		return res.refuse(product.Name() + " has no model " + value + ".")
 	}
 	res.wait = true // settled once the list is read (rcModelFound)
 	return func() tea.Msg {
@@ -225,7 +226,7 @@ func (m *model) rcModelFound(name, value string, choices []ModelChoice, res *rcR
 	c, ok := findModel(choices, value)
 	switch {
 	case !ok:
-		res.refuse("Kyro Code has no model " + value + ".")
+		res.refuse(product.Name() + " has no model " + value + ".")
 	case name == "model" && m.running:
 		res.refuse("Kyro is working; wait for it to finish or press Esc first.")
 	default:

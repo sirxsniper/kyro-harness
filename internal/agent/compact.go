@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -562,6 +564,18 @@ type ContextReport struct {
 	System, Summary, Conversation, ToolOutput, Free int
 	CachePct                                        int
 	Largest                                         []string
+	// Items are the largest tool outputs and messages typed, the largest
+	// first (at most 3), for a window that names them its own way.
+	Items []ContextItem
+}
+
+// ContextItem is one of the largest things in the context: a tool's output
+// (Tool, with its call as the screen sums it up) or a message the user
+// typed (User: its place among them, 1 for the first).
+type ContextItem struct {
+	Tool, Summary string
+	User          int
+	Tokens        int
 }
 
 // Context reports what fills the context window.
@@ -574,18 +588,36 @@ func (a *Agent) Context() ContextReport {
 		n    int
 	}
 	var items []item
+	var shown []ContextItem
+	calls := map[string]provider.FuncCall{}
+	typed := 0
 	for _, m := range msgs {
 		n := estTokens(msgChars(m))
+		for _, tc := range m.ToolCalls {
+			calls[tc.ID] = tc.Function
+		}
 		switch {
 		case m.Role == "tool":
 			r.ToolOutput += n
 			items = append(items, item{m.Name + " output", n})
+			it := ContextItem{Tool: m.Name, Tokens: n}
+			if c, ok := calls[m.ToolCallID]; ok {
+				var args map[string]any
+				if json.Unmarshal([]byte(c.Arguments), &args) == nil {
+					it.Summary = SummariseIn(a.cfg.Root, m.Name, args)
+				}
+			}
+			shown = append(shown, it)
 		case m.Role == "user":
 			if s, ok := m.Content.(string); ok && strings.HasPrefix(s, "[Summary of the earlier conversation]") {
 				r.Summary += n
 				continue
 			}
 			r.Conversation += n
+			if _, ok := session.TypedText(m.Content); ok {
+				typed++
+				shown = append(shown, ContextItem{User: typed, Tokens: n})
+			}
 		default:
 			r.Conversation += n
 		}
@@ -602,6 +634,9 @@ func (a *Agent) Context() ContextReport {
 			for i := range items {
 				items[i].n = scale(items[i].n)
 			}
+			for i := range shown {
+				shown[i].Tokens = scale(shown[i].Tokens)
+			}
 		}
 		r.Used = st.CtxUsed
 		r.CachePct = st.CachePct
@@ -617,6 +652,8 @@ func (a *Agent) Context() ContextReport {
 	for i := 0; i < len(items) && i < 3; i++ {
 		r.Largest = append(r.Largest, fmt.Sprintf("%s · %s", items[i].name, kTok(items[i].n)))
 	}
+	slices.SortStableFunc(shown, func(x, y ContextItem) int { return y.Tokens - x.Tokens })
+	r.Items = shown[:min(len(shown), 3)]
 	return r
 }
 

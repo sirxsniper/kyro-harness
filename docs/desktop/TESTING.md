@@ -1,0 +1,463 @@
+# Kyro Desktop: testing
+
+How each layer of Kyro Desktop is tested, how to run it, and how to add to
+it. The plan behind it is [PLAN.md](PLAN.md) (c) and (d).
+
+| Layer | What it proves | Where | Run |
+|---|---|---|---|
+| Engine | Kyro Code unchanged; the desktop seams (`remote` views, `product`, `tui` desktop mode) | root packages | `go test ./...` at the root (throwaway home) |
+| Desktop unit | the contract (Go = TS), prefs, paths, sessions, projects, import, attach, updates | `desktop/internal/**` | `cd desktop && go test ./internal/...` |
+| Fake model server | the scripted server itself, both APIs | `desktop/test/fakemodel` | `cd desktop && go test ./test/fakemodel/` |
+| Core protocol | the session core over its wire protocol, against the fake server, no window | `desktop/test/coretest` | `cd desktop && go test ./test/coretest/` |
+| Frontend unit | reducer, store, components with the mock | `desktop/frontend/src/**/*.test.ts` | `cd desktop/frontend && npm test` |
+| Frontend in a browser | every screen against the mock backend, in the installed Edge | `desktop/e2e/specs/<area>/mock-*.spec.ts` | `pwsh desktop/scripts/e2e.ps1 -Project mock` |
+| E2E, real window | the user's paths in the real WebView2 window, real cores, the fake server | `desktop/e2e/specs/<area>/app-*.spec.ts` | `pwsh desktop/scripts/e2e.ps1` |
+| Resources | idle and streaming CPU, memory, start time, sizes against the budget | `desktop/e2e/specs/measure/*.measure.ts` | `pwsh desktop/scripts/measure.ps1` |
+| Live | the user's main paths in the real window against a real model server (any model) | `desktop/e2e/specs/live/live-*.spec.ts` | `pwsh desktop/scripts/live.ps1 -Model <id>` (announced first: it uses the loaded model) |
+
+## Rules every test keeps
+
+- **Throwaway folders only.** Every app or core a test starts gets
+  `KYRO_DESKTOP_HOME` in a throwaway folder; the E2E library also points
+  `KYRO_HOME` (Kyro Code's home, which the import offer reads) into it, and
+  the core tests also `USERPROFILE` and `HOME`. The real
+  `%APPDATA%\Kyro Desktop`, `%LOCALAPPDATA%\Kyro Desktop` and `~/.kyro` are
+  never read or written. Root Go tests run with
+  `KH=$(mktemp -d /d/temp/kd-XXXX); KYRO_HOME=$KH KYRO_DESKTOP_HOME=$KH KYRO_KILL_SCOPE=$KH go test ./...; rm -rf $KH`.
+- **Ports.** The fake server, WebView2's debugging port and the mock
+  frontend take free ports on 127.0.0.1; 8080, 8090, 8091, 8092, 8888 and
+  18080 are refused everywhere (the fake server refuses them even when
+  asked).
+- **No live models, no GPU** in any automated test: the fake server only.
+  The live suite (below) is the one exception, run only by hand with
+  `live.ps1`, never part of the default run.
+- **Own processes only.** The E2E library ends an app with
+  `kyro-desktop --quit` on that app's own home (its process tree is ended
+  only if it has not gone 15 s later); a core test closes the core's stdin
+  (killed 10 s later if still there); a fake server ends when its stdin
+  closes.
+- **First starts probe local ports.** A core with no model server at all
+  asks localhost's usual model ports (8080, 11434, 1234 …) for a running
+  server, as Kyro Code does. Tests therefore start with a server set up
+  (`settings.json` names the fake one) and reach the connect step through
+  `/connect` or Settings, never through an empty first start (see Requests
+  in PLAN.md).
+
+## The fake model server (`desktop/test/fakemodel`)
+
+A Go package (and a command) that answers as a model server would:
+
+- **OpenAI-compatible**: `GET /v1/models` (with the fields the engine reads:
+  `context_length`, `max_output_tokens`, `capabilities` tools/vision/reasoning,
+  `supported_reasoning_efforts`, `loaded`), `POST /v1/chat/completions`
+  streamed (SSE chunks, `reasoning_content`, tool calls in pieces by index,
+  the finish reason, a usage chunk, `[DONE]`) or whole.
+- **Anthropic Messages**: `POST /v1/messages` streamed (`message_start`,
+  thinking blocks with their signature, text, `tool_use` with
+  `input_json_delta`, `message_delta`, `message_stop`) or whole, and the
+  models list in Anthropic's shape (when the request has `anthropic-version`).
+  The engine reaches Anthropic's API only at api.anthropic.com, so the core
+  and E2E tests use the OpenAI side; the Anthropic side is checked by the
+  package's own tests.
+- **Records every request** (never a key: only whether one was sent): the
+  model, tools offered, system prompt, the last message's role, the newest
+  user text, tool results by call id, pictures, effort, the turn that
+  answered, the status and the outcome (done, error, dropped, hung, gone).
+
+### Scripts
+
+JSON (or `fakemodel.Script` in Go). For each chat request the first turn
+whose `match` holds and that has answers left answers it; `default` answers
+the rest ("OK." when there is none).
+
+```json
+{
+  "models": [{"id": "fake-model", "context": 131072, "reasoning": true}],
+  "tps": 200,
+  "turns": [
+    {"name": "write", "match": {"user": "(?i)write a file"}, "reply": [
+      {"reasoning": "I will write hello.txt."},
+      {"text": "Writing it."},
+      {"tool": "write_file", "args": {"file_path": "hello.txt", "content": "hi\n"}}
+    ]},
+    {"name": "after", "match": {"tool": "write_file"}, "reply": [{"text": "Done: {{tool_result}}"}]}
+  ],
+  "default": {"reply": [{"text": "Fake reply to: {{user}}"}]}
+}
+```
+
+| Part | Fields |
+|---|---|
+| model | `id`, `context`, `max_output`, `no_tools` (no native tool calls; its tool steps are left out), `reject_tools` (400 when tools are offered), `vision`, `accept_images` (a picture to a model without vision is refused with 400 unless set), `reasoning`, `think_tags` (reasoning streamed in the content between `<think>` tags), `no_reasoning` (reasoning steps left out), `efforts`, `loaded`, `owned_by` |
+| match | `user` (regexp on the newest user text, when the last message is the user's), `tool_result` (regexp, when the last message is a tool result), `tool` (that result's tool), `after` (`user` or `tool`), `system`, `not_system`, `any` (the whole body), `model`, `tools` (offered or not), `images` (the newest user message has a picture), `api` |
+| turn | `name`, `match`, `times` (0 = any number), `reply` (steps), `finish` (`stop`, `tool_calls`, `length`, `refusal`; default by whether it called a tool), `usage` (`prompt`, `completion`, `cached`; estimated when 0), `headers` (e.g. `x-kyro-week-used-percent`), `tps`, `chunk` |
+| step | one of: `error` {`status`, `message`, `type`, `code`, `retry_after`, `headers`} (before any output: the HTTP answer; after: an error event), `drop` (cut the connection), `hang` (send nothing more until the client leaves), `wait_ms` (+ `ping`: keep-alives every second), `reasoning`, `long_reasoning` (n tokens), `text`, `long` (n generated tokens, one a piece), `tool` + `args` (+ `id`); each may set `tps` and `chunk` |
+
+Texts and tool arguments fill in `{{user}}`, `{{tool_result}}`, `{{tool}}`,
+`{{model}}` and `{{n}}` (the request's number). Example scripts:
+`desktop/test/fakemodel/scripts/smoke.json` (a greeting), `tools.json`
+(write, edit, read, shell, a job, jobs, the task list, a question, a plan,
+a subagent, a screenshot), `kinds.json` (model kinds, long output, slow first
+token, weekly limit, busy, context too long, crash, drop, hang, refusal,
+cut at the cap, a big context).
+
+The engine's tool names: `read_file`, `write_file`, `edit`, `glob`,
+`grep_search`, `repo_map`, `run_shell_command`, `todo_write`, `workflow`,
+`approve_plan`, `ask_user`, `web_search`, `web_fetch`, `screenshot`,
+`browser`, `verify`, `try_checks`, `save_memory`, `agent`, `jobs`, `lsp`,
+`session_search`, `skill`.
+
+### Running it
+
+- In Go: `s, _ := fakemodel.Start(fakemodel.Options{Script: sc})`,
+  `s.URL()` (the base URL with `/v1`), `s.Chats()`, `s.WaitRequests(n, d)`,
+  `s.SetScript(sc)`, `s.Close()`.
+- By hand: `pwsh desktop/scripts/fakemodel.ps1 -Script tools` prints its
+  base URL and runs until Ctrl+C.
+- From outside (the E2E specs): `GET /_fake/requests?since=N`,
+  `DELETE /_fake/requests`, `GET`/`PUT /_fake/script`, `POST /_fake/reset`,
+  `GET /_fake/health`.
+
+## Core protocol tests (`desktop/test/coretest`)
+
+`go test ./test/coretest/` (from `desktop/`) builds the core once
+(`go build -tags desktop ./cmd/kyro` into a temporary folder; `KD_CORE=<exe>`
+uses a built one), then each test makes a throwaway home whose
+`settings.json` names a fake server, starts a core in a throwaway project and
+talks the wire protocol as the window does, keeping the transcript and state
+exactly as the frontend's store does (`reduce.ts`). About 20 s.
+
+- `-short` skips the slow ones (the server going away waits for the engine's
+  retries, about 30 s).
+- `KD_STRICT=1` fails the tests that stop at a known engine issue (they skip
+  otherwise, saying what it is; see "Known issues").
+
+Covered: the trust question; a streamed turn folded into a few appends;
+permission once / always / no (with what to do instead, which the model
+gets); Bypass running unasked while a change to Kyro's own files (KYRO.md)
+is still asked, with no "always"; stop mid-turn (the request ends too);
+messages while working (told, take back, after the turn, the queue part);
+the commands part, `/help`, `/settings` (dismissed), `/model` with the
+model's use picker; `-c`, `/new`, `/resume`; `/rewind`; `/compact` (the
+summary request and the `compacted` item); models without tool calling,
+without reasoning, with reasoning in think tags, a refused tools request, a
+picture sent to a model without vision going to the vision model; a refusal,
+the weekly limit, a 400; a dropped stream tried again; `ask_user` answered
+and `todo_write`; a subagent asking the model with its own task and coming
+back as an `agent` item with its report; a background job as a `job` item
+that ends; the server going away mid-stream. Kyro Desktop's own
+side: the core says Kyro Desktop (User-Agent `kyro-desktop/…`, the model's
+first line, its home; no item or command says Kyro Code); `desktop.changes`,
+`desktop.copy` (reply and code), `desktop.settings` and a row's own picker
+(a hidden row refused), `desktop.context`, `desktop.state` and the `desktop`
+part; a session the window does not show sending about 2 frames a second
+(28 when shown).
+
+A test in short:
+
+```go
+s, srv, h := ready(t, sc, HomeOptions{Files: map[string]string{"a.go": "package a\n"}}, StartOptions{Args: []string{"--mode", "auto"}})
+s.Idle()
+end := s.Turn("write a file")           // sends, waits for that turn's turn_end
+p := s.Prompt("permission")             // the open prompt
+s.Answer(p, "once", nil)
+s.WaitItem("done", func(it Item) bool { return it.Kind == "tool_call" && it.Str("status") == "done" })
+s.Run("model", "")                      // a slash command
+s.Send(map[string]any{"type": "set_control", "name": "model", "value": "fake/other"})
+```
+
+## E2E in the real window (`desktop/e2e`)
+
+`pwsh desktop/scripts/e2e.ps1` builds the app into a throwaway run folder
+(`%TEMP%\kd-e2e-xxxxxx`), builds the fake server, installs the E2E packages
+when missing (Playwright 1.66, no browser download), runs the `app` project
+and removes the run folder when everything passed. When something failed it
+keeps the folder: `results\<test>\` has the failed test's screenshot, screen
+text, the backend events it recorded, the window's and sessions' logs and the
+fake server's requests. Options: `-SkipBuild` (use `desktop\bin`),
+`-AppDir <dir>`, `-Grep <title>`, `-Project mock|app|measure`, `-Keep`.
+
+Without the script: `cd desktop/e2e && npx playwright test --project=app`
+(global setup builds what is missing; `KD_APP_DIR` points at another build).
+Keep `KD_RUN_DIR` short: WebView2's data folder nests deep in each home, and
+a long path made the Playwright worker crash.
+
+### The library
+
+`import { test, expect } from "../../lib/fixtures.ts"` gives the `launch`
+fixture (and `app`, one launched with the defaults). `launch(options)`:
+a throwaway home, a fake server playing `script`, the window started with
+`KYRO_DESKTOP_CDP_PORT` on a free port, Playwright connected over CDP, a
+recorder of every backend event installed, and (when a folder is opened)
+the first session ready. Options: `script`, `fake` (share one server),
+`noServer`, `model`, `vision`, `subagent`, `trust` (default true),
+`settings`, `files`, `git`, `kyroCode` (files of a fake `~/.kyro`, for the
+import offer), `prefs`, `folder` (true = the project, a path, or false),
+`env`, `waitReady`, `home` (start again in a kept home).
+
+`App`:
+
+| Member | Does |
+|---|---|
+| `page`, `browser` | Playwright's page (the window's) and connection |
+| `home` {root, dir, user, project}, `fake`, `pid`, `webviewDir` | the throwaway folders, the fake server, the window's process |
+| `call(method, ...args)` | a backend method by its Go name (`"Boot"`, `"OpenSession"`, `"Command"` …), as the frontend calls it |
+| `sessions()`, `waitReady()` | the running sessions; wait for one to be ready |
+| `events(name?)`, `waitForEvent(name, pred)`, `clearEvents()`, `protocolEvents()` | the backend events recorded (`kd:frame`, `kd:session`, `kd:alert` …) and the session protocol's events inside the frames |
+| `screenText()`, `waitForText(text)` | what is on screen |
+| `byRole(role, name)`, `click(role, name)`, `clickLabel(label)` | find and click by role and accessible name, or by label, text or title |
+| `composer()`, `sendMessage(text)` | the message box; type and send with Enter |
+| `screenshot(name)` | into the test's results (`shots\`) |
+| `measure(seconds)` | the app's processes (window, cores, WebView2): private and working set MB, CPU ms and % of a core |
+| `front()` | brings the window back (from minimised too) |
+| `quit({keep})` | `kyro-desktop --quit` on its home, the fake server stopped, the folder removed |
+
+### The specs there now
+
+- `specs/smoke/app-smoke.spec.ts`: the app starts on the fake server, a
+  message typed in the window gets its streamed reply on screen.
+- `specs/joins/app-joins.spec.ts`, the joins whatever the frontend draws:
+  two sessions in two projects at once; a second launch with a folder
+  handing it over (`kd:open`) and exiting; quitting while Kyro works
+  (marked, see Known issues); a conversation closed and opened again
+  (marked); a permission asked and answered from the window; the import
+  offer reading a fake `~/.kyro` and leaving it byte for byte as it was;
+  the projects list with the live session; the trust question answered
+  from the window; a setting changed through `desktop.setting` saved in
+  `settings.json`; the window's maximised place kept after a restart; the
+  changes view after a turn.
+- `specs/packages/app-packages.spec.ts` (with `-PackageDir`): the portable
+  app and the installed app each run a session; install and uninstall in a
+  test root.
+- `specs/tour/app-tour.spec.ts`, the boards' main paths as the user takes
+  them in the real window: the welcome of an empty session, an Ask-mode
+  permission card answered from the window, the turn's proof (one tile a
+  turn), the work, changes and sessions views (the live conversation
+  listed), the palette, the composer's Options, Attach and Context
+  popovers, Settings; a question card, the every-time guard in Bypass (a
+  change to KYRO.md, two answers only, declined), a refusal said once;
+  streaming with a message sent after the turn (shown once) and nothing
+  moving once idle; the first run from welcome to the trusted project.
+  `KD_SHOTS=<folder>` also saves a screenshot of each screen.
+- `specs/asks-app-*.spec.ts`, everything Kyro asks and the window's own
+  questions, each answer checked where it lands (the file, the rule saved,
+  what the model was told, the goal's state, trusted.json): permission
+  cards (once, don't ask again, no with words, Esc, keys, typing held as a
+  card arrives, Auto and Bypass, the card's mode control, a subagent's
+  card, a card answered elsewhere); the every-time guards (Kyro's own
+  files, a user account, keys on the desktop, a run as another user,
+  stopping a program the test started itself; never answered by waiting,
+  Bypass or typing); `ask_user`, `/plan` and Plan first, `/goal` agreed,
+  carried on until met, paused, replaced, cleared; the folder trust
+  question, Quit and Close while working, Run a task in the background, a
+  background job, a session not on screen calling (its toast and Open), a
+  second launch's folder, a core that ends unasked, `/fork`, Delete; nothing
+  moving while a card waits. `KD_SHOTS=<folder>` saves the key screens.
+- `specs/work-app-*.spec.ts`, the work and its views, each action checked
+  where it lands (the project's files, git, the core's items, the saved
+  conversations, the processes): the task list; a workflow through all five
+  phases with its builder, critic, reviewer and fixer, and one stopped while
+  its reviewer works; agents inside the turn and in the background, watched
+  and stopped (their command ends with them); background jobs (live
+  output, the port a server serves, copy, Stop, S, the panel's Stop, Stop
+  all); the bench (picker, your own prompt, a run beside the conversation,
+  its judged card, the work view's Bench, stops); the Changes view (every
+  scope, letters, word highlights, previous / next, a patch git applies,
+  undo and redo); Pictures (real screenshots at both widths, reviews, a
+  fault named, the filters, the viewer); Sessions (timeline, undo and redo,
+  export, rename, search, rewind, fork, resume, delete); a git commit.
+  `work-lib.ts` is their library; `KD_SHOTS_WORK=<folder>` sets where the
+  key screens go.
+- `specs/remote-app-viewer.spec.ts`, remote control watched from the web
+  page: a real Kyro console on this computer (`lib/console.ts` runs
+  `lib/console_up.py`: the console of the kyro-console checkout
+  `KD_CONSOLE_DIR` as its own tests run it, its fake engine, a throwaway
+  data folder, free ports, three test accounts with two-step on, made for
+  the run) and the installed Edge as the page. The window signs in with the
+  device code approved by the test account; the page shows the history and
+  a turn streaming, sends a message, answers cards yes and no with words and
+  stops a turn; another account and a browser not signed in get nothing;
+  the window counts the page (1 watching, 0 when it leaves), says why after
+  the page's End, and its own off ends the page in Kyro Desktop's words; a
+  phone-wide page has no sideways scroll. Skipped without `KD_CONSOLE_DIR`
+  (`KD_CONSOLE_PYTHON` names the Python, `KD_RC_SHOTS` a folder for the
+  screenshots of both sides).
+- `specs/smoke/mock-smoke.spec.ts`: the frontend loads on its mock backend
+  in Edge without an error.
+- `specs/measure/resources.measure.ts`: the resource probe (below).
+
+### Adding specs
+
+Each frontend area has its own folder, `desktop/e2e/specs/<area>/`
+(`shell`, `composer`, `panel`, `settings`, `palette` …): `app-*.spec.ts` run
+in the real window, `mock-*.spec.ts` against the mock frontend
+(`mockURL` fixture: Vite with `--mode mock` on a free port, opened in the
+installed Edge, `channel: "msedge"`). Prefer roles and accessible names
+(`getByRole("button", { name: "Send" })`) over CSS classes, and check what
+the user sees (`waitForText`) or what reached the model
+(`app.fake.chats()`), not the frontend's internals.
+
+```ts
+test("a permission card", async ({ launch }) => {
+  const app = await launch({ script: { turns: [{ match: { user: "^write" }, reply: [{ tool: "write_file", args: { file_path: "a.txt", content: "x" } }] }] } });
+  await app.sendMessage("write it");
+  await app.click("button", /allow once/i);
+  await app.waitForText("a.txt");
+});
+```
+
+## Resources (`desktop/scripts/measure.ps1`)
+
+Builds the production app (or `-SkipBuild`/`-AppDir`), then measures with the
+real window on the fake server, and prints the table of ARCHITECTURE.md
+section 9 with each figure, its target and pass/fail; the JSON (with every
+sample's detail) goes to `-Json` (default `%TEMP%\kd-measure-<time>.json`).
+
+1. Start: the window's first paint and the first session ready, from the
+   process's launch; a cold start (new home) and a warm one (same home).
+2. Idle with the window in front, one idle session: CPU % of one core and
+   private / working set memory per process kind.
+3. Idle minimised.
+4. A reply streamed at 1,000 tokens a second (20,000 tokens): CPU per
+   process kind, frames a second received by the page, and the page's
+   script + layout + style time per frame (CDP `Performance.getMetrics`).
+5. Two more sessions in two more projects: how long each takes to be ready
+   after `OpenSession`, and the private memory each adds.
+6. `idleSessionMinutes` set to 1: whether the unseen idle sessions end.
+7. Sizes: both programs, the installer and portable exe (`-PackageDir`),
+   the frontend's gzip size.
+
+`-Quick` samples 10 s instead of 60 and skips step 6 (about 1 minute in
+all); `-IdleSeconds n` sets the samples' length.
+
+## Packages (`desktop/scripts/package.ps1`)
+
+`pwsh desktop/scripts/package.ps1 -Version 0.1.2` builds the app into
+`desktop\bin` (or `-SkipBuild`) and makes, in `-Out` (default
+`desktop\bin\packages`):
+
+- `KyroDesktop-Setup-x64.exe` (about 21 MB): the per-user installer, a Go
+  program (`desktop/build/installer/setup`) carrying the window and the core
+  gzip-compressed. It installs into `%LOCALAPPDATA%\Programs\Kyro Desktop`
+  without administrator rights, adds the Start menu entry "Kyro Desktop",
+  "Open in Kyro Desktop" on folders and folder backgrounds in Explorer, App
+  Paths (`Win+R kyro-desktop`) and its uninstall entry, all under HKCU; asks
+  a running Kyro Desktop to quit first; asked, it offers a desktop shortcut
+  (an update keeps one that is there); `/S` is silent (the updater), `/D=`
+  another folder, `/desktop` a desktop shortcut. "Uninstall Kyro
+  Desktop.exe" `/uninstall [/S] [/purge]` removes it, keeping
+  `%APPDATA%\Kyro Desktop` and `%LOCALAPPDATA%\Kyro Desktop` unless purged
+  (or the question answered yes). It says so when the WebView2 runtime is
+  missing (never on Windows 11). No NSIS is needed (none is installed here,
+  and installing it needs administrator rights); the plan's NSIS features
+  are all in the Go installer.
+- `KyroDesktop-x64.exe` (about 53 MB): the portable app, the window with the core
+  inside (`-tags portable`); the core goes once into `Kyro Desktop Data\bin`
+  beside it, and its home is that folder.
+- `checksums.txt`: `<sha256>  <name>` per file, as the updater reads it.
+
+The names carry no version (it is in each program's file details and the
+release's tag `desktop-v<v>`), so the download links stay the same from one
+release to the next; the updater also takes the first builds'
+`KyroDesktop-Setup-<v>.exe`.
+
+Tests: `go test ./build/installer/...` installs and uninstalls with a fake
+payload in a test root (registry under `HKCU\Software\KyroDesktopTest`,
+removed after); the E2E specs in `specs/packages` (with
+`-PackageDir desktop\bin\packages`) run the real installer silently with
+`KD_SETUP_TEST_ROOT`, start the installed app and the portable app on the
+fake server, and uninstall. With `-PreviousSetup` (the last release's
+installer, `KD_PREVIOUS_SETUP`) the spec also installs that release with a
+desktop shortcut, runs it, installs this one over it silently as the
+updater does, and checks that the shortcut stays and points at the app, the
+uninstall entry and the window say the new version, and the uninstaller
+removes it all. Nothing is ever installed for real by a test.
+
+## Known issues the tests found
+
+The tests mark a fault known and reported: core tests skip at the point
+unless `KD_STRICT=1`; E2E specs are `test.fail` (shown as expected
+failures) unless `KD_STRICT=1`, and turn red once fixed, when the marker
+comes off.
+
+None is open now. Fixed and turned into plain checks: the `state` event's
+`status` part (the window now knows a session works, so `Quit(false)` asks),
+`OpenSession` with a conversation's path, reasoning streamed in `<think>`
+tags inside the content (it streams as thinking), and an OpenAI-compatible
+`refusal` (the notice "The model declined to answer: …", the declined text
+not kept). `TestTheSetupToolSpeaksTheWindowsTypes` runs the built core's
+setup tool (doctor, ports, mcp) and decodes each answer strictly into the
+window's types, so a renamed field fails it.
+
+## Live (`desktop/scripts/live.ps1`)
+
+The main paths in the real window against a real model server, so the app
+is proven with whatever model is loaded, not only the fake one. Not part of
+any default run: the specs skip without `KD_LIVE_MODEL`, and the `live`
+Playwright project is run only by the script. It never starts a model
+server and never loads or switches a model.
+
+```
+pwsh desktop\scripts\live.ps1 -Model Lyra -Vision
+pwsh desktop\scripts\live.ps1 -Model Nova -Grep "L3:|L4:" -SkipBuild -Shots <folder>
+```
+
+The script refuses to start while one of `-HoldFiles` exists (the owner's
+"no GPU now" switches), checks that `-Model` is listed and loaded at `-Base`
+(default `http://127.0.0.1:8090/v1`), reads the server's key from `-KeyFile`
+into the variable `-KeyEnv` (default `KC_LIVE_KEY`; never printed, written
+or put on a command line), builds the app into a run folder under
+`-RunRoot` (default `D:\temp\kdl\<id>`; `-AppDir` or `-SkipBuild` to use a
+built one) and runs the `live` project. Every app gets a throwaway home in
+the run folder (`KYRO_DESKTOP_HOME`, `KYRO_HOME`), `KYRO_KILL_SCOPE` the run
+folder, `KYRO_NO_LOCAL_SCAN=1`, and `reserved_ports` 8080, 8090-8092, 8888
+and 18080 in its settings; its server is saved with `key_env`, never with
+the key. Screenshots (`<model>-<step>.png`, dark, 1440 × 920) and
+`live-results-<model>.json` (each scenario's status, time, notes, every
+request it made, its screenshots) go to `-Shots` (default
+`<RunRoot>\shots\<model>`). The run folder goes when everything passed
+(`-Keep` keeps it); a failure keeps it with the failed scenario's
+screenshot, screen text, events and logs in `results\`.
+
+The specs are driven only by the environment the script sets:
+`KD_LIVE_MODEL`, `KD_LIVE_BASE`, `KD_LIVE_KEY_ENV`, `KD_LIVE_VISION=1` (the
+model takes pictures), `KD_LIVE_SHOTS`, `KD_LIVE_OUT`. Each app talks to
+the server through a recording pass-through proxy (`live-lib.ts`) on a free
+port: what the app asked (model, effort, sampling fields, tools, pictures)
+and what came back (sizes, finish, usage, tok/s) are checked and recorded;
+no header is kept, so never a key. Every request is checked to name
+`-Model`, and every turn's replies to show no raw thought, tool call or
+template tokens (`<think>`, `[THINK]`, `[TOOL_CALLS]`, `<|im_start|>`, DeepSeek's `<｜…｜>` and DSML …).
+Assertions check behaviour (a file written and run, a card answered from
+the window, a stream stopped, what reached the model), never a model's
+exact words, nor the order of its steps (a tool row is found by its item,
+not by the file it names: a model may look for hello.py before writing
+it); timeouts are generous (a tool task may take minutes).
+
+| Id | Scenario |
+|---|---|
+| L1 | First run: the welcome's "Any server by address", the project picked and trusted, the live address, the key as `$KC_LIVE_KEY` (the key field takes `$NAME`: the server is saved with `key_env`), the server named, the loaded model taken and listed as loaded and current; the key is nowhere in the home; a first reply (or, from a model that wrote its words only in its thinking, the notice that says so with the thought folded) |
+| L2 | A Markdown reply with a code block: headings, a list, highlighted code, no `<think>`, tool-call or template markup in it; thinking folded (a thought of 10 s or more as "Thought for …", a shorter one opened with Ctrl T); a turn that only talked has no footer, its speed is the status bar's "last reply" and the Session tab's; the status bar's tokens; no sampling field the user did not set |
+| L3 | Ask mode: "create hello.py … then run it": a permission card for the write and one for the command (the shell's, or Kyro's checks', "Kyro wants to run these checks", which its tools steer a model to), answered from the window; the write's row with its diff, the command's output "5" (or the check that passed comparing it), the footer's files and figures; the Changes view lists hello.py |
+| L4 | An edit to hello.py shown as a diff (card and row); Undo this turn in the Changes view; the file as it was, and the view offering Redo this turn (never a second undo, which would take back an earlier turn) |
+| L5 | A long story stopped mid-stream: idle at once, "Stopped", the server's request ended, the box usable; then a message sent "After this turn" (the split Send) while a turn works: queued, sent when the turn ends, answered |
+| L6 | Plan first in Options: the next message plans; the plan approval card; Build it now; the work done |
+| L7 | Bypass chosen in Options (never a start mode), a fresh folder: a small page made and checked; no card asked (a guard asked would be declined, never allowed); the proof and picture rows shown |
+| L8 | Options' reasoning effort changed (the levels waited for as the window shows them; a server that lists levels the window does not offer fails it): the next request carries it; the Context popover and the status: the model's window as the server lists it |
+| L9 | With `-Vision`: a PNG attached with the Attach button; the model says what is in it (a red disc); the request carried the picture to that model |
+| L10 | While a real reply streams: the app's CPU and private memory by process (window, core, WebView2), then idle after the turn; the model's tok/s (the app's and the proxy's); set against the budget in the notes (the resource probe is its gate); after the turn no endless animation runs and the CPU is near nothing |
+| L11 | A second session in a second project (Ctrl Shift O) opened while the first works: both finish; the rail switches between them, each with its own conversation |
+
+## Live checklist (by hand, announced first: it loads models)
+
+What the live suite does not cover yet:
+
+On the owner's PC, with Kyro Desktop installed or from `desktop\bin`:
+
+1. Import from Kyro Code (servers, sign-in), then a Kyro console model
+   (the loaded one): a turn with tools, a permission card, answer now.
+2. A cloud provider with vision: a pasted picture.
+3. A local server without tool calling; one with reasoning on and off.
+4. A long streamed reply; a workflow; a subagent; a background job.
+5. Two sessions in two projects at once; close while working; reopen.
+6. The window minimised during a turn: the notification, click to return.

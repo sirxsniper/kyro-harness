@@ -20,6 +20,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
@@ -112,6 +113,9 @@ type Options struct {
 	// Headless: no screen (a background session, kyro --rc --fg). Nothing
 	// is drawn and the terminal is never asked anything (headless.go).
 	Headless bool
+	// Desktop: a session of Kyro Desktop's (desktop.go). Nothing is drawn
+	// either; the window is the way in, through the view it watches.
+	Desktop bool
 	// Registry is this process's entry among the Kyro Code processes
 	// (nil: none), kept up to date with the conversation and remote
 	// control, so kyro ps and kyro --rc see them.
@@ -314,6 +318,7 @@ type model struct {
 	rc rcState
 
 	hl    *headless   // the session without a screen, while it runs (headless.go)
+	desk  *deskState  // the session of Kyro Desktop's, while it runs (desktop.go)
 	upd   updateState // a newer Kyro, as the last check found (updates.go)
 	intro *introState // the start banner's opening in the inline screen, while it plays (intro.go)
 }
@@ -455,6 +460,10 @@ func tick() tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
+	if m.o.Desktop {
+		// The size, the window's view and the first message (desktop.go).
+		return func() tea.Msg { return deskStartMsg{} }
+	}
 	if m.o.Headless {
 		// The size, remote control and the first message, in that order
 		// (headless.go).
@@ -641,7 +650,7 @@ func (m *model) headerAt(w int, s logoState, t int) string {
 	if m.a.Mode() == permission.Full {
 		mode = bypassWord(modeName)
 	}
-	info := []string{sBold.Render("Kyro Code") + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · ") + mode}
+	info := []string{sBold.Render(product.Name()) + "  " + sDim.Render(m.o.Version), modelLine, shown + sDim.Render(" · ") + mode}
 	// The hints keep to the window's width, whole ones only, so the line
 	// never wraps: the opening draws the banner in the live area and hands
 	// it over printed, and both must take the same rows.
@@ -691,7 +700,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// each would draw the whole screen once more; the timer (ten a second)
 	// and keys look for a gap just as well.
 	_, event := msg.(evMsg)
-	if !m.full && m.sized && m.work == nil && since > 300*time.Millisecond && !working && !event && !m.o.Headless {
+	if !m.full && m.sized && m.work == nil && since > 300*time.Millisecond && !working && !event && !m.o.Headless && !m.o.Desktop {
 		need := 3
 		if m.running {
 			need = 5
@@ -709,6 +718,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case hlMsg:
 		return m, m.hlUpdate(msg)
+	case deskMsg:
+		return m, m.deskUpdate(msg)
 	case screenStopMsg:
 		return m, tea.Quit // saved as at /exit; the goodbye says why
 
@@ -752,7 +763,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.drawnWidth = msg.Width
 			// The logo's opening starts with this first frame; in the
 			// inline screen it plays in the live area (intro.go).
-			if openingPlays && !m.o.Headless {
+			if openingPlays && !m.o.Headless && !m.o.Desktop {
 				m.logo.opened = m.logoClock()
 				m.startIntro()
 			}
@@ -899,6 +910,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.FocusMsg:
 		back := m.away()
 		m.focusKnown, m.focused = true, true
+		if m.desk != nil {
+			m.desk.unseen = false // Kyro Desktop's window shows the session: its work is seen
+		}
 		endNotice(0) // you are here
 		if back {
 			return m, m.focusBack()
@@ -974,7 +988,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, m.emit(static(sDim.Render("  Your messages Kyro had not read are back in the input box."))))
 			}
 		}
+		m.deskToldRead() // what Kyro read joins Kyro Desktop's conversation
+		held := m.deskToldHeld()
 		unread := m.toldInBox(m.a.TakeInbox()) // written during the turn, after its last step
+		m.rc.items.told = nil                  // read, or sent on now as the next message (shown already)
 		next := m.takeQueued()
 		// The same piece of work goes on; a message sent during a
 		// compaction starts a new one.
@@ -983,6 +1000,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case unread != "" && next != "":
 			cmds = append(cmds, m.startTurnShown(unread+"\n\n"+next, false))
 		case unread != "":
+			if m.desk != nil {
+				m.deskToldTurn(unread, held) // the window's queue strip had it, not its conversation
+			}
 			cmds = append(cmds, m.startTurnShown(unread, true))
 		case next != "":
 			cmds = append(cmds, m.startTurn(next))
@@ -1089,20 +1109,27 @@ func (m *model) takeBackToBox() (tea.Cmd, bool) {
 // takeBack takes every message Kyro has not read yet (told for its next
 // step, or kept for after the turn), joined, so it can be changed or kept.
 func (m *model) takeBack() string {
+	m.deskToldRead() // what Kyro read stays in Kyro Desktop's conversation
 	var parts []string
 	if m.a != nil {
+		n := m.a.InboxLen() // the newest told messages are the ones not read
 		if unread := strings.TrimSpace(m.toldInBox(m.a.TakeInbox())); unread != "" {
 			parts = append(parts, unread)
 		}
+		// Not read, so not said: their items go from a page's conversation.
+		m.rcDropUnread(&m.rc.items.told, n)
 	}
+	queued := m.rc.items.queued
 	if q := m.takeQueued(); q != "" {
 		parts = append(parts, q)
+		m.rcDropUnread(&queued, len(queued))
 	}
 	return strings.Join(parts, "\n\n")
 }
 
 // takeQueued returns the messages typed while Kyro worked, joined.
 func (m *model) takeQueued() string {
+	m.rc.items.queued = nil // sent on or taken back: no longer waiting
 	if len(m.queued) == 0 {
 		return ""
 	}
@@ -1263,6 +1290,9 @@ func (m *model) endRun() {
 	m.reason.buf.Reset()
 	m.argsTool = nil
 	m.regSync(true) // kyro ps: idle, with the conversation's title
+	if m.desk != nil {
+		m.rcState(false) // Kyro Desktop's window learns at once that the session is idle
+	}
 }
 
 // compactTitle heads the compaction notice; only one Kyro started on its
@@ -1308,7 +1338,7 @@ func (m *model) clearScreenTo(blocks ...block) tea.Cmd {
 // ---- view ---------------------------------------------------------------------
 
 func (m *model) View() string {
-	if m.o.Headless {
+	if m.o.Headless || m.o.Desktop {
 		return "" // nothing is drawn, and hundreds of events a second lay out no frame
 	}
 	s := m.view()

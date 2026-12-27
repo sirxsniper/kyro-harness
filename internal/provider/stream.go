@@ -56,6 +56,13 @@ type streamState struct {
 	finished           bool      // a finish reason came
 	shown              bool      // something was passed to onDelta
 	notes              noteSplit // the console's notes in the reasoning, as it streams
+	// think moves reasoning a server streams inside the content, as a
+	// leading <think> block, to the reasoning; thought is that reasoning.
+	think   thinkSplit
+	thought strings.Builder
+	// refusal is what the server sent in its refusal field: the model
+	// declined, in its words.
+	refusal strings.Builder
 
 	// poolHit is told when the console's note says the request waits for
 	// room in a shared pool (may be nil).
@@ -599,6 +606,28 @@ func (c *Client) apply(st *streamState, ch *wireChunk, onDelta func(Delta)) {
 			out.Content = *d.Content
 		}
 		finish := choice.FinishReason != nil && *choice.FinishReason != ""
+		if st.think.state != thinkOff {
+			// Reasoning in its own field: the content is the answer.
+			if raw != "" || st.reasoning.Len() > 0 {
+				_, held := st.think.off()
+				out.Content = held + out.Content
+			}
+			if out.Content != "" {
+				th, rest := st.think.feed(out.Content)
+				out.Reasoning += th
+				out.Content = rest
+			}
+			if len(d.ToolCalls) > 0 || finish {
+				th, rest := st.think.off()
+				out.Reasoning += th
+				out.Content += rest
+			}
+		}
+		if d.Refusal != nil && *d.Refusal != "" {
+			// The model declined: what it says is not the reply.
+			st.refusal.WriteString(*d.Refusal)
+			answered = true
+		}
 		if out.Content != "" || len(d.ToolCalls) > 0 || finish {
 			// The thinking is over: a note still open was the model's own
 			// thinking, begun with the mark, and is shown as thinking.
@@ -640,6 +669,9 @@ func (c *Client) apply(st *streamState, ch *wireChunk, onDelta func(Delta)) {
 		}
 		st.content.WriteString(out.Content)
 		st.reasoning.WriteString(raw) // byte for byte, notes included: it goes back as it came
+		if raw == "" {
+			st.thought.WriteString(out.Reasoning)
+		}
 		if onDelta != nil {
 			// A note is status, not the reply: a drop after it alone sends
 			// the request again as if nothing was shown.
@@ -676,8 +708,26 @@ func (c *Client) finish(st *streamState, r Request) *Result {
 	if !st.first.IsZero() {
 		res.GenTime = st.last.Sub(st.first)
 	}
+	if th, rest := st.think.off(); th+rest != "" { // the stream ended in the middle of a tag
+		st.thought.WriteString(th)
+		st.content.WriteString(rest)
+	}
 	res.Content = st.content.String()
 	res.Reasoning = st.reasoning.String()
+	if res.Reasoning == "" && st.think.used {
+		res.Reasoning = strings.TrimSpace(st.thought.String())
+	}
+	if refusal := strings.TrimSpace(st.refusal.String()); refusal != "" || res.FinishReason == "refusal" {
+		// The model declined (a refusal field, or the finish reason): what
+		// it wrote is not a reply, and none of it is kept, as for an
+		// Anthropic refusal.
+		if refusal == "" {
+			refusal = res.Content
+		}
+		res.FinishReason, res.Refusal = "refusal", openAIRefusal(refusal)
+		res.Content = ""
+		st.calls = nil
+	}
 	if res.Reasoning == "" {
 		if th, rest := SplitThink(res.Content); th != "" {
 			res.Reasoning, res.Content = th, rest

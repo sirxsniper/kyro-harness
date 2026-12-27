@@ -55,11 +55,11 @@ func (m *model) rewindChoose(i int) tea.Cmd {
 		items = append(items, pickItem{"Files and conversation", "put the files back and remove this message and all after it", rewindWhat{true, true, false}})
 	}
 	if t.HasConversation() && m.a.HasModel() {
-		label, what := "Conversation, keeping a note", "as conversation only, and keep a short note of what was tried after it"
 		if t.HasFiles() {
-			label, what = "Files and conversation, keeping a note", "as files and conversation, and keep a short note of what was tried after it"
+			items = append(items, pickItem{"Files and conversation, keeping a note", "as files and conversation, and keep a short note of what was tried after it", rewindWhat{true, true, true}})
 		}
-		items = append(items, pickItem{label, what, rewindWhat{t.HasFiles(), true, true}})
+		// the files kept as they are, the note kept too
+		items = append(items, pickItem{"Conversation, keeping a note", "as conversation only, and keep a short note of what was tried after it", rewindWhat{false, true, true}})
 	}
 	if t.HasConversation() {
 		items = append(items, pickItem{"Conversation only", "remove this message and all after it; keep the files as they are", rewindWhat{false, true, false}})
@@ -70,7 +70,16 @@ func (m *model) rewindChoose(i int) tea.Cmd {
 	if len(items) == 0 {
 		return m.say("That message can no longer be rewound: its part of the conversation was summarised and no snapshot of the files was taken before it.", "warn")
 	}
-	m.pick = &picker{title: "Rewind to before: " + truncate(drawableLine(firstLineOf(t.Text)), max(m.width-30, 20)), items: items, onPick: func(it pickItem) tea.Cmd {
+	// When it was sent and how far this goes back, under the choices.
+	sent := "Sent at " + whenText(t.When)
+	if t.When.IsZero() {
+		sent = "Sent in an earlier session"
+	}
+	note := sent + " · goes back " + plural1(len(turns)-i, "turn", "turns")
+	if t.HasFiles() {
+		note += " · its files can change back"
+	}
+	m.pick = &picker{title: "Rewind to before: " + truncate(drawableLine(firstLineOf(t.Text)), max(m.width-30, 20)), items: items, note: note, onPick: func(it pickItem) tea.Cmd {
 		w := it.Value.(rewindWhat)
 		if w.note {
 			return m.startRewindNote(i, t.Text, w.files)
@@ -113,6 +122,7 @@ func (m *model) rewound(i int, text string, conversation bool, msg string, err e
 		}
 	}
 	m.recall(text)
+	m.deskBack(text)
 	m.histIdx = -1
 	var kept tea.Cmd
 	if shown != nil {
@@ -202,6 +212,7 @@ func (m *model) doFork(i int) tea.Cmd {
 		t := turns[i].Text
 		text = "Forked into a new session from before “" + truncate(firstLineOf(t), 60) + "”; the message is in the input box to change and send. The original is kept: /resume opens it. The files are as they are now."
 		m.recall(t)
+		m.deskBack(t)
 	}
 	m.printed = append(m.printed, notice(text+stoppedNote(stopped), "ok"))
 	return tea.Batch(m.reflow(), git)

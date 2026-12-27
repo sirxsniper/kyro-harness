@@ -15,6 +15,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -42,6 +43,12 @@ type rcResult struct {
 	text    *string
 	files   []remote.FileResult
 	wait    bool // its prompt opens later (a list read in the background)
+	// desk: Kyro Desktop's window sent it (its own commands, and what only
+	// it may run). result is a desktop command's result; deferred: it is
+	// sent later, by the work the command started (rcAck).
+	desk     bool
+	result   any
+	deferred bool
 }
 
 // rcPending is a result that waits for the prompt its command opens.
@@ -53,14 +60,14 @@ type rcPending struct {
 // refuse marks the command refused with its line, which the terminal
 // shows too.
 func (r *rcResult) refuse(line string) tea.Cmd {
-	r.refused, r.message = true, line
+	r.refused, r.message = true, product.Say(line)
 	return nil
 }
 
 // said keeps a line the screen says while the command runs.
 func (r *rcResult) said(text, level string) {
 	if len(r.lines) < 50 {
-		r.lines = append(r.lines, remote.Line{Level: levelOf(level), Text: remote.Clean(text)})
+		r.lines = append(r.lines, remote.Line{Level: levelOf(level), Text: remote.Clean(product.Say(text))})
 	}
 }
 
@@ -69,7 +76,7 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 	if !m.rcOn() {
 		return nil
 	}
-	res := &rcResult{id: c.ID, by: c.By}
+	res := &rcResult{id: c.ID, by: c.By, desk: m.desk != nil && m.rc.view != nil && m.rc.view.Owns(c.ID)}
 	m.rc.cmd.res = res
 	before := m.rc.ask.id
 	var cmd tea.Cmd
@@ -91,6 +98,10 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 			break
 		}
 		res.what, res.text = "taken_back", &back
+		if res.desk {
+			cmd = m.say(deskBackNotice, "info")
+			break
+		}
 		cmd = m.say("Taken back from the console: what Kyro had not read yet.", "info")
 	case "answer_now":
 		if cmd = m.answerNow(); cmd == nil {
@@ -101,6 +112,10 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 	case "cancel_queued":
 		cmd = res.refuse("Kyro takes back what it has not read as a whole.")
 	default:
+		if strings.HasPrefix(c.Type, "desktop.") && res.desk {
+			cmd = m.deskCommand(c, res) // Kyro Desktop's own (desktop_state.go)
+			break
+		}
 		cmd = res.refuse("Kyro does not know that command.")
 	}
 	m.rc.cmd.res = nil
@@ -119,6 +134,8 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 	case res.wait:
 		m.rc.cmd.pending = &rcPending{res: res, until: time.Now().Add(8 * time.Second)}
 		return tea.Batch(cmd, m.rcStateNow())
+	case res.deferred:
+		return tea.Batch(cmd, m.rcStateNow()) // the work it started answers
 	}
 	m.rcAck(res, "")
 	return tea.Batch(cmd, m.rcStateNow())
@@ -126,7 +143,7 @@ func (m *model) rcCommand(c rcCmdMsg) tea.Cmd {
 
 // rcAck sends a command's result.
 func (m *model) rcAck(res *rcResult, prompt string) {
-	a := remote.Ack{CommandID: res.id, Status: remote.Accepted, What: res.what, Lines: res.lines, Text: res.text, Files: res.files}
+	a := remote.Ack{CommandID: res.id, Status: remote.Accepted, What: res.what, Lines: res.lines, Text: res.text, Files: res.files, Result: res.result}
 	switch {
 	case res.refused:
 		a.Status, a.Message = remote.Refused, firstOf(res.message, 300)
@@ -226,20 +243,36 @@ func (m *model) rcSend(c rcCmdMsg, res *rcResult) tea.Cmd {
 		atts = append(atts, remote.Upload(a, 0))
 		res.files = append(res.files, remote.FileResult{Blob: a.Blob, Status: "attached"})
 	}
+	// The files' mentions and notes go on lines of their own under what was
+	// written (no empty first line when nothing was).
+	under := func(s, more string) string {
+		if s = strings.TrimRight(s, " \n"); s == "" {
+			return more
+		}
+		return s + "\n" + more
+	}
+	written := strings.TrimRight(text, " \n")
 	if len(mentions) > 0 {
-		text = strings.TrimRight(text, " \n") + "\n" + strings.Join(mentions, " ")
+		text = under(text, strings.Join(mentions, " "))
 	}
 	if len(notes) > 0 {
-		text = strings.TrimRight(text, " \n") + "\n" + strings.Join(notes, "\n")
+		text = under(text, strings.Join(notes, "\n"))
 	}
 	if !saysSomething(text, m.pastes) {
 		return res.refuse("There is nothing to send.")
 	}
+	files := text[len(written):] // the lines naming the files ("" when none)
 	text, kept := m.keepSecrets(text)
 	if len(kept) > 0 {
 		m.keptNote = keptNotice(kept)
 	}
-	m.rc.items.from = &rcFrom{id: c.ID, by: c.By, attachments: atts, pastes: pastes, afterTurn: c.AfterTurn}
+	from := &rcFrom{id: c.ID, by: c.By, attachments: atts, pastes: pastes, afterTurn: c.AfterTurn}
+	if m.desk != nil && len(mentions)+len(notes) > 0 && written != "" && strings.HasSuffix(text, files) {
+		// Kyro Desktop shows the message as written; its files are the
+		// chips under it.
+		from.shown = strings.TrimSuffix(text, files)
+	}
+	m.rc.items.from = from
 	defer func() { m.rc.items.from = nil }()
 	m.sentAt = time.Now()
 	cmd := m.deliver(text, &rcDeliver{res: res, afterTurn: c.AfterTurn})
@@ -311,11 +344,24 @@ func (m *model) remoteNote(note string) string {
 
 // commandsOffPage are the commands a page never runs: what acts only on
 // the terminal, quitting, and remote control itself.
+// commandsOnDesk are those of commandsOffPage that Kyro Desktop's window
+// runs: remote control (its link beside the window), and worktrees (a new
+// one goes on in a session of its own: the window opens it).
+var commandsOnDesk = map[string]bool{"remote-control": true, "rc": true, "worktree": true, "worktrees": true}
+
 var commandsOffPage = map[string]bool{"copy": true, "terminal-setup": true, "exit": true, "quit": true, "remote-control": true, "rc": true, "hotkeys": true, "keys": true, "worktree": true, "worktrees": true}
 
 // rcRun runs a page's command as /name args typed with Enter.
 func (m *model) rcRun(c rcCmdMsg, res *rcResult) tea.Cmd {
 	name := strings.TrimSpace(c.Name)
+	if res.desk && commandsOnDesk[name] {
+		res.what = "ran"
+		line := "/" + name
+		if a := strings.TrimSpace(c.Args); a != "" {
+			line += " " + a
+		}
+		return m.slash(line)
+	}
 	if name == "" || commandsOffPage[name] || strings.ContainsAny(name, " \n") {
 		return res.refuse("/" + name + " is only run in the terminal.")
 	}
@@ -385,10 +431,35 @@ func (m *model) rcSet(c rcCmdMsg, res *rcResult) tea.Cmd {
 	return res.refuse("Kyro has no setting " + c.Name + " to change from a page.")
 }
 
+// rcStopWorkflow stops the running workflow for the user (a page's "Stop
+// the workflow", target "workflow"): the turn it runs in, when one runs,
+// and its agents and jobs, also those it waits for between turns; the
+// files stay as they are, and it is kept as stopped in its phase.
+func (m *model) rcStopWorkflow(res *rcResult) tea.Cmd {
+	if s := m.a.State(); s == nil {
+		return res.refuse("No workflow is running.")
+	} else if _, wf := s.Snapshot(); wf == nil || wf.Phase == "done" {
+		return res.refuse("No workflow is running.")
+	}
+	var stop tea.Cmd
+	if m.running {
+		stop = m.stop()
+	}
+	res.what = "stopping"
+	a := m.a
+	return tea.Batch(stop, m.say("Stopping the workflow: its agents and jobs stop; the files stay as they are.", "ok"), func() tea.Msg {
+		a.StopWorkflow("the user stopped it")
+		return nil
+	})
+}
+
 // rcStopWork is Esc from a page: the turn stops, and the messages Kyro
 // had not read go back to that page, not into the terminal's box. With a
 // target, that background agent or job alone.
 func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
+	if c.Target == "workflow" {
+		return m.rcStopWorkflow(res)
+	}
 	if t := c.Target; t != "" {
 		var id int
 		switch {
@@ -424,8 +495,12 @@ func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
 	if !m.running && m.noting == nil && m.loading == nil {
 		return res.refuse("Nothing is running.")
 	}
+	var said tea.Cmd
 	if back := m.takeBack(); back != "" {
 		res.text = &back
+		if res.desk {
+			said = m.say(deskBackNotice, "info") // the window puts them back in its message box
+		}
 	}
 	res.what = "stopping"
 	// As ctrl+c on a box (keyPermission, keyAsk): the question on screen
@@ -443,11 +518,15 @@ func (m *model) rcStopWork(c rcCmdMsg, res *rcResult) tea.Cmd {
 		}
 		p.remote = ""
 		if !m.running || m.stopping {
-			return wake
+			return tea.Batch(said, wake)
 		}
 	}
-	return m.stop()
+	return tea.Batch(said, m.stop())
 }
+
+// deskBackNotice is Kyro Desktop's line when the messages Kyro had not read
+// go back into its message box (taken back, or with a stop).
+const deskBackNotice = "Your messages Kyro had not read are back in the message box."
 
 // The agent events of a page's message, as an item's note: Kyro reads it at
 // its next step, or after this turn.
@@ -516,7 +595,12 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		// Tab while Kyro works: kept for after this turn.
 		m.queued = append(m.queued, text)
 		rd.res.what = "queued"
-		m.rcUser(text, noteAfterTurn, false, false)
+		if m.desk == nil {
+			// Kyro Desktop's queue strip shows it; the next turn's own
+			// message is its place in the conversation.
+			m.rcUser(text, noteAfterTurn, false, false)
+			m.rc.items.queued = append(m.rc.items.queued, m.rc.items.lastUser)
+		}
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		note := m.remoteNote(noteAfterTurn)
@@ -526,11 +610,20 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		// Kyro reads it at its next step, and stops waiting for a
 		// subagent or a job to answer it.
 		m.a.Tell(full)
+		kept := len(m.told)
 		m.keepTold(full, text)
 		if rd != nil {
 			rd.res.what = "told"
 		}
-		m.rcUser(text, noteTold, false, false)
+		if m.desk != nil && len(m.told) > kept {
+			// Kyro Desktop's queue strip shows it until Kyro reads it; the
+			// conversation from then on (deskToldRead), never when taken
+			// back.
+			m.told[len(m.told)-1].item = m.rcUserFields(text, noteTold, false, false)
+		} else {
+			m.rcUser(text, noteTold, false, false)
+			m.rc.items.told = append(m.rc.items.told, m.rc.items.lastUser)
+		}
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		note := m.remoteNote(noteTold)
@@ -541,7 +634,10 @@ func (m *model) deliver(text string, rd *rcDeliver) tea.Cmd {
 		if rd != nil {
 			rd.res.what = "queued"
 		}
-		m.rcUser(text, "· after this step", false, false)
+		if m.desk == nil {
+			m.rcUser(text, "· after this step", false, false) // Kyro Desktop: its queue strip, then the next turn
+			m.rc.items.queued = append(m.rc.items.queued, m.rc.items.lastUser)
+		}
 		m.rc.cover++
 		defer func() { m.rc.cover-- }()
 		return m.emit(func(w int) string {

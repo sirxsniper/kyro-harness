@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/worktree"
 )
 
@@ -294,7 +295,7 @@ func (m *model) worktreeRemove(t worktree.Tree) tea.Cmd {
 	}
 	return offScreen(func() (worktree.State, error) {
 		if in := worktree.Sessions(t); len(in) > 0 {
-			return worktree.State{}, fmt.Errorf("Kyro Code works in the worktree %s (PID %d): close it there first", t.Name, in[0].PID)
+			return worktree.State{}, fmt.Errorf("%s works in the worktree %s (PID %d): close it there first", product.Name(), t.Name, in[0].PID)
 		}
 		return worktree.Look(t), nil
 	}, func(m *model, st worktree.State, err error) tea.Cmd {

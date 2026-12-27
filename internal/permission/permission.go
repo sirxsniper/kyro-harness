@@ -485,6 +485,9 @@ func (c *Checker) paths() *pathEnv {
 		kh = filepath.Join(home, ".kyro")
 	}
 	pe.setKyroHome(kh, c.Scratch)
+	for _, d := range otherAppHomes(home) {
+		pe.setAppHome(d)
+	}
 	return pe
 }
 

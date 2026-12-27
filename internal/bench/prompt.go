@@ -498,6 +498,15 @@ func (l *Live) Now() LiveState {
 	return s
 }
 
+// Last is the run's latest n steps, oldest first (Kyro Desktop's work view
+// lists what the bench has done).
+func (l *Live) Last(n int) []LiveStep {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	from := max(0, len(l.steps)-n)
+	return append([]LiveStep(nil), l.steps[from:]...)
+}
+
 // Brief is Now without the steps, for the lists the screen draws many
 // times a second.
 func (l *Live) Brief() LiveState {

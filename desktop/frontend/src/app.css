@@ -1,0 +1,11 @@
+/* The app's styles: the design's fonts (bundled: the page's CSP loads
+   nothing from the network), tokens, page basics and motion. Components
+   keep their own styles beside them. */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/inter/wght-italic.css";
+@import "./styles/mono.css";
+@import "@fontsource-variable/space-grotesk/wght.css";
+@import "./styles/tokens.css";
+@import "./styles/base.css";
+@import "./styles/motion.css";
+@import "./styles/syntax.css";

@@ -16,15 +16,28 @@ import (
 	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/flock"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // Keys live in the system key store: the macOS Keychain, the Linux Secret
 // Service through secret-tool, or Windows Credential Manager. Where there is
 // none (Linux without secret-tool), or it refuses a key, they go in keys.json
-// in Kyro's folder, readable only by the user. They are never written to
-// settings files, and never passed on a command line.
+// in Kyro's folder (readable only by the user where OnlyYou says so). On
+// Windows only the app's own folder uses the store (credHome): any other
+// folder (KYRO_HOME, KYRO_DESKTOP_HOME, the portable Kyro Desktop's) keeps
+// its keys in its keys.json. They are never written to settings files, and
+// never passed on a command line.
 
 const keyService = "kyro-harness"
+
+// keySvc names this app's keys in the macOS Keychain and the Secret
+// Service: Kyro Code's kyro-harness, Kyro Desktop's kyro-desktop.
+func keySvc() string {
+	if s := product.Get().KeyService; s != "" {
+		return s
+	}
+	return keyService
+}
 
 // GetKey returns a stored key by name, or the value of env if set.
 func GetKey(name, env string) string {
@@ -38,13 +51,13 @@ func GetKey(name, env string) string {
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		out, err := exec.Command("security", "find-generic-password", "-s", keyService, "-a", name, "-w").Output()
+		out, err := exec.Command("security", "find-generic-password", "-s", keySvc(), "-a", name, "-w").Output()
 		if err == nil {
 			return strings.TrimSpace(string(out))
 		}
 	case "linux":
 		if _, err := exec.LookPath("secret-tool"); err == nil {
-			out, err := exec.Command("secret-tool", "lookup", "service", keyService, "account", name).Output()
+			out, err := exec.Command("secret-tool", "lookup", "service", keySvc(), "account", name).Output()
 			if err == nil {
 				return strings.TrimSpace(string(out))
 			}
@@ -101,7 +114,26 @@ func KeyStoreNote() string {
 // keys.json, all that Kyro Code up to v0.1.73 reads, does not have.
 func KeysInSystemOnly() bool { return len(StoredKeyNames()) > len(FileKeyNames()) }
 
-func fileStore() string { return keysFile() + " (readable only by you)" }
+func fileStore() string {
+	if OnlyYou(keysFile()) != "" {
+		return keysFile() + " (readable only by you)"
+	}
+	return keysFile()
+}
+
+// OnlyYou is ", readable only by you" for a file Kyro keeps keys or a
+// sign-in in, when that is so, else "". On macOS and Linux Kyro makes it so
+// (the file 0600 in a 0700 folder). On Windows Kyro sets no permissions of
+// its own: a file takes its folder's, which keep other accounts out in the
+// user's own profile folder (~/.kyro, %APPDATA%\Kyro Desktop) and not
+// necessarily anywhere else (a KYRO_HOME on another drive, the portable
+// Kyro Desktop's folder beside it).
+func OnlyYou(path string) string {
+	if runtime.GOOS != "windows" || inProfile(path) {
+		return ", readable only by you"
+	}
+	return ""
+}
 
 var (
 	storeMu    sync.Mutex
@@ -282,7 +314,7 @@ func StoreKey(name, value string) (string, error) {
 			where = "the macOS Keychain"
 		}
 	case runtime.GOOS == "linux" && hasSecretTool():
-		cmd := exec.Command("secret-tool", "store", "--label=Kyro Code "+name, "service", keyService, "account", name)
+		cmd := exec.Command("secret-tool", "store", "--label="+product.Name()+" "+name, "service", keySvc(), "account", name)
 		cmd.Stdin = strings.NewReader(value)
 		if err := cmd.Run(); err == nil { // no running Secret Service: fall back to the file
 			where = "the system key store"
@@ -364,9 +396,9 @@ func keychainStore(name, value string) error {
 	if err := cmd.Run(); err != nil {
 		return err
 	}
-	out, err := exec.Command("security", "find-generic-password", "-s", keyService, "-a", name, "-w").Output()
+	out, err := exec.Command("security", "find-generic-password", "-s", keySvc(), "-a", name, "-w").Output()
 	if err != nil || strings.TrimSpace(string(out)) != value {
-		exec.Command("security", "delete-generic-password", "-s", keyService, "-a", name).Run()
+		exec.Command("security", "delete-generic-password", "-s", keySvc(), "-a", name).Run()
 		return errors.New("the Keychain did not keep the key")
 	}
 	return nil
@@ -393,7 +425,7 @@ func keychainLine(name, value string) (string, bool) {
 	if !ok1 || !ok2 {
 		return "", false
 	}
-	line := "add-generic-password -U -s " + keyService + " -a " + n + " -w " + v + "\n"
+	line := "add-generic-password -U -s " + keySvc() + " -a " + n + " -w " + v + "\n"
 	if len(line) > 4000 { // security reads a line of at most 4 KB
 		return "", false
 	}
@@ -412,10 +444,10 @@ func DeleteKey(name string) error {
 	var kept error
 	switch runtime.GOOS {
 	case "darwin":
-		exec.Command("security", "delete-generic-password", "-s", keyService, "-a", name).Run()
+		exec.Command("security", "delete-generic-password", "-s", keySvc(), "-a", name).Run()
 	case "linux":
 		if hasSecretTool() {
-			exec.Command("secret-tool", "clear", "service", keyService, "account", name).Run()
+			exec.Command("secret-tool", "clear", "service", keySvc(), "account", name).Run()
 		}
 	case "windows":
 		if err := credDelete(name); err != nil {
@@ -441,13 +473,13 @@ func DeleteAllKeys() error {
 	switch runtime.GOOS {
 	case "darwin":
 		for i := 0; i < 100; i++ { // one item per call, until none is left
-			if exec.Command("security", "delete-generic-password", "-s", keyService).Run() != nil {
+			if exec.Command("security", "delete-generic-password", "-s", keySvc()).Run() != nil {
 				break
 			}
 		}
 	case "linux":
 		if _, err := exec.LookPath("secret-tool"); err == nil {
-			exec.Command("secret-tool", "clear", "service", keyService).Run()
+			exec.Command("secret-tool", "clear", "service", keySvc()).Run()
 		}
 	case "windows":
 		names, err := credNames()
@@ -468,4 +500,50 @@ func Mask(k string) string {
 		return "••••"
 	}
 	return "••••" + k[len(k)-4:]
+}
+
+// KyroCodeKey is the key Kyro Code keeps under name for its home folder
+// home: its keys.json, else, for the user's own ~/.kyro, its entries in
+// the system's store (kyro-harness:<name>). It only reads: Kyro Desktop's
+// import copies Kyro Code's keys with it and changes nothing there.
+func KyroCodeKey(home, name string) string {
+	if name == "" || home == "" {
+		return ""
+	}
+	if b, err := ReadShared(filepath.Join(home, "keys.json")); err == nil {
+		m := map[string]string{}
+		if json.Unmarshal(b, &m) == nil && m[name] != "" {
+			return m[name]
+		}
+	}
+	if !userKyroHome(home) {
+		return ""
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return credCodeGet(name)
+	case "darwin":
+		if out, err := exec.Command("security", "find-generic-password", "-s", keyService, "-a", name, "-w").Output(); err == nil {
+			return strings.TrimSpace(string(out))
+		}
+	case "linux":
+		if hasSecretTool() {
+			if out, err := exec.Command("secret-tool", "lookup", "service", keyService, "account", name).Output(); err == nil {
+				return strings.TrimSpace(string(out))
+			}
+		}
+	}
+	return ""
+}
+
+// userKyroHome reports whether home is the user's own ~/.kyro, whose keys
+// Kyro Code keeps in the system's store.
+func userKyroHome(home string) bool {
+	h, err := os.UserHomeDir()
+	if runtime.GOOS == "windows" {
+		if p := userProfile(); p != "" {
+			h, err = p, nil
+		}
+	}
+	return err == nil && h != "" && strings.EqualFold(filepath.Clean(home), filepath.Join(h, ".kyro"))
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/bench"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
 )
@@ -43,8 +44,14 @@ var beginSignIn = signin.Begin
 var signInTick = tea.Tick
 
 // DeviceName names this computer to a Kyro console when it signs in:
-// "<host>, <system>", as "Daniel-PC, Windows 11".
+// "<host>, <system>", as "Daniel-PC, Windows 11" (Kyro Desktop's: "Daniel-PC,
+// Kyro Desktop on Windows 11", so the console tells the two apart).
 func DeviceName() string {
+	// The name Kyro Desktop's Settings gives this computer (This device's
+	// name), passed to its sessions; Kyro Code never sets it.
+	if n := strings.TrimSpace(os.Getenv("KYRO_DEVICE_NAME")); n != "" {
+		return n
+	}
 	host, _ := os.Hostname()
 	if i := strings.IndexByte(host, '.'); i > 0 {
 		host = host[:i]
@@ -53,6 +60,9 @@ func DeviceName() string {
 		host = "this computer"
 	}
 	osName, _ := hwNames()
+	if !product.Terminal() {
+		return host + ", " + product.Name() + " on " + osName
+	}
 	return host + ", " + osName
 }
 
@@ -377,7 +387,7 @@ func (m *model) signedIn(held *signin.Session, p provider.Preset, base, server s
 				if old, ok := m.o.Settings.Provider(n); ok && old.KeyName != "" {
 					config.DeleteKey(old.KeyName) // the sign-in replaces the key the name had
 				}
-				return tea.Batch(m.say(line+" on "+n+". The sign-in is kept in "+signin.Path(n)+", readable only by you.", "ok"), m.saveServer(base, "", n, models, p.ID, kind, ""))
+				return tea.Batch(m.say(line+" on "+n+". The sign-in is kept in "+signin.Path(n)+config.OnlyYou(signin.Path(n))+".", "ok"), m.saveServer(base, "", n, models, p.ID, kind, ""))
 			}, onCancel: func() tea.Cmd { return discardSignIn(held) }}
 			return nil
 		})

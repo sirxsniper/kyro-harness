@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -360,9 +361,9 @@ func (l *Link) refused(he *HandshakeError, renewed bool) (outcome, bool) {
 		if !renewed && strings.Contains(he.WWWAuthenticate, "invalid_token") {
 			return outcome{}, true
 		}
-		return outcome{stop: true, endedBy: "signed_out", why: "The console did not take this device's sign-in. Sign in again with kyro login."}, false
+		return outcome{stop: true, endedBy: "signed_out", why: product.Say("The console did not take this device's sign-in. Sign in again with kyro login.")}, false
 	case he.Status == http.StatusForbidden && he.Code == "device_required":
-		return outcome{stop: true, endedBy: "refused", why: NeedsSignIn}, false
+		return outcome{stop: true, endedBy: "refused", why: product.Say(NeedsSignIn)}, false
 	case he.Status == http.StatusForbidden && he.Code == "two_step_required":
 		return outcome{stop: true, endedBy: "refused", why: "Turn on two-step sign-in on the console (Profile › Security) to use remote control."}, false
 	case he.Status == http.StatusForbidden:
@@ -407,7 +408,7 @@ func (l *Link) serve(ctx context.Context, conn *Conn) outcome {
 	start := time.Now()
 	acked := l.ackedSeq()
 	if err := l.write(conn, Hello{Session: l.cfg.Hello.Session, ResumeFrom: acked, Title: l.cfg.Hello.Title, Folder: l.cfg.Hello.Folder,
-		Host: l.cfg.Hello.Host, Version: l.cfg.Hello.Version}, "hello"); err != nil {
+		Host: l.cfg.Hello.Host, Version: l.cfg.Hello.Version, App: l.cfg.Hello.App}, "hello"); err != nil {
 		return outcome{why: "the connection dropped"}
 	}
 	// The first frame is ready.
@@ -987,6 +988,9 @@ func ackFrame(a *Ack) map[string]any {
 	m := map[string]any{}
 	json.Unmarshal(b, &m)
 	m["type"] = "command_ack"
+	if a.Result != nil {
+		m["result"] = a.Result // as it is: its blobs are written where a viewer reads them (Blobs)
+	}
 	return m
 }
 

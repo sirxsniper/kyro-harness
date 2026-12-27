@@ -1,0 +1,40 @@
+/* Syntax colours (design spec 4, code block): the terminal's roles, for
+   highlight.js's classes in replies, diffs and outputs. */
+.hljs-keyword,
+.hljs-built_in,
+.hljs-type,
+.hljs-literal,
+.hljs-selector-tag,
+.hljs-selector-pseudo {
+  color: var(--syn-keyword);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-template-tag {
+  color: var(--syn-string);
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet {
+  color: var(--syn-number);
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+.hljs-title,
+.hljs-name,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-attribute,
+.hljs-attr,
+.hljs-property,
+.hljs-section {
+  color: var(--syn-name);
+}
+.hljs-deletion {
+  color: var(--bad);
+}

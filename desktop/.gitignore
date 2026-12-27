@@ -1,0 +1,8 @@
+# Built by scripts/build.ps1 (or the frontend's npm run build)
+bin/
+frontend/node_modules/
+frontend/dist/*
+!frontend/dist/.gitkeep
+*.syso
+.task/
+.wails/

@@ -173,6 +173,18 @@ func (a *Agent) SetAgents(list []CustomAgent) {
 	a.subMu.Unlock()
 }
 
+// CustomAgents are the custom agents it may hand tasks to, by name.
+func (a *Agent) CustomAgents() []CustomAgent {
+	a.subMu.Lock()
+	defer a.subMu.Unlock()
+	out := make([]CustomAgent, 0, len(a.custom))
+	for _, c := range a.custom {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 // customAgent finds a custom agent by name.
 func (a *Agent) customAgent(role string) (CustomAgent, bool) {
 	a.subMu.Lock()

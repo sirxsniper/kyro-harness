@@ -108,7 +108,7 @@ type sigState struct {
 // signals is what Kyro tells the terminal itself after each update: the
 // window title and the progress, each only when it changes.
 func (m *model) signals() tea.Cmd {
-	if m.o.Headless {
+	if m.o.Headless || m.o.Desktop {
 		return nil
 	}
 	caps := signalCaps()

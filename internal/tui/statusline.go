@@ -71,6 +71,12 @@ func (m *model) onStatus(msg tea.Msg) tea.Cmd {
 		if msg.gen != m.statusGen {
 			return nil
 		}
+		if m.desk != nil && m.away() {
+			// Kyro Desktop's window does not show the session: its status
+			// bar is not seen, so the command waits for the next round.
+			gen := msg.gen
+			return tea.Tick(statusEvery, func(time.Time) tea.Msg { return statusTickMsg{gen: gen} })
+		}
 		return m.statusRun(msg.gen)
 	}
 	return nil

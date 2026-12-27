@@ -18,6 +18,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -38,6 +39,7 @@ import (
 type rcState struct {
 	mirror  *remote.Mirror // the transcript, kept while remote control is on (rcKeep)
 	link    *remote.Link   // nil while it is off
+	view    *remote.View   // Kyro Desktop's window, which watches for the whole session (desktop.go)
 	server  string         // the server whose sign-in it uses
 	base    string         // and its address
 	status  remote.Status
@@ -84,24 +86,29 @@ func (m *model) mirror() *remote.Mirror {
 	return m.rc.mirror
 }
 
-// rcOn reports whether remote control is on.
-func (m *model) rcOn() bool { return m.rc.link != nil }
+// rcOn reports whether anything watches the mirror: remote control's
+// link, or Kyro Desktop's window. The items, state and prompts are kept
+// and the page's commands run while it does.
+func (m *model) rcOn() bool { return m.rc.link != nil || m.rc.view != nil }
+
+// rcLinked reports whether remote control (the console link) is on.
+func (m *model) rcLinked() bool { return m.rc.link != nil }
 
 // cmdRemote is /remote-control: on (no word or "on"), off, or status.
 func (m *model) cmdRemote(args string) tea.Cmd {
 	switch strings.ToLower(strings.TrimSpace(args)) {
 	case "", "on", "start":
-		if m.rcOn() {
+		if m.rcLinked() {
 			return m.rcShow(true)
 		}
 		return m.rcStart()
 	case "off", "stop", "end":
-		if !m.rcOn() {
+		if !m.rcLinked() {
 			return m.say("Remote control is not on.", "info")
 		}
 		return m.rcStop("off", "Remote control is off: the page shows the session has ended.")
 	case "status":
-		if !m.rcOn() {
+		if !m.rcLinked() {
 			return m.say("Remote control is off. /remote-control turns it on.", "info")
 		}
 		return m.rcShow(true)
@@ -200,9 +207,9 @@ func (m *model) rcSessionID() string {
 func RemoteInUse(id, here string) string {
 	e, ok := bg.Holder(id)
 	if !ok {
-		return "This conversation's chat is in use by another Kyro Code. " + here
+		return "This conversation's chat is in use by another " + product.Name() + ". " + here
 	}
-	who := fmt.Sprintf("Kyro Code PID %d", e.PID)
+	who := fmt.Sprintf("%s PID %d", product.Name(), e.PID)
 	if e.ID != "" && e.Kind == bg.KindRemote {
 		who = fmt.Sprintf("the background session %s (PID %d)", e.ID, e.PID)
 	}
@@ -250,7 +257,7 @@ func (m *model) rcStart() tea.Cmd {
 	}
 	cfg := remote.Config{
 		Base:      p.BaseURL,
-		Hello:     remote.Hello{Session: id, Title: m.rcTitle(), Folder: folder, Host: host, Version: m.o.Version},
+		Hello:     remote.Hello{Session: id, Title: m.rcTitle(), Folder: folder, Host: host, Version: m.o.Version, App: product.Name()},
 		Tokens:    rcTokens{s: s, base: p.BaseURL},
 		Transport: provider.Transport(),
 		UserAgent: provider.UserAgent(version.Version, runtime.GOOS),
@@ -300,6 +307,9 @@ func (m *model) rcKeep() {
 // screen session drops the transcript it kept for the page. A session
 // without a screen keeps it: it ends with its remote control.
 func (m *model) rcMirrorOff() {
+	if m.rc.view != nil {
+		return // Kyro Desktop's window still watches
+	}
 	agent.SetMirrored(false)
 	if !m.o.Headless {
 		m.mirror().Keep(false)
@@ -451,6 +461,14 @@ func (m *model) rcOnStatus(s remote.Status) tea.Cmd {
 			}
 			return tea.Batch(m.rcSay(why, level), m.hlEnd(why, s.EndedBy, exit))
 		}
+		if m.desk != nil {
+			// Kyro Desktop's window draws the conversation's items, never
+			// the terminal's lines: why it ended is a notice there (the
+			// switch in Settings says it too, deskPart), or the window
+			// lost remote control without a word when the page's End, a
+			// sign-out or the console ended it.
+			return m.say(why, level)
+		}
 		return m.rcSay(why, level)
 	}
 	return nil
@@ -543,7 +561,7 @@ func (m *model) rcPrint(b block) tea.Cmd {
 // rcChip is the status bar's chip while remote control is on ("" while
 // off).
 func (m *model) rcChip() string {
-	if !m.rcOn() {
+	if !m.rcLinked() {
 		return ""
 	}
 	s := m.rc.status
@@ -575,7 +593,18 @@ func (m *model) rcTickOn() tea.Cmd {
 		return nil
 	}
 	m.rc.ticking = true
-	return tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return rcTickMsg{} })
+	every := 250 * time.Millisecond
+	if m.desk != nil && !m.running && !m.rcLinked() {
+		// An idle session of Kyro Desktop's: its state is looked at every
+		// 2 s while the window shows it (as often as the machine's figures
+		// are sampled), every 5 s while it does not (a command or an event
+		// sends it at once; a turn looks four times a second again).
+		every = hwEvery
+		if m.away() {
+			every = 5 * time.Second
+		}
+	}
+	return tea.Tick(every, func(time.Time) tea.Msg { return rcTickMsg{} })
 }
 
 // rcOnTick sends the state that changed and settles results that waited.
@@ -584,8 +613,10 @@ func (m *model) rcOnTick() tea.Cmd {
 	if !m.rcOn() {
 		return nil
 	}
+	m.deskToldRead() // a message Kyro read leaves the window's queue strip for its conversation
 	m.rcState(false)
 	m.rcWorkflow(false) // a stop from the screen, a new goal, a rewind
+	m.rcJobTails()
 	cmd := tea.Batch(m.rcPendingDue(), m.rcModelsDue())
 	if m.rc.status.State == remote.Retrying {
 		m.statusAt = time.Time{} // the countdown on the chip
@@ -644,11 +675,20 @@ func (m *model) rcComplete(c remote.Command) remote.Ack {
 		files := m.rc.files.files
 		stale := time.Since(m.rc.files.at) > 20*time.Second
 		m.rc.files.mu.Unlock()
-		if stale && m.bridge != nil {
-			m.bridge.send(funcMsg(func(m *model) tea.Cmd { m.rcIndexFiles(); return nil }))
+		if stale && m.o.Root != "" {
+			// Read the folder again now, so a file written since (by a turn,
+			// or by hand) is in this very list.
+			files = listProjectFiles(m.o.Root, maxIndexFiles)
+			m.rc.files.mu.Lock()
+			m.rc.files.files, m.rc.files.at = files, time.Now()
+			m.rc.files.mu.Unlock()
 		}
-		for _, f := range matchFiles(files, c.Query, 50) {
-			out = append(out, remote.Completion{Value: f, Label: filepath.Base(f), Detail: f})
+		for _, f := range matchEntries(files, c.Query, 50) {
+			detail := f.rel
+			if m.desk != nil {
+				detail = deskFileDetail(f.rel, f.size) // Kyro Desktop's rows: the size, or "image"
+			}
+			out = append(out, remote.Completion{Value: f.rel, Label: filepath.Base(f.rel), Detail: detail})
 		}
 	case "history":
 		m.rc.histMu.Lock()

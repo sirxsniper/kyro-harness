@@ -422,12 +422,24 @@ func (b *Background) Stop(id int, by string) (BackgroundItem, error) {
 	return snap, nil
 }
 
-// StopAll stops everything still running.
+// StopAll stops everything still running and waits a few seconds in all
+// for it to end: an agent ends the command it runs as it stops, and a
+// process that exits first leaves that command running.
 func (b *Background) StopAll() {
+	var stopped []int
 	for _, it := range b.List() {
 		if it.Running {
 			b.Stop(it.ID, "Kyro")
+			stopped = append(stopped, it.ID)
 		}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for _, id := range stopped {
+		left := time.Until(deadline)
+		if left <= 0 {
+			break
+		}
+		b.Wait(context.Background(), id, left)
 	}
 }
 
@@ -915,6 +927,21 @@ func lastLines(path string, n, max int) []string {
 		lines = lines[len(lines)-n:]
 	}
 	return lines
+}
+
+// LogLines are the last n lines of a job's log (read from its last max
+// bytes), and whether the log has lines before them. For Kyro Desktop's
+// work view, which shows the log's last 5,000 lines.
+func LogLines(path string, n, max int) (lines []string, earlier bool) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, false
+	}
+	lines = lastLines(path, n+1, max)
+	if len(lines) > n {
+		return lines[len(lines)-n:], true
+	}
+	return lines, fi.Size() > int64(max)
 }
 
 // ShellTail returns the last n lines of a shell job's log as one text.

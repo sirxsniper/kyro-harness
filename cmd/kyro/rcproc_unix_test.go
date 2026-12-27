@@ -173,6 +173,11 @@ func TestInstallShWithoutShell(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(home, ".profile")); !strings.Contains(string(b), ".kyro/bin") {
 		t.Fatalf(".profile: %q\n%s", b, out)
 	}
+	// It says Kyro checks GitHub for new versions, how to stop it and where
+	// the privacy policy is.
+	if !strings.Contains(out, "Kyro checks GitHub for new versions; set Updates to Off in /settings to stop it.") || !strings.Contains(out, "https://github.com/sirxsniper/kyro-harness/blob/main/docs/PRIVACY.md") {
+		t.Fatalf("no word of the update check:\n%s", out)
+	}
 	home = t.TempDir()
 	if out, code, _ := run(home, "SHELL=/bin/zsh"); code != 0 {
 		t.Fatalf("zsh: %d\n%s", code, out)

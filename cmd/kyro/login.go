@@ -190,7 +190,7 @@ func runLogin(args []string) error {
 	if modelLine != "" {
 		tui.Say("dim", modelLine)
 	}
-	tui.Say("dim", "The sign-in is kept in "+signin.Path(p.Name)+", readable only by you. kyro logout ends it.")
+	tui.Say("dim", "The sign-in is kept in "+signin.Path(p.Name)+config.OnlyYou(signin.Path(p.Name))+". kyro logout ends it.")
 	return nil
 }
 

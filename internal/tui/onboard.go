@@ -12,6 +12,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
 )
@@ -83,7 +84,7 @@ func (m *model) connectPicker() *picker {
 	)
 	title := "Connect a model server"
 	if len(m.o.Settings.Providers) == 0 {
-		title = "Welcome to Kyro Code. Connect a model server to start."
+		title = "Welcome to " + product.Name() + ". Connect a model server to start."
 	}
 	return &picker{title: title, items: items, labelMax: 26, onPick: func(it pickItem) tea.Cmd {
 		v := it.Value.(string)
@@ -186,6 +187,9 @@ func (m *model) askKeyFor(p provider.Preset, base string) tea.Cmd {
 	// but not used for this address says why.
 	switch {
 	case p.KeyEnv == "" || p.Group == provider.GroupLocal:
+		if provider.EnvKeyAllowed(base) {
+			hint += " Or type $NAME to read it from that environment variable."
+		}
 	case provider.EnvKeyAllowed(base):
 		if required {
 			hint += " Or set $" + p.KeyEnv + " and Kyro reads it from there."
@@ -193,13 +197,50 @@ func (m *model) askKeyFor(p provider.Preset, base string) tea.Cmd {
 	case os.Getenv(p.KeyEnv) != "":
 		hint += " $" + p.KeyEnv + " is not sent in plain text to a host off the local network; type the key to use it here."
 	}
-	m.input = &inputState{label: "API key for " + p.Name, hint: hint, mask: true, onSubmit: func(key string) tea.Cmd {
+	in := &inputState{label: "API key for " + p.Name, hint: hint, mask: true}
+	in.onSubmit = func(key string) tea.Cmd {
+		// $NAME: the key in that environment variable, read at each start
+		// and never stored, where a key from the environment may go.
+		if name, ok := keyVariable(key); ok {
+			again := *in
+			again.text, again.back = "", 0
+			switch {
+			case os.Getenv(name) == "":
+				m.input = &again
+				return m.say("$"+name+" is not set for "+product.Name()+". Type the key, or set the variable and start "+product.Name()+" again.", "warn")
+			case !provider.EnvKeyAllowed(base):
+				m.input = &again
+				return m.say("$"+name+" is not sent in plain text to a host off the local network; type the key to use it here.", "warn")
+			}
+			return tea.Batch(m.say("Using the key in $"+name+".", "info"), m.testServer(base, os.Getenv(name), p, name))
+		}
 		if required && key == "" {
 			return m.say(p.Name+" needs an API key.", "warn")
 		}
 		return m.testServer(base, key, p, "")
-	}}
+	}
+	m.input = in
 	return nil
+}
+
+// keyVariable is the environment variable a key field's $NAME or ${NAME}
+// names (an API key never starts with $).
+func keyVariable(s string) (string, bool) {
+	name, ok := strings.CutPrefix(strings.TrimSpace(s), "$")
+	if !ok {
+		return "", false
+	}
+	if inner, ok := strings.CutPrefix(name, "{"); ok {
+		if name, ok = strings.CutSuffix(inner, "}"); !ok {
+			return "", false
+		}
+	}
+	for i, r := range name {
+		if !(r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9') {
+			return "", false
+		}
+	}
+	return name, name != ""
 }
 
 // testServer lists the server's models; on success it asks for a name and
@@ -280,11 +321,14 @@ func (m *model) saveServer(base, key, name string, models []provider.ModelInfo, 
 		}
 		m.a.SetModel(mm)
 		m.stats = m.a.Stats()
-		next := "Type what you want done."
-		if first {
-			next = "One more choice."
+		next := " Type what you want done."
+		switch {
+		case m.desk != nil:
+			next = "" // Kyro Desktop's window says what comes next itself
+		case first:
+			next = " One more choice."
 		}
-		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s. %s", name, mi.Shown(), mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true), m.rcModelsRefresh()}
+		cmds := []tea.Cmd{m.say(fmt.Sprintf("Connected to %s · %s · %s.%s", name, mi.Shown(), mi.Summary(), next)+keyMsg, "ok"), m.weekRefresh(true), m.rcModelsRefresh()}
 		if first {
 			cmds = append(cmds, m.firstModePicker())
 		}

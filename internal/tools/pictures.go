@@ -52,7 +52,19 @@ type Pic struct {
 	Reviewed bool
 	told     bool // the agent was told it went on without that
 	due      bool // and went on without it again: some of its calls wait for it (ReviewRefusal)
+
+	// review is what the model wrote of it (Review).
+	review PicReview
 }
+
+// PicReview is what the model wrote of a picture in its review: its
+// seen:, wrong: and missing:, each one line as it wrote it ("" where it
+// wrote none).
+type PicReview struct{ Seen, Wrong, Missing string }
+
+// Review is what the model wrote of the picture when it reviewed it (empty
+// until it did, and for a picture no changed screen needed).
+func (p Pic) Review() PicReview { return p.review }
 
 // Short is the picture in fewer words, as a refusal names it: "#3
 // /index.php 1280×800".
@@ -179,8 +191,16 @@ var reLinked = regexp.MustCompile(`(?i)^[\s,*_]*(?:and|or)?[\s,*_]*$`)
 
 // reviewSay is one part of a review: its word (seen, wrong, missing) and
 // what it says, on its line or in the first line of the list under it,
-// lower case and trimmed.
-type reviewSay struct{ word, say string }
+// lower case and trimmed; line is that as written, and at and end where
+// the part stands in the text (as reviewText gives it).
+type reviewSay struct {
+	word, say, line string
+	at, end         int
+}
+
+// reviewText is a text as its reviews are read: a seen with a dash after
+// it is a seen:.
+func reviewText(text string) string { return reSeenDash.ReplaceAllString(text, "$1$2:") }
 
 // reviewSays are the parts of the reviews a text writes, in order. Words
 // with only a comma, and or or between them are a mention of the words,
@@ -188,7 +208,7 @@ type reviewSay struct{ word, say string }
 // is a seen: that says nothing ("seen: ...").
 func reviewSays(text string) []reviewSay {
 	var out []reviewSay
-	text = reSeenDash.ReplaceAllString(text, "$1$2:")
+	text = reviewText(text)
 	ms := reReview.FindAllStringSubmatchIndex(text, -1)
 	linked := func(k int) bool { return k >= 0 && k+1 < len(ms) && reLinked.MatchString(text[ms[k][1]:ms[k+1][0]]) }
 	for k, m := range ms {
@@ -206,12 +226,17 @@ func reviewSays(text string) []reviewSay {
 			say = strings.TrimLeft(strings.TrimSpace(say), "-*•+ ")
 			say, _, _ = strings.Cut(say, "\n")
 		}
+		line := strings.TrimRight(strings.Trim(say, " \t*_`"), ";,")
 		say = strings.ToLower(strings.Trim(say, " \t*_`;,.:!()[]-—–"))
 		word := strings.ToLower(text[m[2]:m[3]])
 		if word == "seen" && !strings.ContainsFunc(say, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
 			continue
 		}
-		out = append(out, reviewSay{word, say})
+		lineEnd := end
+		if i := strings.IndexByte(text[m[1]:end], '\n'); i >= 0 && strings.TrimSpace(text[m[1]:m[1]+i]) != "" {
+			lineEnd = m[1] + i
+		}
+		out = append(out, reviewSay{word: word, say: say, line: line, at: m[0], end: lineEnd})
 	}
 	return out
 }
@@ -251,6 +276,80 @@ func faultNamed(text string) bool {
 
 // reNumber is a picture named by its number: #3.
 var reNumber = regexp.MustCompile(`#(\d+)\b`)
+
+// reviewOf is what a review text writes of the picture numbered n among
+// the screens it reviews (in order): the seen:, wrong: and missing: that
+// follow the last mention of its number (#3, or #3 and #4 together) before
+// them; in a text that names no picture there, the k-th of each for the
+// k-th screen, or the only ones for every picture.
+func reviewOf(text string, n int, screen string, screens []string) PicReview {
+	says := reviewSays(text)
+	text = reviewText(text)
+	type mention struct {
+		at   int
+		nums []int
+	}
+	var mentions []mention
+	for _, m := range reNumber.FindAllStringSubmatchIndex(text, -1) {
+		if slices.ContainsFunc(says, func(s reviewSay) bool { return m[0] > s.at && m[0] < s.end }) {
+			continue // a number a part of the review names is not whose part it is
+		}
+		var num int
+		fmt.Sscan(text[m[2]:m[3]], &num)
+		if k := len(mentions) - 1; k >= 0 && !slices.ContainsFunc(says, func(s reviewSay) bool { return s.at > mentions[k].at && s.at < m[0] }) {
+			mentions[k].nums = append(mentions[k].nums, num) // named together: "#3 and #4"
+			continue
+		}
+		mentions = append(mentions, mention{at: m[0], nums: []int{num}})
+	}
+	var r PicReview
+	put := func(s reviewSay) {
+		switch {
+		case s.word == "seen" && r.Seen == "":
+			r.Seen = s.line
+		case s.word == "wrong" && r.Wrong == "":
+			r.Wrong = s.line
+		case s.word == "missing" && r.Missing == "":
+			r.Missing = s.line
+		}
+	}
+	if len(mentions) > 0 {
+		for _, s := range says {
+			owner := -1
+			for k, m := range mentions {
+				if m.at < s.at {
+					owner = k
+				}
+			}
+			if owner >= 0 && slices.Contains(mentions[owner].nums, n) {
+				put(s)
+			}
+		}
+		if r != (PicReview{}) {
+			return r
+		}
+	}
+	// No number names it: the parts in turn, a seen: beginning each.
+	var groups [][]reviewSay
+	for _, s := range says {
+		if len(groups) == 0 || s.word == "seen" || slices.ContainsFunc(groups[len(groups)-1], func(o reviewSay) bool { return o.word == s.word }) {
+			groups = append(groups, nil)
+		}
+		groups[len(groups)-1] = append(groups[len(groups)-1], s)
+	}
+	k := 0
+	if len(groups) > 1 {
+		if k = slices.Index(screens, screen); k < 0 || k >= len(groups) {
+			return r
+		}
+	}
+	if len(groups) > 0 {
+		for _, s := range groups[k] {
+			put(s)
+		}
+	}
+	return r
+}
 
 // screen is what a picture shows as one review covers it: the page, the
 // width and the state.
@@ -301,14 +400,22 @@ func (s *State) ReviewPictures(owner string, texts ...string) (missed, faulted [
 	if n >= len(groups) {
 		left = slices.DeleteFunc(slices.Clone(review), of)
 		fault := faultNamed(text)
+		var screens []string // the screens reviewed, in order
+		for _, p := range review {
+			if of(p) && !slices.Contains(screens, p.screen()) {
+				screens = append(screens, p.screen())
+			}
+		}
 		for _, p := range s.pics {
 			switch {
 			case p.Owner != owner || p.NoProof != "" || p.Reviewed || !of(p):
 			case fault:
 				p.NoProof, p.told = "its review names something wrong or missing", true
+				p.review = reviewOf(text, p.N, p.screen(), screens)
 				faulted = append(faulted, *p)
 			default:
 				p.Reviewed = true
+				p.review = reviewOf(text, p.N, p.screen(), screens)
 				s.counted(p)
 			}
 		}

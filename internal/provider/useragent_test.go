@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 func TestUserAgent(t *testing.T) {
@@ -101,5 +103,22 @@ func TestEveryRequestCarriesTheUserAgent(t *testing.T) {
 	}
 	if posts != 1 {
 		t.Fatalf("the dropped stream was sent again %d times instead of picked up", posts-1)
+	}
+}
+
+// TestUserAgentNamesKyroDesktop: Kyro Desktop's session cores send their
+// own word, made again when the app is set.
+func TestUserAgentNamesKyroDesktop(t *testing.T) {
+	defer product.Set(product.KyroCode)
+	product.Set(product.KyroDesktop)
+	if got := UserAgent("v0.1.80", "windows"); got != "kyro-desktop/0.1.80 (Windows)" {
+		t.Fatalf("desktop UA = %q", got)
+	}
+	if !strings.HasPrefix(userAgent, "kyro-desktop/") {
+		t.Fatalf("the requests' UA = %q", userAgent)
+	}
+	product.Set(product.KyroCode)
+	if !strings.HasPrefix(userAgent, "kyro-harness/") {
+		t.Fatalf("Kyro Code's UA = %q", userAgent)
 	}
 }

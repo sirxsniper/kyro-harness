@@ -11,6 +11,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
@@ -144,7 +145,7 @@ func (m *model) viewHeader(w int, tall bool) (string, headParts) {
 		}
 	}
 	row, says := m.modelRow(room - lead)
-	info := []string{sBold.Render("Kyro Code") + "  " + sDim.Render(m.o.Version), row, where}
+	info := []string{sBold.Render(product.Name()) + "  " + sDim.Render(m.o.Version), row, where}
 	n := 3
 	if withLogo {
 		n = len(logo) // the logo with the chip has a fourth row, of its own
@@ -187,7 +188,7 @@ func (m *model) headerInfoWidth(folder, modeName string) int {
 	if n := m.sessionName(); n != "" {
 		where += " · " + n
 	}
-	return max(cellWidth(row), cellWidth(where), cellWidth("Kyro Code  "+m.o.Version))
+	return max(cellWidth(row), cellWidth(where), cellWidth(product.Name()+"  "+m.o.Version))
 }
 
 // modelRow is the tall header's model row in room cells: the model and

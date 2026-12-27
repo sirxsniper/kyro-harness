@@ -1,0 +1,273 @@
+# Kyro Code's Windows programs (kyro-windows-amd64.exe, kyro-windows-arm64.exe)
+# built from the checked-in source on a GitHub-hosted runner exactly as
+# scripts/release.sh builds them, with their checksums.txt, kept as the run's
+# artifact. Nothing is published: scripts/release.sh still makes and
+# publishes the release (its tests first, every system's files).
+#
+# Both programs carry a Windows version resource, product name "Kyro Code"
+# and product version the tag (v0.1.81), made by internal/winres as
+# release.sh makes it; a step checks them.
+#
+# Code signing (SignPath Foundation) is prepared, not applied for yet, and
+# not active: the files this workflow makes are unsigned. Kyro
+# Code has its own switch, apart from Kyro Desktop's SIGNPATH_ENABLED
+# (desktop-release.yml). If the project applies and is approved, set the
+# repository variable SIGNPATH_KYRO_CODE_ENABLED to true, and these, which
+# both workflows share:
+#   secret   SIGNPATH_API_TOKEN
+#   vars     SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
+#            SIGNPATH_SIGNING_POLICY_SLUG,
+#            SIGNPATH_CODE_ARTIFACT_CONFIGURATION_SLUG (empty: the project's default)
+# Then a v* tag's run sends a zip of the two .exe files to SignPath (each
+# request approved by hand there), checks that the signed files still name
+# the product and version, and keeps them as the artifact
+# kyro-code-windows-<tag>-signed with the release's checksums.txt, its two
+# Windows lines made again from the signed files. Nothing is published then
+# either: put the three files on the release yourself, in place of
+# release.sh's,
+#   gh release upload <tag> kyro-windows-amd64.exe kyro-windows-arm64.exe checksums.txt --clobber -R sirxsniper/kyro-harness
+# The artifact configuration in SignPath, e.g.
+#   <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+#     <zip-file>
+#       <pe-file path="kyro-windows-*.exe" max-matches="unbounded" product-name="Kyro Code">
+#         <authenticode-sign/>
+#       </pe-file>
+#     </zip-file>
+#   </artifact-configuration>
+name: kyro-code-release
+
+on:
+  push:
+    # A release tag builds the release. Path filters do not apply to tags.
+    tags: ["v*"]
+    # A change to how the release is built is built on its branch too.
+    branches: ["**"]
+    paths:
+      - .github/workflows/kyro-code-release.yml
+      - scripts/release.sh
+      - internal/winres/**
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag, branch or commit to build (empty: the one this run is on)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  # SignPath reads the job's details and downloads the artifact it signs.
+  actions: read
+
+concurrency:
+  group: kyro-code-release-${{ github.ref }}-${{ inputs.ref }}
+  cancel-in-progress: false
+
+env:
+  # The toolchain the releases are built with (go.mod names the oldest that
+  # works); the same toolchain makes the same bytes.
+  GO_VERSION: "1.27.5"
+  GOTOOLCHAIN: local
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: Kyro Code for Windows
+    runs-on: windows-latest
+    # A signed release also waits for an approval in SignPath.
+    timeout-minutes: 90
+    steps:
+      - name: Version and source
+        id: meta
+        env:
+          REF_INPUT: ${{ inputs.ref }}
+          SIGNPATH_KYRO_CODE_ENABLED: ${{ vars.SIGNPATH_KYRO_CODE_ENABLED }}
+        run: |
+          ref="${REF_INPUT:-$GITHUB_REF_NAME}"
+          ref="${ref#refs/tags/}"
+          # release.sh stamps the tag as it is (v0.1.80); other refs keep the
+          # source's own version.
+          version=""
+          if printf '%s' "$ref" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            version="$ref"
+          fi
+          sign=false
+          if [ "$SIGNPATH_KYRO_CODE_ENABLED" = "true" ]; then
+            if [ "$GITHUB_REF_TYPE" = tag ] && [ -z "$REF_INPUT" ] && [ -n "$version" ]; then
+              sign=true
+            else
+              echo "::notice::Signing is on, but only a v* tag's own run is signed; this one is not."
+            fi
+          fi
+          {
+            echo "ref=$ref"
+            echo "version=$version"
+            echo "sign=$sign"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $ref as Kyro Code ${version:-(the version in the source)} (signed: $sign)"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          # A release is built from nothing a cache could have left.
+          cache: false
+
+      - name: Build, as scripts/release.sh does
+        id: build
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          ld="-s -w"
+          [ -z "$VERSION" ] || ld="$ld -X github.com/sirxsniper/kyro-harness/internal/version.Version=$VERSION"
+          # The version the programs say: the tag's, else the source's own.
+          stamp="$VERSION"
+          [ -n "$stamp" ] || stamp=$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/version/version.go)
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+          # Into dist/, as release.sh: the folder is ignored by git, so the
+          # second build does not see the first as a change (vcs.modified),
+          # nor the version resources (cmd/kyro/*.syso, ignored too).
+          rm -rf dist && mkdir dist
+          go run ./internal/winres -version "$stamp" -out cmd/kyro -arch amd64,arm64
+          for arch in amd64 arm64; do
+            out="dist/kyro-windows-$arch.exe"
+            echo "Building $out"
+            CGO_ENABLED=0 GOOS=windows GOARCH=$arch go build -trimpath -ldflags "$ld" -o "$out" ./cmd/kyro
+          done
+          rm -f cmd/kyro/zz_kyro_code_windows_*.syso
+          (cd dist && sha256sum kyro-* > checksums.txt)
+          ls -la dist
+
+      - name: Product name and version in both programs
+        shell: pwsh
+        env:
+          STAMP: ${{ steps.build.outputs.stamp }}
+        run: |
+          foreach ($f in Get-Item dist\kyro-windows-amd64.exe, dist\kyro-windows-arm64.exe) {
+            $i = $f.VersionInfo
+            "{0,-24} {1,12:N0} bytes  {2} {3} (file version {4})" -f $f.Name, $f.Length, $i.ProductName, $i.ProductVersion, $i.FileVersion
+            if ($i.ProductName -ne 'Kyro Code') { throw "$($f.Name): product name is '$($i.ProductName)'" }
+            if ($i.ProductVersion -ne $env:STAMP) { throw "$($f.Name): product version is '$($i.ProductVersion)', not $env:STAMP" }
+          }
+
+      - name: Kyro Code (unsigned)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kyro-code-windows-${{ steps.meta.outputs.version || 'dev' }}-unsigned
+          path: dist/
+          if-no-files-found: error
+
+      - name: Programs to sign
+        id: to-sign
+        if: steps.meta.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kyro-code-windows-${{ steps.meta.outputs.version }}-to-sign
+          path: |
+            dist/kyro-windows-amd64.exe
+            dist/kyro-windows-arm64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Sign (SignPath)
+        if: steps.meta.outputs.sign == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_CODE_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.to-sign.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed-kyro-code
+
+      - name: The signed programs' signatures
+        if: steps.meta.outputs.sign == 'true'
+        shell: pwsh
+        env:
+          STAMP: ${{ steps.build.outputs.stamp }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'signed-kyro-code'
+          foreach ($n in 'kyro-windows-amd64.exe', 'kyro-windows-arm64.exe') {
+            $f = Get-Item (Join-Path $dir $n)
+            $s = Get-AuthenticodeSignature $f.FullName
+            if ($s.Status -ne 'Valid') { throw "$n is not signed: $($s.Status) $($s.StatusMessage)" }
+            if ($f.VersionInfo.ProductName -ne 'Kyro Code' -or $f.VersionInfo.ProductVersion -ne $env:STAMP) { throw "$n lost its product name or version" }
+            "{0}: signed by {1}" -f $n, $s.SignerCertificate.Subject
+          }
+      - name: Checksums file for the signed programs
+        if: steps.meta.outputs.sign == 'true'
+        working-directory: ${{ runner.temp }}/signed-kyro-code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          sha256sum kyro-windows-*.exe > signed.txt
+          # The published release's own list with its two Windows lines
+          # replaced (the macOS and Linux lines kept), so the signed programs
+          # and this one file go on the release together.
+          published=$(gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p checksums.txt -O - 2>/dev/null | tr -d '\r') || true
+          [ -n "$published" ] || echo "::warning::No published checksums.txt for $VERSION: this one has the two Windows programs only."
+          {
+            [ -z "$published" ] || printf '%s\n' "$published" | awk '$2 !~ /^\*?kyro-windows-(amd64|arm64)\.exe$/'
+            cat signed.txt
+          } > checksums.txt
+          rm signed.txt
+          cat checksums.txt
+
+      - name: Kyro Code (signed)
+        if: steps.meta.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kyro-code-windows-${{ steps.meta.outputs.version }}-signed
+          path: |
+            ${{ runner.temp }}/signed-kyro-code/kyro-windows-amd64.exe
+            ${{ runner.temp }}/signed-kyro-code/kyro-windows-arm64.exe
+            ${{ runner.temp }}/signed-kyro-code/checksums.txt
+          if-no-files-found: error
+
+      - name: Summary, and the published release's files compared
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.meta.outputs.ref }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          {
+            echo "### Kyro Code ${VERSION:-(the version in the source)} for Windows"
+            echo
+            echo "Built from \`$REF\` ($(git rev-parse HEAD)) with $(go version | cut -d' ' -f3)."
+            echo
+            echo '| file | bytes | sha256 |'
+            echo '| --- | ---: | --- |'
+            for f in dist/*.exe; do
+              echo "| $(basename "$f") | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -d' ' -f1)\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          # A release tag's published files, if any: the same bytes show the
+          # release is built from this source. release.sh builds before
+          # gh release create makes the tag, so Go records the module as a
+          # pseudo-version (v0.1.80-0.<time>-<commit>) where a build of the
+          # tag records v0.1.80: expect that one line of build info to differ.
+          [ -n "$VERSION" ] || exit 0
+          published=$(gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p checksums.txt -O - 2>/dev/null | tr -d '\r') || true
+          [ -n "$published" ] || { echo "No published checksums for $VERSION."; exit 0; }
+          echo >> "$GITHUB_STEP_SUMMARY"
+          for f in dist/*.exe; do
+            n=$(basename "$f"); h=$(sha256sum "$f" | cut -d' ' -f1)
+            p=$(printf '%s\n' "$published" | awk -v n="$n" '$2 == n || $2 == "*" n { print $1 }')
+            if [ -z "$p" ]; then r="not in the release"; elif [ "$p" = "$h" ]; then r="same bytes as the release"; else r="differs from the release ($p)"; fi
+            echo "$n: $r" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ -n "$p" ] && [ "$p" != "$h" ]; then
+              # What Go recorded of each build says why.
+              { gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p "$n" -D "$RUNNER_TEMP/published" --clobber 2>/dev/null &&
+                diff <(go version -m "$RUNNER_TEMP/published/$n" | sed '1s|^.*: ||') <(go version -m "$f" | sed '1s|^.*: ||'); } || true
+            fi
+          done

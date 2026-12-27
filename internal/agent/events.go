@@ -50,6 +50,13 @@ const (
 	// happened: auto (an automatic turn starts), retry, paused, blocked,
 	// not_met, stopped or met.
 	EvGoal
+	// EvDraft: the reply before the one just written was a draft. Kyro
+	// asked about the proof as that reply would have ended the turn (its
+	// "Checked:" block last, the approval it needs said, the work proven or
+	// said to be unproven, the pictures), and the model wrote its reply
+	// again, whole and with no calls: a screen may fold the draft, as the
+	// reply that ends the turn says it all again.
+	EvDraft
 )
 
 // CompactProgress is how far a compaction has come: the conversation is

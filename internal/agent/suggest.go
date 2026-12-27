@@ -14,6 +14,14 @@ import (
 
 var reNext = regexp.MustCompile(`(?s)<next>(.*?)</next>`)
 
+// reNoNext is a suggestion that only says there is none: a model told to
+// leave the line out when there is no sensible next step writes
+// <next>nothing else to do</next> instead, which the input box would offer
+// as the user's next message. Its "none" may come with why after a dash,
+// colon or bracket (<next>nothing — answer only</next>, "N/A: answered");
+// "none of the tests should change" is a real one.
+var reNoNext = regexp.MustCompile(`(?i)^\W*((n/?a|none( needed)?|no suggestions?|no (further|more|next|other) (steps?|actions?|messages?|tasks?)( needed)?|nothing( (else|more|further))?( (to do|needed|to add))?)(\s*[—–:;,(.-].*)?|that'?s all|all done|done)\W*$`)
+
 // takeNext takes the suggestion out of a reply: what it suggests (the last
 // one, one short line) and the reply without it.
 func takeNext(content string) (string, string) {
@@ -22,7 +30,7 @@ func takeNext(content string) (string, string) {
 		return "", content
 	}
 	s := strings.Join(strings.Fields(all[len(all)-1][1]), " ")
-	if len([]rune(s)) > 120 {
+	if len([]rune(s)) > 120 || reNoNext.MatchString(s) {
 		s = ""
 	}
 	return s, strings.TrimSpace(reNext.ReplaceAllString(content, ""))
@@ -90,4 +98,18 @@ func (g *nextGate) end() string {
 	h := g.f.held
 	g.f.held = ""
 	return h
+}
+
+// wordlessNotice says that a turn ended with a reply of no words for the
+// user, and where its words are when the model wrote them in its thinking:
+// a model may think its answer through and send only its suggestion of the
+// next message as the reply, which would leave the turn ending in silence.
+func wordlessNotice(model, reasoning string) string {
+	if model == "" {
+		model = "The model"
+	}
+	if strings.TrimSpace(reasoning) != "" {
+		return model + " ended its turn with no reply, only its thinking: Ctrl T shows it."
+	}
+	return model + " ended its turn with no reply."
 }

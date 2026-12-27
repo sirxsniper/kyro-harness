@@ -129,10 +129,12 @@ func (a *Approvals) Record(path string) error {
 }
 
 // nextSteps are what the user can choose once they approve a plan: build it
-// with a workflow, build it now without one, or keep it for later.
+// with a workflow, build it now without one, or keep it for later. Which
+// one is recommended is the question's Recommended mark alone, never words
+// in two meanings at once.
 var nextSteps = []struct{ then, option, detail, shown string }{
-	{"workflow", "Build it with a workflow", "build, critique, review, fix, final checks; recommended for bigger work", "workflow next"},
-	{"now", "Build it now", "no workflow; recommended for small work", "build now"},
+	{"workflow", "Build it with a workflow", "build, critique, review, fix, final checks; for bigger work", "workflow next"},
+	{"now", "Build it now", "no workflow; for small work", "build now"},
 	{"keep", "Keep it for later", "approved as it is; /build builds it", "kept for later"},
 }
 

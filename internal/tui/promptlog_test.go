@@ -96,7 +96,11 @@ func TestATypedPasswordIsNotKept(t *testing.T) {
 	if m.keptNote != "" {
 		t.Fatal("the notice is said once")
 	}
-	if n := keptNotice([]tools.Kept{{Name: "KYRO_SECRET_1", Kind: "password"}}); !strings.HasPrefix(n, "1 password kept out of the chat as $KYRO_SECRET_1") {
+	if n := keptNotice([]tools.Kept{{Name: "KYRO_SECRET_1", Kind: "password"}}); !strings.HasPrefix(n, "1 password kept out of the chat as $KYRO_SECRET_1") || !strings.Contains(n, "the commands that need it get it, the model never sees it") {
+		t.Fatal(n)
+	}
+	// two of them: "them", never "it"
+	if n := keptNotice([]tools.Kept{{Name: "KYRO_SECRET_1", Kind: "password"}, {Name: "KYRO_SECRET_2", Kind: "key"}}); n != "2 secrets kept out of the chat as $KYRO_SECRET_1, $KYRO_SECRET_2: the commands that need them get them, the model never sees them, and Kyro forgets them when you close this session." {
 		t.Fatal(n)
 	}
 }

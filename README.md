@@ -89,6 +89,8 @@ Then type `kyro`. Where no folder on your PATH can take it, the installer says w
 
 The [install guide](docs/install.md) has each system step by step, a ten-minute tour to try every feature, updating, and removing Kyro cleanly.
 
+The Windows builds are not signed: the project is ready for free code signing from the SignPath Foundation but has not applied yet, so every release is unsigned ([code signing policy](docs/CODE_SIGNING_POLICY.md)). Kyro sends nothing to the project; the [privacy policy](docs/PRIVACY.md) lists every connection it makes.
+
 ## Get started
 
 1. Open a terminal in a project folder and type `kyro`.
@@ -352,7 +354,7 @@ Pictures go to the model at most 2000 pixels on the long edge ([docs/picture-siz
 
 **Weekly limits.** A server that gives an account a weekly allowance, as the Kyro console does, shows on the status bar: `Kyro 42% · resets Mon 09:00`, red from 90%. The request that reaches 100% is the week's last turn: Kyro shows its reply and ends the turn there, with no checks, reminders, compaction or new agents after it, stops any background agents, and says `Weekly limit reached · resets Mon 09:00`. Until the reset, a message gets the server's own answer as a calm line, never an error. Servers without a weekly limit show nothing and behave as before.
 
-API keys live in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager) or in environment variables; where there is no key store (Linux without `secret-tool`), or it refuses a key, they go in `~/.kyro/keys.json`, readable only by you. `kyro doctor` names the place. Never in settings files. Nothing leaves your machine except calls to the model you chose and, for web search, Exa.
+API keys live in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager) or in environment variables; where there is no key store (Linux without `secret-tool`), or it refuses a key, they go in `~/.kyro/keys.json`, readable only by you. `kyro doctor` names the place. Never in settings files. Nothing leaves your machine except calls to the model you chose, web search and page reads through Exa, and the check for a new version on GitHub, which `/settings` → Updates turns off ([privacy policy](docs/PRIVACY.md)).
 
 ## Code intelligence
 
@@ -527,7 +529,7 @@ changelog/
 | `kyro --effort <level>` | The reasoning level for this session. |
 | `kyro --agents <n>` | Subagents for this session; `0` turns them off. |
 | `kyro --goal-turns <n>` | With `-p`: the automatic turns a goal may take (default 20). |
-| `kyro update` | Installs the newest version. Kyro also checks at start and every 2 hours, and shows a new version as a chip in the status bar. |
+| `kyro update` | Installs the newest version. Kyro also checks at start and every 2 hours, and shows a new version as a chip in the status bar; `/settings` → Updates → Off stops the check. |
 | `kyro update v0.1.72` | Installs that version and holds it: nothing newer is shown or installed until a plain `kyro update`. |
 | `kyro update --previous` | Goes back to the version from before the last update, without a download, and holds it. |
 | `kyro doctor` | Checks the install, servers, tools and keys. |
@@ -575,6 +577,11 @@ changelog/
 `/bench` in the screen shows how Kyro does real work of yours, one test at a time, with a score out of 100 and a card of figures at the end. `kyro bench` runs Kyro on 29 small tasks that a script can check (bug fixes in Go and Python, features, refactors, tests, shell chores, questions, a needle in a large codebase, the done gate, Auto's safety, and four that tempt the mistakes guidance catches), so any change to Kyro shows up as a number. `--set hard` runs 14 harder ones, meant to show which of two versions or models is better, and `--repeat 3` runs each three times for a pass rate. `--guides off` runs it without guidance, to compare. See [docs/bench.md](docs/bench.md).
 
 **Codemode (experiment, off by default).** The model can run a short JavaScript script that batches reads and searches into one step; `kyro bench run --codemode` measures it. See [docs/codemode.md](docs/codemode.md).
+
+## Code signing and privacy
+
+- **Code signing (not applied for yet, not signed).** The Windows programs, Kyro Desktop and Kyro Code's `kyro.exe`, are prepared for the SignPath Foundation's free code signing for open-source projects, but the project has not applied yet. Until it applies and is approved, every release is unsigned and Windows SmartScreen may warn on the first run. Once approved: Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). What is signed, how releases are built and approved, and the team's roles: [docs/CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md).
+- **Privacy.** No telemetry, analytics or crash reports, and nothing sent to the project. Your work goes only to the model servers and services you set up or turn on; on their own, the apps only ask GitHub for a newer version, which you can turn off. Every connection, what it sends and how to turn it off: [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Build from source
 

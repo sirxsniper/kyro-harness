@@ -365,3 +365,60 @@ func TestEngineUnavailableLine(t *testing.T) {
 		t.Fatal("another 503 is not the engine")
 	}
 }
+
+// A row's status.value (llama.cpp's router, Kyro's own engine) says what is
+// loaded as "loaded" does: the loaded one is taken, and a request naming
+// one that is unloaded or still loading is held back, never sent to load it.
+func TestRouterStatusSaysWhatIsLoaded(t *testing.T) {
+	row := func(id, status string) map[string]any {
+		return map[string]any{"id": id, "object": "model", "owned_by": "kyro", "status": map[string]any{"value": status}, "context_length": 1048576}
+	}
+	if m := parseModel(row("lyra", "loaded")); !m.LoadReported || !m.Loaded {
+		t.Fatalf("loaded: %+v", m)
+	}
+	for _, s := range []string{"unloaded", "loading"} {
+		if m := parseModel(row("velo", s)); !m.NotLoaded() {
+			t.Fatalf("%s: %+v", s, m)
+		}
+	}
+	if m := parseModel(map[string]any{"id": "x", "status": map[string]any{}}); m.LoadReported {
+		t.Fatalf("an empty status: %+v", m)
+	}
+	var mu sync.Mutex
+	var named []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			json.NewEncoder(w).Encode(map[string]any{"data": []any{row("lyra", "loaded"), row("velo", "unloaded"), row("nova", "loading")}})
+			return
+		}
+		var b struct{ Model string }
+		json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		named = append(named, b.Model)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/v1", "key")
+	ctx := context.Background()
+	models, err := c.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mi, ok := RunningModel(models); !ok || mi.ID != "lyra" || !c.ReportsLoaded() {
+		t.Fatalf("running: %+v %v", mi, ok)
+	}
+	for _, m := range []string{"velo", "nova"} {
+		var nl *NotLoadedError
+		if _, err := c.Complete(ctx, Request{Model: m, Messages: []Message{{Role: "user", Content: "hi"}}}); !errors.As(err, &nl) {
+			t.Fatalf("%s: %v", m, err)
+		}
+	}
+	if _, err := c.Complete(ctx, Request{Model: "lyra", Messages: []Message{{Role: "user", Content: "hi"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(named, []string{"lyra"}) {
+		t.Fatalf("requests named %q: only the loaded one", named)
+	}
+}
