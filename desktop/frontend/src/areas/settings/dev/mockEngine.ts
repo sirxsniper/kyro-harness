@@ -34,7 +34,7 @@ export function mockEngine(core: MockCore, opts: { firstRun?: boolean } = {}): S
     effort: "default (high)",
     idlecompact: "after 10 min idle, past 15%",
     servers: [
-      { name: "Kyro console", url: "https://kyro.skynest.uk/v1", acct: "Signed in as Daniel (owner)" },
+      { name: "Kyro console", url: "https://kyro.skynest.uk/v1", acct: "Signed in as Daniel (owner) · sign-in ends 24 Feb 2027" },
       { name: "llama.cpp", url: "http://localhost:8081/v1", acct: "no key" },
       { name: "OpenRouter", url: "https://openrouter.ai/api/v1", acct: "key ••••abcd" },
     ],
@@ -417,7 +417,7 @@ export function mockEngine(core: MockCore, opts: { firstRun?: boolean } = {}): S
     if (stopped) return;
     core.update(id, { resolved: { by: "cancelled" } });
     waiting.delete(id);
-    if (s) s.acct = "Signed in as Daniel (owner)";
+    if (s) s.acct = "Signed in as Daniel (owner) · sign-in ends 24 Feb 2027";
     say("Signed in as Daniel (owner).");
   }
 

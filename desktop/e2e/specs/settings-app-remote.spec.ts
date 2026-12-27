@@ -3,10 +3,14 @@
 // with the account (the device code in the Settings dialog, confirmed on
 // the console), remote control turns on (the console's socket: hello,
 // ready with the session's address), the address shows as a QR code and
-// can be copied, and turns off again; Sign out forgets the sign-in.
+// can be copied, and turns off again; Sign out forgets the sign-in. The
+// dialog and the servers' card say where the sign-in and the keys are kept,
+// and the signed-in row reads whole at the window's smallest and at its
+// usual size.
 
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Locator } from "@playwright/test";
 import { test, expect } from "../lib/fixtures.ts";
 import { FakeModel } from "../lib/fake.ts";
 import { until } from "../lib/env.ts";
@@ -45,6 +49,9 @@ test("the console's sign-in from Settings, remote control with its QR code, sign
     await expect(dlg).toBeVisible({ timeout: 20_000 });
     await expect(dlg.locator(".code")).toHaveText("KDTS-7Q4X");
     await expect(dlg).toContainText(kyro.url + "/device");
+    // Where the sign-in will be kept: a file in this home's signin folder, not Credential Manager (a throwaway home is as open as its folder).
+    await expect(dlg).toContainText(`Your sign-in is kept in a file in ${join(app.home.dir, "signin")}. Anyone who can open that folder can read it.`);
+    await expect(dlg).not.toContainText("Credential Manager");
     await stub(app, { ClipboardWrite: null });
     await dlg.getByRole("button", { name: "Copy the address" }).click();
     expect((await stubCalls(app, "ClipboardWrite")).at(-1)?.args[0]).toMatch(new RegExp("^" + kyro.url + "/device"));
@@ -55,6 +62,24 @@ test("the console's sign-in from Settings, remote control with its QR code, sign
     const signins = join(app.home.dir, "signin");
     await until("the sign-in kept", () => existsSync(signins) && readdirSync(signins).some((f) => f.endsWith(".json")));
     await shot(app, "remote-signed-in");
+
+    // The card says where the keys and the sign-ins really are: this home's keys.json and its signin folder.
+    await expect(models).toContainText(`Keys are kept in ${keysFile(app)}, and Kyro account sign-ins in ${signins}: anyone who can open that folder can read them. Never in a settings file.`);
+    // The account reads whole: who, then when the sign-in ends, each on its line; Test and the menu beside the server's name.
+    await expect(server.locator(".acct")).toContainText(/Signed in as Test User \(member\)/);
+    await rowReads(server, "usual");
+    await shot(app, "models-signed-in-row");
+    // The window at its smallest (880 × 560): the account goes under the name, still whole.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 880, height: 560, deviceScaleFactor: 0, mobile: false });
+    try {
+      await server.scrollIntoViewIfNeeded();
+      await rowReads(server, "smallest");
+      await shot(app, "models-signed-in-row-880");
+    } finally {
+      await cdp.send("Emulation.clearDeviceMetricsOverride");
+      await cdp.detach();
+    }
 
     // Remote control on: the console's socket gets the session's hello; the dialog shows the address as a QR code.
     remote = await openSettings(app, "remote");
@@ -94,3 +119,20 @@ test("the console's sign-in from Settings, remote control with its QR code, sign
     await upstream.stop();
   }
 });
+
+/** A server's row reads whole: no part of its account cut short, Test and
+ * the menu beside the server's name (never on a line of their own), the
+ * account beside the name at the usual size and under it at the smallest. */
+async function rowReads(row: Locator, size: "usual" | "smallest"): Promise<void> {
+  const r = await row.evaluate((el) => {
+    const box = (s: string) => el.querySelector(s)!.getBoundingClientRect();
+    const parts = [...el.querySelectorAll(".acct .part")].map((p) => ({ text: p.textContent, cut: p.scrollWidth > p.clientWidth + 1 }));
+    return { sub: box(".item-sub").bottom, acts: box(".item-acts").top, acct: box(".acct").top, parts };
+  });
+  expect(r.parts.length, JSON.stringify(r)).toBeGreaterThan(0);
+  expect(r.parts.filter((p) => p.cut), JSON.stringify(r)).toEqual([]);
+  expect(r.parts.slice(1).every((p) => /^Sign-in ends \d{1,2} \w{3} \d{4}$/.test(p.text ?? "")), JSON.stringify(r)).toBe(true);
+  expect(r.acts, JSON.stringify(r)).toBeLessThan(r.sub);
+  if (size === "smallest") expect(r.acct, JSON.stringify(r)).toBeGreaterThanOrEqual(r.sub - 1);
+  else expect(r.acct, JSON.stringify(r)).toBeLessThan(r.sub);
+}

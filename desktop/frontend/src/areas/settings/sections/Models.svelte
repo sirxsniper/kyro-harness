@@ -152,12 +152,12 @@
       <!-- while the list is read again after a change, the caption counts the rows shown, never more than them -->
       <span class="meta">{engine.stale.servers && engine.lists.servers ? `${servers.length} ${servers.length === 1 ? "server" : "servers"}` : engine.value("servers")}</span>
     </div>
-    <div class="card">
+    <div class="card servers">
       {#if !engine.lists.servers}
         <div class="skeleton" aria-busy="true"></div>
       {:else}
         {#each servers as s (s.name)}
-          <div class="item">
+          <div class="item srv">
             <span class="item-icon" aria-hidden="true">
               {#if s.kyro}<Tile size={20} />{:else}<Icon name={s.local ? "server" : "cloud"} size={18} />{/if}
             </span>
@@ -389,11 +389,35 @@
     color: var(--k-text2);
     margin-right: 4px;
   }
+  /* A server's row: the server, its account (who, then when the sign-in
+     ends, each part whole on its line), Test and the menu, on one line.
+     Where the card is too narrow for that (the window at its smallest), the
+     account goes on its own line under the server's name, Test and the
+     menu staying beside the name: nothing is cut and nothing wraps alone. */
+  .servers {
+    container: servers / inline-size;
+  }
+  .srv .item-main {
+    flex: 1 1 160px;
+  }
+  .srv .item-acts {
+    flex: none;
+  }
   .acct {
-    flex: 0 1 240px;
+    flex: 0 1 264px;
     min-width: 0;
     font: 400 12.5px/18px var(--k-font);
     color: var(--k-text3);
+  }
+  @container servers (max-width: 640px) {
+    .acct {
+      order: 1;
+      flex: 1 1 100%;
+      padding-left: 48px;
+    }
+    .confirm {
+      order: 2;
+    }
   }
   .acct-line {
     display: flex;
