@@ -53,11 +53,11 @@
 
   const can: [IconName, string][] = [
     ["text", "Send messages, pictures and files"],
-    ["command", "Run commands (not copy, help, worktree, quit or remote control)"],
+    ["command", "Run commands (not copy, keys, worktree, quit or remote control)"],
     ["options", "Change mode, effort, Ultracode, Filters, models and subagents"],
     ["checks", "Answer every card; the first answer wins"],
     ["close", "Stop, take back and answer now"],
-    ["lock", "It never loads a model."],
+    ["lock", "It never loads a model unasked."],
   ];
 
   // The sessions running beside the one on screen.
