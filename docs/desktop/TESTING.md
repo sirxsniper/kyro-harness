@@ -318,7 +318,7 @@ all); `-IdleSeconds n` sets the samples' length.
 
 ## Packages (`desktop/scripts/package.ps1`)
 
-`pwsh desktop/scripts/package.ps1 -Version 0.1.1` builds the app into
+`pwsh desktop/scripts/package.ps1 -Version 0.1.2` builds the app into
 `desktop\bin` (or `-SkipBuild`) and makes, in `-Out` (default
 `desktop\bin\packages`):
 

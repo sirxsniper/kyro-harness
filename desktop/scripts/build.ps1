@@ -12,10 +12,10 @@
   own builds.
 
 .EXAMPLE
-  pwsh desktop\scripts\build.ps1 -Version 0.1.1
+  pwsh desktop\scripts\build.ps1 -Version 0.1.2
 #>
 param(
-  [string]$Version = "0.1.1-dev",
+  [string]$Version = "0.1.2-dev",
   [string]$Out = "",
   [string]$Go = "go",
   [string]$Wails = "wails3",
@@ -32,7 +32,7 @@ if (-not (Get-Command $Wails -ErrorAction SilentlyContinue)) {
   if (Test-Path $w) { $Wails = $w } else { throw "wails3 is missing: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0" }
 }
 $num = ($Version -replace '^v', '') -replace '-.*$', ''
-if ($num -notmatch '^\d+\.\d+\.\d+$') { $num = "0.1.1" }
+if ($num -notmatch '^\d+\.\d+\.\d+$') { $num = "0.1.2" }
 
 function Write-Info($src, $dst, $fileVersion) {
   $j = Get-Content $src -Raw | ConvertFrom-Json

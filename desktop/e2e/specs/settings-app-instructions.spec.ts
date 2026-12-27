@@ -109,7 +109,7 @@ test("updates and about: a newer version from the feed, downloaded and checked; 
     const app = await launch({ env: { KYRO_DESKTOP_UPDATE_FEED: feed.url } });
     const page = app.page;
     const sec = await openSettings(app, "updates", "Updates and about");
-    await expect(sec).toContainText("Kyro Desktop 0.1.1");
+    await expect(sec).toContainText("Kyro Desktop 0.1.2");
 
     // Updates: Tell me, Install on their own or Off, saved as prefs.updates
     // (what the updater reads at each check); the line says what each does,
