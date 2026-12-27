@@ -75,7 +75,7 @@ func keepServer(s *config.Settings, p config.Provider, model string, held *signi
 			return false, fmt.Errorf("could not keep the sign-in: %w", err)
 		}
 		kept = true
-		tui.Say("ok", "Sign-in kept in "+signin.Path(name)+", readable only by you")
+		tui.Say("ok", "Sign-in kept in "+signin.Path(name)+config.OnlyYou(signin.Path(name)))
 		if old, ok := s.Provider(name); ok && old.KeyName != "" {
 			config.DeleteKey(old.KeyName)
 			tui.Say("dim", "The sign-in replaces the API key "+name+" had.")

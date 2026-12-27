@@ -387,7 +387,7 @@ func (m *model) signedIn(held *signin.Session, p provider.Preset, base, server s
 				if old, ok := m.o.Settings.Provider(n); ok && old.KeyName != "" {
 					config.DeleteKey(old.KeyName) // the sign-in replaces the key the name had
 				}
-				return tea.Batch(m.say(line+" on "+n+". The sign-in is kept in "+signin.Path(n)+", readable only by you.", "ok"), m.saveServer(base, "", n, models, p.ID, kind, ""))
+				return tea.Batch(m.say(line+" on "+n+". The sign-in is kept in "+signin.Path(n)+config.OnlyYou(signin.Path(n))+".", "ok"), m.saveServer(base, "", n, models, p.ID, kind, ""))
 			}, onCancel: func() tea.Cmd { return discardSignIn(held) }}
 			return nil
 		})

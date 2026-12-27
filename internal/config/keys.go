@@ -22,8 +22,11 @@ import (
 // Keys live in the system key store: the macOS Keychain, the Linux Secret
 // Service through secret-tool, or Windows Credential Manager. Where there is
 // none (Linux without secret-tool), or it refuses a key, they go in keys.json
-// in Kyro's folder, readable only by the user. They are never written to
-// settings files, and never passed on a command line.
+// in Kyro's folder (readable only by the user where OnlyYou says so). On
+// Windows only the app's own folder uses the store (credHome): any other
+// folder (KYRO_HOME, KYRO_DESKTOP_HOME, the portable Kyro Desktop's) keeps
+// its keys in its keys.json. They are never written to settings files, and
+// never passed on a command line.
 
 const keyService = "kyro-harness"
 
@@ -111,7 +114,26 @@ func KeyStoreNote() string {
 // keys.json, all that Kyro Code up to v0.1.73 reads, does not have.
 func KeysInSystemOnly() bool { return len(StoredKeyNames()) > len(FileKeyNames()) }
 
-func fileStore() string { return keysFile() + " (readable only by you)" }
+func fileStore() string {
+	if OnlyYou(keysFile()) != "" {
+		return keysFile() + " (readable only by you)"
+	}
+	return keysFile()
+}
+
+// OnlyYou is ", readable only by you" for a file Kyro keeps keys or a
+// sign-in in, when that is so, else "". On macOS and Linux Kyro makes it so
+// (the file 0600 in a 0700 folder). On Windows Kyro sets no permissions of
+// its own: a file takes its folder's, which keep other accounts out in the
+// user's own profile folder (~/.kyro, %APPDATA%\Kyro Desktop) and not
+// necessarily anywhere else (a KYRO_HOME on another drive, the portable
+// Kyro Desktop's folder beside it).
+func OnlyYou(path string) string {
+	if runtime.GOOS != "windows" || inProfile(path) {
+		return ", readable only by you"
+	}
+	return ""
+}
 
 var (
 	storeMu    sync.Mutex

@@ -20,3 +20,6 @@ func credNames() ([]string, error) { return nil, nil }
 func credCodeGet(string) string { return "" }
 
 func userProfile() string { return "" }
+
+// inProfile: only Windows leaves who reads a file to its folder (OnlyYou).
+func inProfile(string) bool { return false }

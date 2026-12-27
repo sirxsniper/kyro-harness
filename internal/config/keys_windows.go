@@ -103,6 +103,17 @@ func credHome() bool {
 	return p != "" && strings.EqualFold(filepath.Clean(Dir()), filepath.Join(p, ".kyro"))
 }
 
+// inProfile reports whether path is inside the signed-in user's own folder,
+// whose permissions keep other accounts out.
+func inProfile(path string) bool {
+	p := userProfile()
+	if p == "" || path == "" {
+		return false
+	}
+	p, path = strings.ToLower(filepath.Clean(p)), strings.ToLower(filepath.Clean(path))
+	return strings.HasPrefix(path, strings.TrimSuffix(p, `\`)+`\`)
+}
+
 // credUsable reports whether the store holds this folder's keys and answers.
 // In a session signed in with an SSH key, Windows has no credentials to
 // give: it then refuses every call.
