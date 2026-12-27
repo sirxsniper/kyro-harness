@@ -268,6 +268,20 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   export, rename, search, rewind, fork, resume, delete); a git commit.
   `work-lib.ts` is their library; `KD_SHOTS_WORK=<folder>` sets where the
   key screens go.
+- `specs/remote-app-viewer.spec.ts`, remote control watched from the web
+  page: a real Kyro console on this computer (`lib/console.ts` runs
+  `lib/console_up.py`: the console of the kyro-console checkout
+  `KD_CONSOLE_DIR` as its own tests run it, its fake engine, a throwaway
+  data folder, free ports, three test accounts with two-step on, made for
+  the run) and the installed Edge as the page. The window signs in with the
+  device code approved by the test account; the page shows the history and
+  a turn streaming, sends a message, answers cards yes and no with words and
+  stops a turn; another account and a browser not signed in get nothing;
+  the window counts the page (1 watching, 0 when it leaves), says why after
+  the page's End, and its own off ends the page in Kyro Desktop's words; a
+  phone-wide page has no sideways scroll. Skipped without `KD_CONSOLE_DIR`
+  (`KD_CONSOLE_PYTHON` names the Python, `KD_RC_SHOTS` a folder for the
+  screenshots of both sides).
 - `specs/smoke/mock-smoke.spec.ts`: the frontend loads on its mock backend
   in Edge without an error.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
