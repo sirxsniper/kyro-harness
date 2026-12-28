@@ -147,7 +147,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
           { name: "Kyro", kind: "openai", preset: "kyro", url: "https://kyro.skynest.uk/v1", hasKey: false, signedIn: true, account: "Daniel", exists: false },
           { name: "OpenAI", kind: "openai", preset: "openai", url: "https://api.openai.com/v1", hasKey: true, signedIn: false, exists: false },
         ],
-        instructions: true, skills: 4, commands: 2, agents: 1, guides: 0, mcpServers: 2, plugins: 0, memory: 3, memory_shared: true, exaKey: true, settings: true,
+        instructions: true, skills: 4, commands: 2, agents: 1, guides: 0, mcpServers: 2, plugins: 0, memory: 3, memory_shared: true, plugins_shared: 3, exaKey: true, settings: true,
       };
     },
     async import(choice) {

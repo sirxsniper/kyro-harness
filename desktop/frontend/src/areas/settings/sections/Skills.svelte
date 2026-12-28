@@ -7,7 +7,7 @@
   // folders. kyro skill's own code answers (the backend's skill and
   // skillList: no session needed); an open session reloads a change when
   // it is idle, new conversations use it either way.
-  import type { SetupLine, SetupResult, SkillBundle, SkillHarness, SkillList, SkillRequest, SkillRow } from "../../../lib/contract";
+  import type { SetupAsk, SetupLine, SetupResult, SkillBundle, SkillHarness, SkillList, SkillRequest, SkillRow } from "../../../lib/contract";
   import { giveBack } from "../../prompts/held.svelte";
   import { getApp } from "../../shell/app.svelte";
   import { settings } from "../ctx.svelte";
@@ -18,7 +18,7 @@
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
   import { count } from "../ui/words";
-  import { budgetLine, bundleLine, groupSkills, originWord, skillOn, sourceWord, type AskOptions } from "./skills";
+  import { budgetLine, bundleLine, folderLine, groupSkills, noRowsLine, originWord, skillOn, sourceWord, type AskOptions } from "./skills";
 
   /** initial: a list read before (a test's), shown until the section reads its own. */
   let { initial }: { initial?: SkillList } = $props();
@@ -33,6 +33,8 @@
   /** The row or card an action runs for. */
   let busy = $state("");
   let confirm = $state("");
+  /** The engine's own question for the bundle being removed: its words (the folder deleted) and its id. */
+  let confirmAsk = $state<SetupAsk | undefined>();
   let source = $state("");
   let project = $state(false);
 
@@ -43,6 +45,7 @@
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   let reading = 0;
+  let focusedAt = 0;
   async function load() {
     const n = ++reading;
     const want = folder;
@@ -58,13 +61,19 @@
   }
 
   // Read when it comes near, again when the project changes and when the window gets the focus back (a skill the
-  // model installed, a switch turned in Kyro Code).
+  // model installed, a switch turned in Kyro Code), at most once every few seconds of focusing (each read is a run of
+  // the core's program).
   $effect(() => {
     if (visible) void [folder, load()];
   });
   $effect(() => {
     if (!visible) return;
-    const f = () => void load();
+    const f = () => {
+      // a burst of focus changes (switching windows back and forth) reads once
+      if (Date.now() - focusedAt < 3000) return;
+      focusedAt = Date.now();
+      void load();
+    };
     window.addEventListener("focus", f);
     return () => window.removeEventListener("focus", f);
   });
@@ -79,12 +88,24 @@
     out[key] = { lines: r.lines };
     if (!r.reload || !engine.usable) return;
     if (engine.session?.status?.state === "working") {
-      out[key] = { lines: [...r.lines, { level: "info", text: "This session loads it when Kyro finishes this turn and you reload extensions." }] };
+      out[key] = { lines: [...r.lines, { level: "info", text: "This session loads it once Kyro finishes this turn." }] };
+      later = key;
       return;
     }
-    const res = await engine.command("skills", "reload", "", [], { quiet: true, affects: ["ext", "skills"] });
-    out[key] = { lines: res.ok ? [...r.lines, { level: "ok", text: "Loaded in this session too." }] : r.lines, loaded: res.ok };
+    await reloadInto(key, r.lines);
   }
+  async function reloadInto(key: string, lines: SetupLine[]) {
+    const res = await engine.command("skills", "reload", "", [], { quiet: true, affects: ["ext", "skills"] });
+    out[key] = { lines: res.ok ? [...lines.filter((l) => !/once Kyro finishes this turn/.test(l.text)), { level: "ok", text: "Loaded in this session too." }] : lines, loaded: res.ok };
+  }
+  /** A change made while the session worked: it reloads once the turn is over. */
+  let later = $state("");
+  $effect(() => {
+    const key = later;
+    if (!key || !engine.usable || engine.session?.status?.state === "working") return;
+    later = "";
+    void reloadInto(key, out[key]?.lines ?? []);
+  });
 
   /** Runs a kyro skill request through its questions (each answered with its id), then reads the list again. */
   async function act(key: string, row: string, req: SkillRequest, o: AskOptions & { note?: string } = {}): Promise<SetupResult | undefined> {
@@ -118,11 +139,17 @@
   }
 
   // ---- found on this computer
-  /** The window's own pick list of another app's skills, answered with the rows ticked. */
+  /** The window's own pick list of another app's skills (each with its line), answered with the rows ticked. */
   function pickFrom(h: SkillHarness): Promise<number[] | undefined> {
     return new Promise((resolve) => {
       setup.current = {
-        ask: { title: `Import from ${h.title}`, detail: "Kyro copies the ones you tick into its own folder and shows what each adds first.", options: ["Import", "Cancel"], multi: true, items: h.skills.map((label) => ({ label, detail: "", on: false })) },
+        ask: {
+          title: `Import from ${h.title}`,
+          detail: `From ${h.folders.join(", ") || h.title}\nInto Kyro's own folder (yours, every project). The ones you tick are copied at once; a skill adds instructions only, and nothing in it runs by itself.`,
+          options: ["Import", "Cancel"],
+          multi: true,
+          items: h.skills.map((label, i) => ({ label, detail: h.descriptions?.[i] ?? "", on: false })),
+        },
         lines: [],
         answer: () => {
           setup.current = undefined;
@@ -135,27 +162,80 @@
       };
     });
   }
+  /** Another app's skills: one is asked about with what it adds; several, the pick list is the question (they add
+   * instructions only), each import's own "Install it?" answered by it and its preview kept with the result. Anything
+   * more (a name clash, programs) is still asked. */
   async function importFrom(h: SkillHarness) {
-    const names = h.skills.length > 1 ? ((await pickFrom(h)) ?? []).map((i) => h.skills[i]) : h.skills;
+    if (h.skills.length <= 1) {
+      await act("found", "found:" + h.id, { action: "add", source: `${h.id}:${h.skills[0]}` });
+      return;
+    }
+    const names = ((await pickFrom(h)) ?? []).map((i) => h.skills[i]);
+    const all: SetupLine[] = [];
     for (const [i, name] of names.entries()) {
-      const r = await act("found", "found:" + h.id, { action: "add", source: `${h.id}:${name}` }, { note: names.length > 1 ? `${name}: ${i + 1} of ${names.length}` : undefined });
+      const r = await act("found", "found:" + h.id, { action: "add", source: `${h.id}:${name}` }, {
+        note: `${name}: ${i + 1} of ${names.length}`,
+        auto: (q) => (q.options.length === 2 && /^install/i.test(q.options[0]) && /^install it\?$/i.test(q.title) ? 0 : undefined),
+        keepAuto: true,
+      });
+      // what each said (its preview kept under "Show what it wrote"), one after another
+      all.push(...(out.found?.lines ?? []));
       if (!r) break;
     }
+    if (names.length) out.found = { ...out.found, lines: all };
   }
 
   // ---- your skills
   const bundleKey = (b: SkillBundle) => "b:" + b.name + b.scope;
+  /** The copy a bundle's request acts on: its row's (Kyro Desktop's own, Kyro Code's shared one, the project's). */
+  const scopeOf = (b: SkillBundle): SkillRequest["scope"] => (b.scope === "user" || b.scope === "shared" || b.scope === "project" ? b.scope : "");
+  const of = (b: SkillBundle) => ({ name: b.name, scope: scopeOf(b), project: b.scope === "project" });
   function bundleMenu(b: SkillBundle): MenuItem[] {
     const items: MenuItem[] = [];
     if (b.from) items.push({ label: "Copy where it is from", icon: "copy", onselect: () => void backend.clipboardWrite(b.from) });
-    if (b.format) items.push({ label: "Go back one version…", desc: "the one before its last update", icon: "refresh", onselect: () => void act("list", bundleKey(b), { action: "rollback", name: b.name, project: b.scope === "project" }) });
-    items.push({ label: "Remove…", icon: "trash", danger: true, sep: items.length > 0, onselect: () => (confirm = bundleKey(b)) });
+    if (b.format) items.push({ label: "Go back one version…", desc: "the one before its last update", icon: "refresh", onselect: () => void act("list", bundleKey(b), { action: "rollback", ...of(b) }) });
+    items.push({ label: "Remove…", icon: "trash", danger: true, sep: items.length > 0, onselect: () => void askRemove(b) });
     return items;
   }
+  /** Remove…: the inline confirm says what the engine would delete (its own question, read first), and for a bundle
+   * shared with Kyro Code that Kyro Code loses it too. A Kyro plugin (added in Extensions) is removed as Extensions does. */
+  async function askRemove(b: SkillBundle) {
+    const key = bundleKey(b);
+    confirm = key;
+    confirmAsk = undefined;
+    if (!b.format) return;
+    try {
+      const r = await backend.skill({ action: "remove", ...of(b), folder });
+      if (confirm === key) confirmAsk = r.ask;
+    } catch (e) {
+      if (confirm === key) confirm = "";
+      out.list = { lines: [], error: message(e) };
+    }
+  }
   function remove(b: SkillBundle) {
+    const q = confirmAsk;
     confirm = "";
-    // the inline confirm was the question: the engine's own "Remove it?" is answered so; a choice it adds is asked
-    void act("list", bundleKey(b), { action: "remove", name: b.name, project: b.scope === "project" }, { auto: (q) => (q.options.length === 2 && /^remove/i.test(q.title) ? 0 : undefined) });
+    confirmAsk = undefined;
+    if (!b.format) {
+      void removePlugin(b);
+      return;
+    }
+    // the inline confirm was the question: the engine's own, the one shown, is answered so; one it asks besides (a
+    // skill of a bigger bundle) is asked
+    void act("list", bundleKey(b), { action: "remove", ...of(b) }, { auto: (a) => (q?.id && a.id === q.id ? 0 : undefined) });
+  }
+  async function removePlugin(b: SkillBundle) {
+    busy = bundleKey(b);
+    delete out.list;
+    try {
+      const r = await backend.plugin({ action: "remove", name: b.name, folder, project: b.scope === "project", yes: true });
+      await done("list", r);
+    } catch (e) {
+      out.list = { lines: [], error: message(e) };
+    } finally {
+      busy = "";
+      void load();
+    }
   }
   function useNow(name: string) {
     const id = engine.session?.info.id;
@@ -222,14 +302,14 @@
   </div>
 </div>
 
-<div class="group">
+<div class="group" {@attach seen(() => (visible = true))}>
   <div class="caption-row">
     <h3 class="caption">Found on this computer</h3>
-    <span class="meta">{list ? count(list.found.filter((h) => h.count > 0).length, "app") : ""}</span>
+    <span class="meta">{list ? count(list.found.length, "app") : ""}</span>
   </div>
   <div class="card">
     {#if !list}
-      {#if error}<div class="empty-line bad" role="alert">Kyro could not read the skills: {error}</div>{:else}<div class="skeleton" aria-busy="true"></div>{/if}
+      {#if error}<div class="empty-line">Other apps' skills show once Kyro can read the skills.</div>{:else}<div class="skeleton" aria-busy="true"></div>{/if}
     {:else}
       {#each list.found as h (h.id)}
         <div class="item">
@@ -257,7 +337,7 @@
   </div>
 </div>
 
-<div class="group">
+<div class="group" {@attach seen(() => (visible = true))}>
   <div class="caption-row">
     <h3 class="caption">Your skills</h3>
     <span class="meta">{list ? `${onCount} on · ${offCount} off` : ""}</span>
@@ -287,28 +367,41 @@
             <div class="item-main">
               <span class="item-name">{b.name}{#if b.runsPrograms}<span class="chip warn">runs programs</span>{/if}</span>
               <span class={["item-sub", { warnline: b.state === "problem" || b.state === "replaced" }]} title={b.from}>{bundleLine(b)}</span>
-              {#if b.runsPrograms}
+              {#if b.runsPrograms && !b.format}
+                <span class="item-sub prog">Its hooks and MCP servers run while it is on (a plugin added in <button type="button" class="link" onclick={() => ctx.go("extensions")}>Extensions</button>).</span>
+              {:else if b.runsPrograms}
                 <span class="item-sub prog">
                   {#if b.programsOn}
                     Programs on ·
-                    <button type="button" class="link" disabled={busy !== ""} onclick={() => act("list", bundleKey(b), { action: "programs_off", name: b.name })}>Turn off</button>
+                    <button type="button" class="link" disabled={busy !== ""} onclick={() => act("list", bundleKey(b), { action: "programs_off", ...of(b) })}>Turn off</button>
                   {:else}
                     Programs off ·
-                    <button type="button" class="link" disabled={busy !== ""} onclick={() => act("list", bundleKey(b), { action: "programs_on", name: b.name })}>Turn on…</button>
+                    <button type="button" class="link" disabled={busy !== ""} onclick={() => act("list", bundleKey(b), { action: "programs_on", ...of(b) })}>Turn on…</button>
+                  {/if}
+                </span>
+              {/if}
+              {#if confirm === bundleKey(b)}
+                <span class="item-sub confirm-what" role="note">
+                  {#if !b.format}
+                    Its folder is deleted (a plugin added in Extensions).
+                  {:else if confirmAsk}
+                    {confirmAsk.detail}{#if b.scope === "shared"}<strong> Kyro Code loses it too: the two apps share this copy.</strong>{/if}
+                  {:else}
+                    <Icon name="spinner" spin size={12} />Reading what it deletes…
                   {/if}
                 </span>
               {/if}
             </div>
             {#if confirm === bundleKey(b)}
               <div class="item-acts kd-unfold" role="group" aria-label="Remove {b.name}?">
-                <span class="ask">Remove {b.name}?</span>
-                <button type="button" class="btn danger-solid small" onclick={() => remove(b)}>Remove it</button>
-                <button type="button" class="btn small" onclick={() => (confirm = "")}>Keep it</button>
+                <span class="ask">{b.scope === "shared" ? `Remove ${b.name} from both apps?` : `Remove ${b.name}?`}</span>
+                <button type="button" class="btn danger-solid small" disabled={!!b.format && !confirmAsk} onclick={() => remove(b)}>Remove it</button>
+                <button type="button" class="btn small" onclick={() => ((confirm = ""), (confirmAsk = undefined))}>Keep it</button>
               </div>
             {:else}
               <div class="item-acts">
                 {#if b.format}
-                  <button type="button" class="btn small" disabled={busy !== ""} onclick={() => act("list", bundleKey(b), { action: "update", name: b.name, project: b.scope === "project" })}
+                  <button type="button" class="btn small" disabled={busy !== ""} onclick={() => act("list", bundleKey(b), { action: "update", ...of(b) })}
                     >{#if busy === bundleKey(b)}<Icon name="spinner" spin size={14} />{/if}Update</button>
                 {/if}
                 <Menu label="More for {b.name}" items={bundleMenu(b)} />
@@ -323,7 +416,7 @@
           {#each rows as s (s.name + s.source)}
             {@render skillRow(s, b)}
           {:else}
-            <div class="empty-line inner">{b.state === "off" ? "Turned off: its skills are left out." : "No skills of its own (commands, agents or programs only)."}</div>
+            <div class="empty-line inner">{noRowsLine(b)}</div>
           {/each}
         {/each}
         {#each g.rows as s (s.name + s.source)}
@@ -341,12 +434,15 @@
   </div>
 </div>
 
-<div class="group">
+<div class="group" {@attach seen(() => (visible = true))}>
   <div class="caption-row">
     <h3 class="caption">Other apps' skill folders</h3>
     <span class="meta">{list ? count(list.folders.length, "folder") : ""}</span>
   </div>
   <div class="card">
+    {#if !list}
+      {#if error}<div class="empty-line">The folders show once Kyro can read the skills.</div>{:else}<div class="skeleton" aria-busy="true"></div>{/if}
+    {:else}
     <div class="sub-row">
       <div class="row-text">
         <span class="row-label">Read in place</span>
@@ -356,7 +452,7 @@
         {#each list?.folders ?? [] as fo (fo.dir)}
           <div class="folder">
             <span class="fp mono" title={fo.dir}>{fo.dir}</span>
-            <span class="fn">{fo.count === 0 ? "empty" : count(fo.count, "skill")}</span>
+            <span class="fn">{folderLine(fo)}</span>
             <button type="button" class="btn icon small" aria-label="Stop reading {fo.dir}" disabled={busy !== ""} onclick={() => act("folders", "f:" + fo.dir, { action: "unlink", source: fo.dir })}
               ><Icon name="close" size={12} /></button>
           </div>
@@ -371,6 +467,7 @@
           }}><Icon name="plus" size={14} />Add a folder…</button>
       </div>
     </div>
+    {/if}
     {#if out.folders}<SetupLines {...out.folders} />{/if}
   </div>
 </div>
@@ -449,6 +546,17 @@
     font: 500 12.5px/1 var(--k-font);
     color: var(--k-text2);
     margin-right: 4px;
+  }
+  .confirm-what {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    color: var(--k-warn-text);
+    overflow-wrap: anywhere;
+  }
+  .confirm-what strong {
+    font-weight: 600;
   }
   /* a skill: its name and chips, its line on one line, its switch (the SettingsExtensions board's skill row) */
   .sk {

@@ -1,9 +1,14 @@
 <script lang="ts">
-  // A collection's pick list (kyro skill add's ask.multi, SPEC 7.3): one
-  // row a skill with its line, "All", Install and Cancel. The rows ticked
-  // go back as picks with the list's id (picksFor), so they count only for
-  // this list; nothing ticked installs nothing.
+  // A pick list (kyro skill's ask.multi, SPEC 7.3): a collection's skills
+  // to install, the imports with updates, another app's skills to import.
+  // One row each with its line, "All", the yes (Install, Update, Import:
+  // the list's own word) and Cancel. Above the rows, what the engine says
+  // of them: where they are from and what ticking does (an update's
+  // changes). The rows ticked go back as picks with the list's id
+  // (picksFor), so they count only for this list; nothing ticked does
+  // nothing.
   import type { SetupAsks } from "../ctx.svelte";
+  import { pickWords } from "../sections/skills";
   import Check from "../ui/Check.svelte";
   import Modal from "../ui/Modal.svelte";
   import SetupLines from "../ui/SetupLines.svelte";
@@ -18,6 +23,7 @@
   const n = $derived(ticked.filter(Boolean).length);
   const all = $derived(ticked.length > 0 && n === ticked.length);
   const install = $derived(q?.ask.options[0] ?? "Install");
+  const words = $derived(pickWords(install));
   const no = $derived(q && q.ask.options.length > 1 ? q.ask.options[q.ask.options.length - 1] : "Cancel");
 
   function done(ok: boolean) {
@@ -33,8 +39,10 @@
   <Modal title={q.ask.title} wide onclose={() => done(false)}>
     {#if q.note}<p class="step">{q.note}</p>{/if}
     {#if q.lines.length}<SetupLines lines={q.lines} />{/if}
-    {#if q.ask.detail}<p class="dlg-body">{q.ask.detail}</p>{/if}
-    <div class="pick" role="group" aria-label="Skills to install">
+    {#if q.ask.detail && q.ask.detail.includes("\n")}
+      <div class="dlg-body detail">{q.ask.detail}</div>
+    {:else if q.ask.detail}<p class="dlg-body">{q.ask.detail}</p>{/if}
+    <div class="pick" role="group" aria-label={words.rows}>
       <div class="all">
         <Check bind:checked={() => all, (v) => set(ticked.map(() => v))}><span>All</span></Check>
         <span class="count" aria-live="polite">{n} of {ticked.length} ticked</span>
@@ -50,7 +58,7 @@
         {/each}
       </ul>
     </div>
-    <p class="hint">Kyro shows what the ones you tick add before anything runs; a skill only adds instructions.</p>
+    <p class="hint">{words.hint}</p>
     {#snippet buttons()}
       <button type="button" class="btn" onclick={() => done(false)}>{no === "No" ? "Cancel" : no}</button>
       <button type="button" class="btn primary" disabled={n === 0} onclick={() => done(true)}>{install}{n > 1 ? ` ${n}` : ""}</button>
@@ -59,6 +67,18 @@
 {/if}
 
 <style>
+  .detail {
+    max-height: 30vh;
+    overflow: auto;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--k-line-soft);
+    background: var(--k-bg);
+    font-size: 13px;
+    line-height: 20px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .step {
     margin: -8px 0 0;
     font: 500 12.5px/18px var(--k-font);

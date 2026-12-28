@@ -15,12 +15,15 @@ import { mockBackend } from "../../lib/backend/mock";
 import { changedLine, resetMockSkills } from "../../lib/backend/mock/skills";
 import { EngineLink } from "./engine.svelte";
 import { SetupAsks, settingsKey, type SettingsCtx } from "./ctx.svelte";
-import { askThrough, budgetLine, bundleLine, groupSkills, isChangedLine, sourceWord, type SkillAnswers } from "./sections/skills";
-import { hostLine, kindWord, noteWhen, noteWhere, ofKind, press, scopeOf } from "./sections/memory";
+import { askThrough, budgetLine, bundleLine, folderLine, formatWord, groupSkills, isChangedLine, noRowsLine, originWord, pickWords, sourceWord, type SkillAnswers } from "./sections/skills";
+import { hostLine, kindWord, noteWhen, noteWhere, ofKind, press, saidLine, scopeOf } from "./sections/memory";
+import { toolLabel } from "../prompts/logic";
 import Skills from "./sections/Skills.svelte";
 import Memory from "./sections/Memory.svelte";
 import SkillPick from "./dialogs/SkillPick.svelte";
 import ImportForm from "./firstrun/ImportForm.svelte";
+// the core's own words, to check the mock sends them (internal/skillimport/harness.go)
+import harnessGo from "../../../../../internal/skillimport/harness.go?raw";
 
 vi.hoisted(() => {
   const g = globalThis as { location?: unknown; window?: unknown };
@@ -100,6 +103,13 @@ describe("kyro skill's questions (askThrough)", () => {
     await expect(askThrough(engine, async () => ({ option: 0 }), { max: 6 })).rejects.toThrow(/asked the same question again and again/);
   });
 
+  it("keeps the preview of a question it answered itself with the result (Found's pick list was the question)", async () => {
+    const engine = async (a: SkillAnswers) =>
+      a.asked[0] === "inst" ? done : { done: false, lines: [], ask: { title: "Install it?", detail: "Install \"claude-pdf\" from ~/.claude/skills/pdf\n  Skill pdf: PDF files.", options: ["Install", "No"], id: "inst" } };
+    const r = await askThrough(engine, async () => undefined, { auto: () => 0, keepAuto: true });
+    expect(r?.lines.map((l) => l.level + " " + l.text)).toEqual(["ok Installed.", 'text Install "claude-pdf" from ~/.claude/skills/pdf', "text   Skill pdf: PDF files."]);
+  });
+
   it("answers a question the window asked itself (an inline confirm) without showing it", async () => {
     const shown: unknown[] = [];
     const engine = async (a: SkillAnswers) => (a.asked[0] === "rm" ? done : { ...ask("rm", ["Remove it", "No"]), ask: { title: "Remove pdf?", detail: "", options: ["Remove it", "No"], id: "rm" } });
@@ -120,13 +130,13 @@ const list: SkillList = {
     { name: "webapp-testing", description: "Playwright.", source: "other (C:\\Users\\you\\.claude\\skills)", bundle: "", origin: "other", from: "", state: "on", hidden: false, dir: "" },
   ],
   bundles: [
-    { name: "pdf", scope: "user", from: "https://github.com/anthropics/skills/tree/main/skills/pdf", commit: "719bc4d1234", format: "agent-skills", harness: "", state: "on", programsOn: false, runsPrograms: false, skills: ["pdf"] },
+    { name: "pdf", scope: "user", from: "https://github.com/anthropics/skills/tree/main/skills/pdf", commit: "719bc4d1234", format: "skill", harness: "anthropic", state: "on", programsOn: false, runsPrograms: false, skills: ["pdf"] },
     { name: "pi-skills", scope: "shared", from: "git:github.com/badlogic/pi-skills", commit: "a41f0c7", format: "pi-package", harness: "", state: "on", programsOn: false, runsPrograms: true, skills: ["brave-search"] },
     { name: "git-tools", scope: "user", from: "", commit: "", format: "", harness: "", state: "on", programsOn: false, runsPrograms: false, skills: ["changelog-entry"] },
   ],
   found: [
-    { id: "claude", title: "Claude Code", folders: ["C:\\Users\\you\\.claude\\skills"], count: 2, skills: ["webapp-testing", "mcp-builder"] },
-    { id: "dsh", title: "DeepSeek Harness", folders: [], count: 0, skills: [], note: "No skills here." },
+    { id: "claude", title: "Claude Code", folders: ["C:\\Users\\you\\.claude\\skills"], count: 2, skills: ["webapp-testing", "mcp-builder"], descriptions: ["Playwright.", "MCP servers."] },
+    { id: "dsh", title: "DeepSeek Harness", folders: [], count: 0, skills: [], descriptions: [], note: "No skills here." },
   ],
   folders: [{ dir: "C:\\Users\\you\\.claude\\skills", count: 1 }],
   promptBytes: 12698,
@@ -146,13 +156,53 @@ describe("the skills list's words", () => {
   });
 
   it("says the budget, a bundle and a source as the section shows them", () => {
-    expect(budgetLine(12698, 32768)).toBe("Skills in the prompt: 12 KB of 32 KB");
+    expect(budgetLine(12698, 32768)).toBe("Skills in the prompt: 12.4 KB of 32 KB");
     expect(budgetLine(1536, 32768)).toBe("Skills in the prompt: 1.5 KB of 32 KB");
-    expect(bundleLine(list.bundles[0])).toBe("github.com/anthropics/skills · skills/pdf · 719bc4d · Agent Skills");
+    expect(budgetLine(0, 0)).toBe("Skills in the prompt: 0 KB of 32 KB");
+    expect(bundleLine(list.bundles[0])).toBe("github.com/anthropics/skills · skills/pdf · 719bc4d · one skill");
     expect(bundleLine(list.bundles[1])).toBe("git:github.com/badlogic/pi-skills · a41f0c7 · pi package · shared with Kyro Code");
     expect(bundleLine({ ...list.bundles[0], state: "problem", problem: "no SKILL.md" })).toBe("not loaded: no SKILL.md");
     expect(sourceWord(list.skills[6])).toBe(".claude");
     expect(sourceWord(list.skills[5])).toBe("this project");
+  });
+});
+
+describe("the core's words for imports, said the window's way", () => {
+  it("says each format and origin the core sends (internal/skillimport), never its token", () => {
+    const core = ["skill", "skill-collection", "flat-skills", "claude-plugin", "claude-marketplace", "pi-package", "dsh-bundle", "kyro-plugin"];
+    for (const f of core) expect(formatWord(f), f).not.toBe(f);
+    expect(formatWord("skill")).toBe("one skill");
+    expect(formatWord("skill-collection")).toBe("skills from a collection");
+    expect(originWord("agents")).toBe("Agent Skills");
+    expect(originWord("other")).toBe("");
+  });
+
+  it("puts a project's .agents skills under This project, as Kyro Code's /skills does", () => {
+    const agents = { ...list.skills[5], name: "ag-proj", source: "project (.agents)" };
+    const g = groupSkills({ ...list, skills: [agents], bundles: [] });
+    expect(g.map((x) => [x.key, x.rows.map((r) => r.name)])).toEqual([["project", ["ag-proj"]]]);
+    expect(sourceWord(agents)).toBe("this project (.agents)");
+  });
+
+  it("says whose copy is used instead of a replaced bundle, and why a bundle has no skill rows", () => {
+    expect(bundleLine({ ...list.bundles[1], state: "replaced", replacedBy: "Kyro Desktop's own" })).toBe("not used: Kyro Desktop's own is used instead");
+    expect(bundleLine({ ...list.bundles[1], state: "replaced", replacedBy: "the project's" })).toBe("not used: the project's is used instead");
+    expect(noRowsLine({ ...list.bundles[0], skills: ["pdf"] })).toMatch(/Its skills \(pdf\) are hidden by skills of the same name/);
+    expect(noRowsLine({ ...list.bundles[0], skills: [] })).toMatch(/No skills of its own/);
+    expect(folderLine({ count: 0 })).toBe("empty");
+    expect(folderLine({ count: 2, hidden: 1 })).toBe("2 skills, 1 hidden by one of the same name");
+  });
+
+  it("words a pick list by its yes: install, update, import", () => {
+    expect(pickWords("Update").rows).toBe("Imports to update");
+    expect(pickWords("Update").hint).not.toMatch(/install/i);
+    expect(pickWords("Install").hint).not.toMatch(/before anything runs/);
+    expect(pickWords("Import").rows).toBe("Skills to import");
+  });
+
+  it("names the memory tool Memory, also an old conversation's save_memory", () => {
+    expect(toolLabel("memory")).toBe("Memory");
+    expect(toolLabel("save_memory")).toBe("Memory");
   });
 });
 
@@ -180,7 +230,18 @@ describe("the memory section's words", () => {
     expect(noteWhen({ ...n, updated: Date.UTC(2026, 11, 28, 14) }, Date.UTC(2026, 11, 28, 15))).toMatch(/^changed 28 Dec/);
     expect(ofKind([n, { ...n, id: "u-2", kind: "note" }], "host").map((x) => x.id)).toEqual(["u-1"]);
     const h = { key: "192.0.2.4#ct132", label: "192.0.2.4 CT 132 (root)", address: "192.0.2.4", ct: "132", via: "192.0.2.4", users: ["root"], aliases: [], projects: ["D:\\Projects\\charades"], first: 0, last: Date.UTC(2026, 11, 28, 12, 5), activity: [] };
-    expect(hostLine(h, Date.UTC(2026, 11, 28, 13))).toMatch(/^CT 132 on 192\.0\.2\.4 · root · last used 28 Dec \d\d:\d\d · in charades$/);
+    expect(hostLine(h, Date.UTC(2026, 11, 28, 13))).toMatch(/^last used 28 Dec \d\d:\d\d · in charades$/);
+    // what its label does not say yet
+    expect(hostLine({ ...h, label: "192.0.2.4" }, Date.UTC(2026, 11, 28, 13))).toMatch(/^CT 132 on 192\.0\.2\.4 · root · last used/);
+  });
+
+  it("says who saved a changed note too, and a change's line shortly", () => {
+    const n = { id: "u-1", scope: "user", project: "", kind: "host", subject: "", hosts: [], tags: [], text: "t", source: "model", saved: Date.UTC(2026, 11, 27), updated: Date.UTC(2026, 11, 28, 14) };
+    expect(noteWhen(n, Date.UTC(2026, 11, 28, 15))).toMatch(/^changed 28 Dec \d\d:\d\d · saved by Kyro$/);
+    expect(noteWhen({ ...n, source: "user" }, Date.UTC(2026, 11, 28, 15))).toMatch(/^changed 28 Dec \d\d:\d\d$/);
+    const long = "Memory changed: " + "x".repeat(600);
+    expect(saidLine(long, "ok").length).toBeLessThanOrEqual(140);
+    expect(saidLine(long, "error")).toBe(long);
   });
 });
 
@@ -226,6 +287,55 @@ describe("the mock's skills and memory", () => {
     expect((await b.skillList({})).skills.find((s) => s.name === "pdf")?.state).toBe("off");
     await b.skill({ action: "off", name: "hookify", bundle: true });
     expect((await b.skillList({})).skills.find((s) => s.name === "writing-rules")?.state).toBe("off");
+  });
+
+  it("refuses a plugin added in Extensions as the core does, and removes the row's own copy", async () => {
+    const b = mockBackend({ speed: 0 });
+    await expect(b.skill({ action: "remove", name: "git-tools" })).rejects.toThrow(/Settings › Extensions › Plugins/);
+    await expect(b.skill({ action: "programs_off", name: "git-tools" })).rejects.toThrow(/not added from a link/);
+    const q = await b.skill({ action: "remove", name: "pdf", scope: "shared" });
+    expect(q.ask?.detail).toMatch(/\.kyro\\plugins\\pdf is deleted\./);
+    await b.plugin({ action: "remove", name: "git-tools", yes: true });
+    expect((await b.skillList({})).bundles.map((x) => x.name)).not.toContain("git-tools");
+  });
+
+  it("gives Check for updates' pick list its word, Update, with what each changes, and reloads nothing when nothing is new", async () => {
+    const b = mockBackend({ speed: 0 });
+    const q = await b.skill({ action: "update" });
+    expect(q.ask?.multi).toBe(true);
+    expect(q.ask?.options).toEqual(["Update", "No"]);
+    expect(q.ask?.detail).toMatch(/changed {2}skills\/docx\/SKILL\.md/);
+    const r = await b.skill({ action: "update", yes: true, picks: [0, 1], picksFor: q.ask!.id });
+    expect(r.done && r.reload).toBe(true);
+    const again = await b.skill({ action: "update" });
+    expect(again.done && !again.reload && !again.ask).toBe(true);
+  });
+
+  it("sends the formats and the DeepSeek Harness note the core sends", async () => {
+    const l = await mockBackend({ speed: 0 }).skillList({});
+    const core = ["", "skill", "skill-collection", "flat-skills", "claude-plugin", "claude-marketplace", "pi-package", "dsh-bundle", "kyro-plugin"];
+    for (const x of l.bundles) expect(core, x.name).toContain(x.format);
+    const harness = harnessGo;
+    const note = l.found.find((h) => h.id === "dsh")?.note ?? "";
+    expect(harness).toContain(JSON.stringify(note));
+    expect(note).not.toMatch(/owner|CT 118/);
+  });
+
+  it("undoes a change as the core's store does: the text undone stays, so Undo goes back to it", async () => {
+    const b = mockBackend({ speed: 0 });
+    const folder = "D:\\Projects\\kyro-console";
+    const dev = (await b.memory({ action: "list", folder })).notes.find((n) => n.subject === "dev server")!;
+    await b.memory({ action: "change", id: dev.id, text: "Port 8124.", folder });
+    const back = await b.memory({ action: "undo", id: dev.id, folder });
+    expect(back.notes.find((n) => n.id === dev.id)?.previous).toBe("Port 8124.");
+    const set = await b.memory({ action: "set_settings", value: { on: true }, folder });
+    expect(set.line).not.toMatch(/start of the prompt/);
+  });
+
+  it("links Kyro Code's skills folder for the kyro row, as the core does", async () => {
+    const b = mockBackend({ speed: 0 });
+    const q = await b.skill({ action: "link", source: "kyro" });
+    expect(q.ask?.detail).toMatch(/\.kyro\\skills/);
   });
 
   it("keeps memory: yours and a project's, a search that finds CT 132, a change undone, a password refused", async () => {
@@ -276,12 +386,27 @@ describe("Skills as it draws", () => {
     expect(b).toContain("off in Kyro Code");
     expect(b).toContain("Programs off");
     expect(b).toContain("Turn on…");
-    expect(b).toContain("Skills in the prompt: 12 KB of 32 KB");
+    expect(b).toContain("Skills in the prompt: 12.4 KB of 32 KB");
     expect(b).toContain("Import…");
     expect(b).toContain("Use in place");
     expect(b).toContain("No skills here.");
     expect(b).toContain("C:\\Users\\you\\.claude\\skills");
     expect(b).toContain("Link, folder, or claude:/pi:/dsh: and a name");
+  });
+
+  it("offers a plugin added in Extensions no programs switch the core refuses, and says whose copy replaces one", () => {
+    const b = draw(Skills, {
+      initial: {
+        ...list,
+        bundles: [
+          { ...list.bundles[2], runsPrograms: true, programsOn: true },
+          { ...list.bundles[1], state: "replaced", replacedBy: "Kyro Desktop's own" },
+        ],
+      },
+    });
+    expect(b).toContain("a plugin added in");
+    expect(b).not.toContain("Turn off");
+    expect(b).toContain("not used: Kyro Desktop's own is used instead");
   });
 
   it("says when there is nothing yet, waits with placeholders, and keeps skills for a project only when one is open", () => {
@@ -339,10 +464,17 @@ describe("Memory as it draws", () => {
 });
 
 describe("the pick list and the first run's memory line", () => {
-  it("draws a pick list's rows with their lines, nothing ticked, Install off", () => {
+  it("draws a pick list's rows with their lines, its head, nothing ticked and Install off", () => {
     const setup = new SetupAsks();
     setup.current = {
-      ask: { title: "Which of github.com/anthropics/skills?", detail: "", options: ["Install", "No"], multi: true, id: "l", items: [{ label: "pdf", detail: "PDF files.", on: false }, { label: "docx", detail: "Word.", on: true }] },
+      ask: {
+        title: "Which of github.com/anthropics/skills?",
+        detail: "From github.com/anthropics/skills (main, 719bc4d)\nInto ~/.kyro/plugins (yours, every project)",
+        options: ["Install", "No"],
+        multi: true,
+        id: "l",
+        items: [{ label: "pdf", detail: "PDF files.", on: false }, { label: "docx", detail: "Word.", on: false }],
+      },
       lines: [],
       answer: () => undefined,
       pick: () => undefined,
@@ -350,8 +482,26 @@ describe("the pick list and the first run's memory line", () => {
     const b = draw(SkillPick, { setup });
     expect(b).toContain("Which of github.com/anthropics/skills?");
     expect(b).toContain("PDF files.");
-    expect(b).toContain("1 of 2 ticked");
-    expect(b).toMatch(/<button[^>]*class="btn primary[^"]*"[^>]*>Install<\/button>/);
+    expect(b).toContain("0 of 2 ticked");
+    expect(b).toMatch(/<div class="dlg-body detail[^"]*">From github\.com\/anthropics\/skills \(main, 719bc4d\)\nInto/);
+    expect(b).toMatch(/<button[^>]*class="btn primary[^"]*"[^>]*disabled[^>]*>Install<\/button>/);
+    expect(b).toContain('aria-label="Skills to install"');
+    expect(b).not.toContain("before anything runs");
+  });
+
+  it("draws Check for updates' pick list as an update: its button, rows and hint", () => {
+    const setup = new SetupAsks();
+    setup.current = {
+      ask: { title: "Update which?", detail: "r1-sk  1 file changed\n    changed  SKILL.md", options: ["Update", "No"], multi: true, id: "u", items: [{ label: "r1-sk", detail: "1 file changed", on: false }, { label: "r2-sk", detail: "1 file changed", on: true }] },
+      lines: [],
+      answer: () => undefined,
+      pick: () => undefined,
+    };
+    const b = draw(SkillPick, { setup });
+    expect(b).toMatch(/<button[^>]*class="btn primary[^"]*"[^>]*>Update<\/button>/);
+    expect(b).toContain('aria-label="Imports to update"');
+    expect(b).toContain("changed  SKILL.md");
+    expect(b).not.toMatch(/install/i);
   });
 
   it("says memory is shared with Kyro Code, with nothing to copy, when the offer says so", () => {
@@ -363,5 +513,11 @@ describe("the pick list and the first run's memory line", () => {
     const copied = draw(ImportForm, { backend: mockBackend({ speed: 0 }), offer, onnotnow: () => undefined, ondone: () => undefined });
     expect(copied).toContain("Your instructions and memory");
     expect(copied).toContain("(3 notes)");
+    expect(copied).not.toContain("shared with Kyro Code");
+    // Kyro Code's imports are shared too: said, never offered to copy
+    const imports = draw(ImportForm, { backend: mockBackend({ speed: 0 }), offer: { ...offer, memory_shared: true, plugins_shared: 2 }, onnotnow: () => undefined, ondone: () => undefined });
+    expect(imports).toContain("Skills added from links: shared with Kyro Code");
+    expect(imports).toContain("(2 imports, nothing to copy)");
+    expect(imports).not.toContain("MCP servers and plugins");
   });
 });

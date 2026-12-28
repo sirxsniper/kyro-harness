@@ -24,8 +24,10 @@ export function isChangedLine(l: SetupLine): boolean {
 }
 
 export interface AskOptions {
-  /** Answers a question without asking (the window asked it already: an inline confirm). */
+  /** Answers a question without asking (the window asked it already: an inline confirm, its own pick list). */
   auto?: (ask: SetupAsk) => number | undefined;
+  /** What a question answered so said (its preview) goes with the result, as what the engine wrote (text lines). */
+  keepAuto?: boolean;
   /** At most this many calls (a question asked again and again stops there). */
   max?: number;
 }
@@ -51,10 +53,14 @@ export async function askThrough(
   let picks: number[] | null = null;
   let picksFor: string | undefined;
   let carried: SetupLine[] = [];
+  let kept: SetupLine[] = [];
   const max = o.max ?? 12;
   for (let round = 0; round < max; round++) {
     const r = await call({ yes: seq.length > 0 || picks !== null, answers: seq.map((s) => s.answer), asked: seq.map((s) => s.id), picks, picksFor });
-    if (r.done || !r.ask) return carried.length ? { ...r, lines: [...carried, ...r.lines] } : r;
+    if (r.done || !r.ask) {
+      const lines = [...carried, ...r.lines, ...kept];
+      return lines.length !== r.lines.length ? { ...r, lines } : r;
+    }
     const q = r.ask;
     const id = q.id ?? "";
     const changed = r.lines.some(isChangedLine);
@@ -68,10 +74,12 @@ export async function askThrough(
     } else if (seq.length > 0 && (changed || seq.some((s) => s.id === id))) {
       // the engine stopped at an answer given for another question: start the answers over
       seq = [];
+      kept = [];
       carried = r.lines.filter(isChangedLine);
       continue;
     }
     const auto = o.auto?.(q);
+    if (auto !== undefined && o.keepAuto && q.detail) kept = [...kept, ...q.detail.split("\n").filter((t) => t.trim()).map((text) => ({ level: "text", text }))];
     const shown = carried.length ? { ...r, lines: [...carried.filter((c) => !r.lines.some((l) => l.text === c.text)), ...r.lines] } : r;
     carried = [];
     const c: SkillChoice = auto !== undefined ? { option: auto } : await ask(shown);
@@ -132,7 +140,7 @@ export function groupSkills(list: SkillList): SkillGroup[] {
       group(b.format ? "imports" : "plugins").bundles.find((x) => x.bundle === b)!.rows.push(s);
       continue;
     }
-    const k: GroupKey = s.source === "built-in" ? "built" : s.source === "user" ? "yours" : s.source === "project" ? "project" : s.source.startsWith("plugin") ? "plugins" : "other";
+    const k: GroupKey = s.source === "built-in" ? "built" : s.source === "user" ? "yours" : s.source.startsWith("project") ? "project" : s.source.startsWith("plugin") ? "plugins" : "other";
     group(k).rows.push(s);
   }
   const order: GroupKey[] = ["imports", "yours", "project", "plugins", "other", "built"];
@@ -142,8 +150,8 @@ export function groupSkills(list: SkillList): SkillGroup[] {
 /** "Skills in the prompt: 12.4 KB of 32 KB". */
 export function budgetLine(bytes: number, budget: number): string {
   const kb = (n: number) => {
-    const k = n / 1024;
-    return (k >= 10 || Number.isInteger(k) ? Math.round(k) : Math.round(k * 10) / 10) + " KB";
+    const k = Math.round((n / 1024) * 10) / 10;
+    return (Number.isInteger(k) ? k : k.toFixed(1)) + " KB";
   };
   return `Skills in the prompt: ${kb(bytes)} of ${kb(budget || 32768)}`;
 }
@@ -156,25 +164,28 @@ export function originWord(origin: string): string {
       anthropic: "Anthropic",
       pi: "pi",
       dsh: "DeepSeek Harness",
-      agents: "the .agents folder",
+      agents: "Agent Skills",
       codex: "Codex",
       kyro: "Kyro",
     } as Record<string, string>
   )[origin] ?? "";
 }
 
-/** An import's format, in words. */
+/** An import's format (the core's Layout kinds: internal/skillimport detect.go), in words. */
 export function formatWord(format: string): string {
   return (
     {
-      "agent-skills": "Agent Skills",
+      skill: "one skill",
+      "skill-collection": "skills from a collection",
+      "flat-skills": "skills (single files)",
       "claude-plugin": "Claude Code plugin",
       "claude-marketplace": "Claude Code marketplace",
       "pi-package": "pi package",
-      dsh: "DeepSeek Harness",
+      "dsh-bundle": "DeepSeek Harness plugin",
+      "dsh-index": "DeepSeek Harness plugin",
       "kyro-plugin": "Kyro plugin",
     } as Record<string, string>
-  )[format] ?? format;
+  )[format] ?? "skills";
 }
 
 /** Where an import came from, shortly: "github.com/anthropics/skills · skills/pdf". */
@@ -189,7 +200,7 @@ export function fromWords(from: string): string {
 /** A bundle's line: where it is from, its commit and format, and its scope. */
 export function bundleLine(b: SkillBundle): string {
   if (b.state === "problem") return "not loaded: " + (b.problem || "a problem");
-  if (b.state === "replaced") return "replaced by the project's";
+  if (b.state === "replaced") return "not used: " + (b.replacedBy || "another copy") + " is used instead";
   const parts = [b.from ? fromWords(b.from) : "", b.commit ? b.commit.slice(0, 7) : "", b.format ? formatWord(b.format) : "Kyro plugin"];
   if (b.scope === "project") parts.push("this project");
   if (b.scope === "shared") parts.push("shared with Kyro Code");
@@ -201,9 +212,37 @@ export function sourceWord(s: SkillRow): string {
   if (s.source === "built-in") return "built in";
   if (s.source === "user") return "yours";
   if (s.source === "project") return "this project";
+  const p = /^project \((.*)\)$/.exec(s.source);
+  if (p) return "this project (" + p[1] + ")";
   const m = /^other \((.*)\)$/.exec(s.source);
   if (m) return m[1].replace(/^.*[\\/](\.[^\\/]+)[\\/]skills$/, "$1");
   return s.source.replace(/^plugin /, "plugin: ");
+}
+
+/** A pick list's words from its yes ("Install", "Update", "Import"): what its rows are, its hint. */
+export function pickWords(verb: string): { rows: string; hint: string } {
+  switch (verb) {
+    case "Update":
+      return { rows: "Imports to update", hint: "Update brings the ticked ones up to date now; what each changes is listed above." };
+    case "Import":
+      return { rows: "Skills to import", hint: "Import copies the ticked skills into Kyro's folder now. They add instructions only: nothing in them runs by itself." };
+    default:
+      return { rows: "Skills to install", hint: "Install adds the ticked skills now. They add instructions only: nothing in them runs by itself; a plugin that runs programs asks again." };
+  }
+}
+
+/** A folder of other apps' skills: how many it has, and how many of them a skill of the same name hides. */
+export function folderLine(f: { count: number; hidden?: number }): string {
+  if (!f.count) return "empty";
+  const n = f.count === 1 ? "1 skill" : `${f.count} skills`;
+  return f.hidden ? `${n}, ${f.hidden} hidden by one of the same name` : n;
+}
+
+/** A bundle with no skill row of its own: why. */
+export function noRowsLine(b: SkillBundle): string {
+  if (b.state === "off") return "Turned off: its skills are left out.";
+  if (b.skills.length) return `Its skills (${b.skills.join(", ")}) are hidden by skills of the same name elsewhere.`;
+  return "No skills of its own (commands, agents or programs only).";
 }
 
 /** A skill's switch: on, also "user-only" (on, started by you only). The state is the settings' now; afterReload says

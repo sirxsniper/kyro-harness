@@ -14,7 +14,7 @@
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
   import { count } from "../ui/words";
-  import { day, hostAliases, hostLine, kindOptions, kindWord, noteWhen, noteWhere, ofKind, press, scopeOf, type Chips } from "./memory";
+  import { day, hostAliases, hostLine, kindOptions, kindWord, noteWhen, noteWhere, ofKind, press, saidLine, scopeOf, type Chips } from "./memory";
 
   /** initial: what memory held when read before (a test's), shown until the section reads it itself. */
   let { initial }: { initial?: MemoryResult } = $props();
@@ -46,6 +46,7 @@
   const s = $derived(mem?.settings);
 
   let reading = 0;
+  let focusedAt = 0;
   /** Reads the notes the search and chips ask for, the machines and the switches. */
   async function load() {
     const n = ++reading;
@@ -74,7 +75,13 @@
   });
   $effect(() => {
     if (!visible) return;
-    const f = () => void load();
+    // a note the model saved meanwhile; at most once every few seconds of focusing
+    const f = () => {
+      // a burst of focus changes (switching windows back and forth) reads once
+      if (Date.now() - focusedAt < 3000) return;
+      focusedAt = Date.now();
+      void load();
+    };
     window.addEventListener("focus", f);
     return () => window.removeEventListener("focus", f);
   });
@@ -82,7 +89,7 @@
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
   /** What a change said, beside its caption; it goes after a while (an error stays longer). */
   function say(key: string, text: string, level: "ok" | "error" | "info" = "ok") {
-    said = { key, text, level };
+    said = { key, text: saidLine(text, level), level };
     clearTimeout(sayTimer);
     sayTimer = setTimeout(() => (said = undefined), level === "error" ? 12_000 : 6_000);
   }
@@ -180,7 +187,8 @@
       <div class="info-line where">
         <Icon name="folder" size={14} />
         <span>Kept in <span class="mono" title={s?.where}>{s?.where}</span>, on this computer only.</span>
-        {#if s?.where}<button type="button" class="btn ghost small" onclick={() => backend.openPath({ path: s!.where, how: "default" }).catch((e) => say("sw-where", message(e), "error"))}>Show folder</button>{/if}
+        <!-- the engine's own path to it: made first when there is no note yet (a fresh home) -->
+        {#if s?.where}<button type="button" class="btn ghost small" onclick={() => backend.openEngineFile({ which: "memory", folder }).catch((e) => say("sw-where", message(e), "error"))}>Show folder</button>{/if}
       </div>
     {/if}
   </div>
@@ -265,7 +273,16 @@
     {/if}
     {#if adding}
       <form class="add kd-unfold" aria-label="Add a memory" onsubmit={addNote}>
-        <label class="field-label">The note<textarea class="input area" rows="2" bind:value={fresh.text} placeholder="One fact Kyro should keep: the page runs in CT 132 on 192.0.2.4"></textarea></label>
+        <label class="field-label"
+          >The note<textarea
+            class="input area"
+            rows="2"
+            bind:value={fresh.text}
+            oninput={() => {
+              // the refusal was for the text before: it goes once the text changes
+              if (said?.key === "add" && said.level === "error") said = undefined;
+            }}
+            placeholder="One fact Kyro should keep: the page runs in CT 132 on 192.0.2.4"></textarea></label>
         <div class="grid2">
           <label class="field-label">Subject (optional)<input class="input" bind:value={fresh.subject} placeholder="ct132 charades" /></label>
           <div class="field-label"><span>Kind</span><Choice label="Kind of the new note" options={[{ value: "", label: "Kyro decides" }, ...kindOptions.slice(1)]} value={fresh.kind} onchange={(v) => (fresh.kind = v)} /></div>

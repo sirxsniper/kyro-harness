@@ -61,10 +61,17 @@ export function noteWhere(n: MemoryNote): string {
   return "this project";
 }
 
-/** A note's date line: "saved 28 Dec 12:15", "changed 28 Dec 14:02", with who saved it. */
+/** A note's date line: "saved 28 Dec 12:15 by Kyro", "changed 28 Dec 14:02 · saved by Kyro", with who saved it. */
 export function noteWhen(n: MemoryNote, now = Date.now()): string {
-  const by = n.source === "model" ? " by Kyro" : n.source === "auto" ? " by itself" : "";
-  return n.updated ? `changed ${day(n.updated, now)}` : `saved ${day(n.saved, now)}${by}`;
+  const by = n.source === "model" ? "by Kyro" : n.source === "auto" ? "by itself" : "";
+  if (n.updated) return `changed ${day(n.updated, now)}` + (by ? ` · saved ${by}` : "");
+  return `saved ${day(n.saved, now)}` + (by ? " " + by : "");
+}
+
+/** What a change said, beside its caption: one line, a long note shortened (an error says all). */
+export function saidLine(text: string, level: string): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  return level === "error" || t.length <= 140 ? t : t.slice(0, 139).trimEnd() + "…";
 }
 
 /** Keeps the notes of one kind ("" every kind). */
@@ -72,11 +79,14 @@ export function ofKind(notes: MemoryNote[], kind: string): MemoryNote[] {
   return kind ? notes.filter((n) => n.kind === kind) : notes;
 }
 
-/** A machine's line: its container, users, when it was last used and from which projects. */
+/** A machine's line: its container, users (each left out when its label says it already), when it was last used and
+ * from which projects. */
 export function hostLine(h: MemoryHost, now = Date.now()): string {
   const parts: string[] = [];
-  if (h.ct) parts.push(`CT ${h.ct}${h.via ? " on " + h.via : ""}`);
-  if (h.users.length) parts.push(h.users.join(", "));
+  const label = (h.label || "").toLowerCase();
+  if (h.ct && !label.includes(`ct ${h.ct}`.toLowerCase())) parts.push(`CT ${h.ct}${h.via ? " on " + h.via : ""}`);
+  const users = h.users.filter((u) => !label.includes(`(${u.toLowerCase()})`) && !label.includes(`${u.toLowerCase()}@`));
+  if (users.length) parts.push(users.join(", "));
   if (h.last) parts.push("last used " + day(h.last, now));
   const projects = h.projects.map((p) => p.split(/[\\/]/).pop()).filter(Boolean);
   if (projects.length) parts.push("in " + projects.slice(0, 3).join(", ") + (projects.length > 3 ? ` and ${projects.length - 3} more` : ""));

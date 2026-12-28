@@ -35,7 +35,20 @@ for (const theme of ["dark", "light"] as const) {
     await expect(notes).toContainText("3 yours · 2 this project");
     const machines = group(sec, page, "Machines");
     await expect(machines.locator(".host-row")).toHaveCount(3);
-    await expect(machines).toContainText("CT 132 on 192.0.2.4 · root · last used");
+    // the line under a machine says what its label does not: never "CT 132 … root" twice
+    await expect(machines.locator(".host-row").filter({ hasText: "192.0.2.4 CT 132 (root)" }).locator(".item-sub").first()).toHaveText(/^last used/);
+    // Show folder: the engine's own path to memory's folder (made first on a fresh home), not a path that may not be there
+    await page.evaluate(() => {
+      type B = { openEngineFile: (r: unknown) => Promise<string>; openPath: (r: unknown) => Promise<void> };
+      const w = window as unknown as { kdApp: { backend: B }; opened: unknown[] };
+      w.opened = [];
+      const b = w.kdApp.backend;
+      const eng = b.openEngineFile.bind(b);
+      b.openEngineFile = (r) => (w.opened.push(r), eng(r));
+      b.openPath = async (r) => void w.opened.push(r);
+    });
+    await sws.getByRole("button", { name: "Show folder" }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { opened: { which?: string }[] }).opened.map((r) => r.which ?? "path"))).toEqual(["memory"]);
     await shot(page, dir, `mock-memory-${theme}-1440`);
 
     // a search: "CT 132" finds the note saved as ct132 and the container
@@ -78,6 +91,10 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByRole("menuitem", { name: /Undo the last change/ }).click();
     await expect(notes.locator(".item.note").filter({ hasText: "localhost:8123" })).toBeVisible();
     await expect(notes.getByRole("status")).toContainText("Memory back to:");
+    // as the core's store: the text undone stays, so Undo goes back to it (its menu says to what)
+    await notes.locator(".item.note").filter({ hasText: "localhost:8123" }).getByRole("button", { name: "More for this note" }).click();
+    await expect(page.getByRole("menuitem", { name: /Undo the last change.*localhost:8124/ })).toBeVisible();
+    await page.keyboard.press("Escape");
     const theme_ = notes.locator(".item.note").filter({ hasText: "theme choice" });
     await theme_.getByRole("button", { name: "More for this note" }).click();
     await page.getByRole("menuitem", { name: /Move to yours/ }).click();
@@ -96,6 +113,8 @@ for (const theme of ["dark", "light"] as const) {
     await form.getByRole("button", { name: "Save the note" }).click();
     await expect(form.getByRole("alert")).toContainText("this looks like it holds a password");
     await form.getByLabel("The note").fill("The members page pages 50 rows at a time.");
+    // the refusal was for the text before: gone once the text changed
+    await expect(form.getByRole("alert")).toHaveCount(0);
     await form.getByLabel("Subject (optional)").fill("members paging");
     await form.getByRole("radio", { name: "This project" }).click();
     await shot(page, dir, `mock-memory-${theme}-add`);
@@ -145,6 +164,29 @@ for (const theme of ["dark", "light"] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+test("Settings › Skills and Memory list with no session open", async ({ page, mockURL }, testInfo) => {
+  const dir = shotsDir(testInfo.outputPath("memory"));
+  const errors = await start(page, mockURL, "dark");
+  // every session closed: the sections ask the backend's skill and memory, which need none
+  await page.evaluate(async () => {
+    type B = { sessions: () => Promise<{ id: string }[]>; closeSession: (id: string, force: boolean) => Promise<unknown> };
+    const b = (window as unknown as { kdApp: { backend: B } }).kdApp.backend;
+    for (const s of await b.sessions()) await b.closeSession(s.id, true);
+  });
+  await expect.poll(() => page.evaluate(async () => (await (window as unknown as { kdApp: { backend: { sessions: () => Promise<unknown[]> } } }).kdApp.backend.sessions()).length)).toBe(0);
+  const mem = await openSection(page, "memory");
+  await expect(group(mem, page, "Notes").locator(".item.note").first()).toBeVisible();
+  await expect(group(mem, page, "Machines").locator(".host-row")).toHaveCount(3);
+  await expect(group(mem, page, "Switches").getByRole("switch", { name: "Memory", exact: true })).toHaveAttribute("aria-checked", "true");
+  const sk = await openSection(page, "skills");
+  const yours = group(sk, page, "Your skills");
+  await expect(yours.getByRole("switch", { name: "pdf", exact: true })).toBeVisible();
+  await expect(yours.getByRole("button", { name: "Use pdf now" })).toHaveCount(0);
+  await expect(group(sk, page, "Found on this computer")).toContainText("Claude Code");
+  await shot(page, dir, "mock-no-session-skills");
+  expect(errors).toEqual([]);
+});
 
 test("Settings › Memory: empty, loading and error, and the row from Instructions", async ({ page, mockURL }, testInfo) => {
   const dir = shotsDir(testInfo.outputPath("memory"));

@@ -39,6 +39,7 @@
   function plural(n: number, one: string, many: string) {
     return `${n} ${n === 1 ? one : many}`;
   }
+  const plugins = (n: number) => plural(n, "import", "imports");
 
   async function go() {
     busy = true;
@@ -111,6 +112,10 @@
       <span class="t">MCP servers and plugins</span>
       <span class="n">({offer.mcpServers + offer.plugins})</span>
     </label>
+  {/if}
+  {#if offer.plugins_shared}
+    <!-- Kyro Code's imports: Kyro Desktop loads them from Kyro Code's folder itself; a copy would replace them -->
+    <p class="ch shared" data-kind="imports-shared"><Icon name="check" size={14} /><span class="t">Skills added from links: shared with Kyro Code</span><span class="n">({plugins(offer.plugins_shared)}, nothing to copy)</span></p>
   {/if}
   {#if offer.exaKey}
     <label class="ch">

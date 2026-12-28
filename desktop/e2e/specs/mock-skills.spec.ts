@@ -3,13 +3,18 @@
 // the lists grouped by where each skill is from with the prompt's budget,
 // other apps' skills found on this computer, a skill switched off and on
 // (role switch), a link added through its one question, a collection's
-// pick list (nothing ticked installs nothing), a source that changed after
-// its question was answered (asked again with the engine's warning, then
-// installed: each answer goes back with its question's id), a plugin's
-// programs turned on through their question, a bundle removed with the
-// inline confirm only, a link Kyro cannot read, the empty, loading and
-// error looks, and a phone-narrow window with no sideways scroll; light and
-// dark screenshots at 1440 and 390 px go to $KD_SHOTS.
+// pick list (where the skills are from above the rows; nothing ticked
+// installs nothing), a source that changed after its question was answered
+// (asked again with the engine's warning, then installed: each answer goes
+// back with its question's id), a plugin's programs turned on through
+// their question, Check for updates (one list whose button says Update,
+// what each update changes above it), a bundle shared with Kyro Code
+// removed with the inline confirm (which says what is deleted, and that
+// Kyro Code loses it too), a plugin added in Extensions removed as
+// Extensions does, other apps' skills imported with their own pick list as
+// the one question, a link Kyro cannot read, the empty, loading and error
+// looks, and a phone-narrow window with no sideways scroll; light and dark
+// screenshots at 1440 and 390 px go to $KD_SHOTS.
 
 import type { Locator } from "@playwright/test";
 import { test, expect } from "../lib/fixtures.ts";
@@ -28,14 +33,15 @@ for (const theme of ["dark", "light"] as const) {
     const yours = sec.locator(".group").filter({ has: page.getByRole("heading", { name: "Your skills" }) });
     for (const h of ["Installed from links", "Yours", "This project", "Plugins", "Other apps' folders", "Built into Kyro"]) await expect(yours.getByRole("heading", { name: h, exact: true })).toBeVisible();
     await expect(yours).toContainText(/Skills in the prompt: [\d.]+ KB of 32 KB/);
-    await expect(yours.locator("[data-bundle=pdf]")).toContainText("github.com/anthropics/skills · skills/pdf · 719bc4d · Agent Skills");
+    await expect(yours.locator("[data-bundle=pdf]")).toContainText("github.com/anthropics/skills · skills/pdf · 719bc4d · one skill");
+    await expect(yours.locator("[data-bundle=anthropic-skills]")).toContainText("skills from a collection");
     await expect(yours.locator("[data-bundle=hookify]")).toContainText("Programs off");
     await expect(yours).toContainText("off in Kyro Code");
     await expect(yours).toContainText("you start it");
     await expect(sw(yours, "xlsx")).toHaveAttribute("aria-checked", "false");
     const found = sec.locator(".group").filter({ has: page.getByRole("heading", { name: "Found on this computer" }) });
     await expect(found.locator(".item").filter({ hasText: "Claude Code" })).toContainText("3 skills");
-    await expect(found.locator(".item").filter({ hasText: "DeepSeek Harness" })).toContainText("give a DeepSeek Harness skill's git link");
+    await expect(found.locator(".item").filter({ hasText: "DeepSeek Harness" })).toContainText("give its skills' git link");
     await shot(page, dir, `mock-skills-${theme}-1440`);
 
     // a skill off and on again: the switch, and the engine's words
@@ -67,6 +73,11 @@ for (const theme of ["dark", "light"] as const) {
     const pick = page.getByRole("dialog", { name: "Which of github.com/anthropics/skills?" });
     await expect(pick).toBeVisible();
     await expect(pick.getByRole("button", { name: /^Install/ })).toBeDisabled();
+    // the pick list is the install question: where the skills are from, what ticking does, what each carries
+    await expect(pick).toContainText("From github.com/anthropics/skills (main, 719bc4d");
+    await expect(pick).toContainText("The skills you tick are installed at once");
+    await expect(pick).toContainText("has scripts/ (2 files)");
+    await expect(pick.getByRole("group", { name: "Skills to install" })).toBeVisible();
     await pick.getByText("pptx", { exact: true }).click();
     await pick.getByText("mcp-builder", { exact: true }).click();
     await expect(pick).toContainText("2 of 5 ticked");
@@ -116,14 +127,59 @@ for (const theme of ["dark", "light"] as const) {
     await sw(hookify, "hookify, the whole bundle").click();
     await expect(sw(yours, "writing-rules")).toHaveAttribute("aria-checked", "true");
 
-    // remove: the inline confirm is the question (the engine's own "Remove it?" is answered by it)
+    // Check for updates: the imports with updates in one list, its button Update, what each changes above it
+    await yours.getByRole("button", { name: "Check for updates" }).click();
+    const upd = page.getByRole("dialog", { name: "Update which?" });
+    await expect(upd).toContainText("changed  skills/docx/SKILL.md");
+    await expect(upd.getByRole("group", { name: "Imports to update" })).toBeVisible();
+    await upd.getByText("All", { exact: true }).click();
+    await expect(upd.getByRole("button", { name: "Update 2" })).toBeEnabled();
+    await shot(page, dir, `mock-skills-${theme}-update`);
+    await upd.getByRole("button", { name: "Update 2" }).click();
+    await expect(upd).toBeHidden();
+    await expect(yours.getByRole("status")).toContainText("Updated anthropic-skills (719bc4d → 9f2c1e0)");
+    await expect(yours.locator("[data-bundle=anthropic-skills]")).toContainText("9f2c1e0");
+    await yours.getByRole("button", { name: "Check for updates" }).click();
+    await expect(yours.getByRole("status")).toContainText("anthropic-skills is up to date.");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // remove a bundle shared with Kyro Code: the inline confirm is the question, says what is deleted and that Kyro
+    // Code loses it too (the engine's own question, read first, is answered by it)
     const pdf = yours.locator("[data-bundle=pdf]");
     await pdf.getByRole("button", { name: "More for pdf" }).click();
     await page.getByRole("menuitem", { name: /Remove/ }).click();
-    await pdf.getByRole("group", { name: "Remove pdf?" }).getByRole("button", { name: "Remove it" }).click();
+    const rm = pdf.getByRole("group", { name: "Remove pdf?" });
+    await expect(rm).toContainText("Remove pdf from both apps?");
+    await expect(pdf.getByRole("note")).toContainText("C:\\Users\\you\\.kyro\\plugins\\pdf is deleted.");
+    await expect(pdf.getByRole("note")).toContainText("Kyro Code loses it too");
+    await shot(page, dir, `mock-skills-${theme}-remove`);
+    await rm.getByRole("button", { name: "Remove it" }).click();
     await expect(yours.locator("[data-bundle=pdf]")).toHaveCount(0);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(yours.getByRole("status")).toContainText("Removed pdf");
+
+    // a plugin added in Extensions: removed as Extensions does (kyro skill would refuse it), its folder named
+    const git = yours.locator("[data-bundle=git-tools]");
+    await expect(git.getByRole("button", { name: "Update" })).toHaveCount(0);
+    await git.getByRole("button", { name: "More for git-tools" }).click();
+    await page.getByRole("menuitem", { name: /Remove/ }).click();
+    await expect(git.getByRole("note")).toContainText("a plugin added in Extensions");
+    await git.getByRole("group", { name: "Remove git-tools?" }).getByRole("button", { name: "Remove it" }).click();
+    await expect(yours.locator("[data-bundle=git-tools]")).toHaveCount(0);
+    await expect(yours.getByRole("alert")).toHaveCount(0);
+
+    // another app's skills: its own pick list (each with its line) is the one question; no "Install it?" after
+    await found.getByRole("button", { name: "Import from Claude Code…" }).click();
+    const imp = page.getByRole("dialog", { name: "Import from Claude Code" });
+    await expect(imp).toContainText("Test a local web app with Playwright");
+    await expect(imp.getByRole("group", { name: "Skills to import" })).toBeVisible();
+    await imp.getByText("mcp-builder", { exact: true }).click();
+    await imp.getByText("canvas-design", { exact: true }).click();
+    await imp.getByRole("button", { name: "Import 2" }).click();
+    await expect(imp).toBeHidden();
+    await expect(found.getByRole("status")).toContainText("Installed claude-canvas-design");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(sw(yours, "claude-mcp-builder")).toBeVisible();
 
     // "Use in place": another app's folder read as it is, after its one question
     await found.getByRole("button", { name: "Use pi's skills in place" }).click();
@@ -162,7 +218,12 @@ test("Settings › Skills: empty, loading and error, and the link rows from Exte
     const yours = sec.locator(".group").filter({ has: page.getByRole("heading", { name: "Your skills" }) });
     if (want) await expect(yours).toContainText(want);
     else await expect(yours.locator(".skeleton[aria-busy=true]").first()).toBeVisible();
-    if (look === "error") await expect(yours.getByRole("button", { name: "Try again" })).toBeVisible();
+    if (look === "error") {
+      await expect(yours.getByRole("button", { name: "Try again" })).toBeVisible();
+      // the error once, in the card that can try again; the others wait for it
+      await expect(sec.getByRole("alert")).toHaveCount(1);
+      await expect(sec.locator(".group").filter({ has: page.getByRole("heading", { name: "Other apps' skill folders" }) })).toContainText("The folders show once Kyro can read the skills.");
+    }
     await shot(page, dir, `mock-skills-${look}`);
     await close(page);
   }
@@ -181,5 +242,20 @@ test("Settings › Skills: empty, loading and error, and the link rows from Exte
   await nav.getByRole("searchbox").fill("add from a link");
   await expect(nav.getByRole("button", { name: /Add from a link.*Skills/ })).toBeVisible();
   await close(page);
+  expect(errors).toEqual([]);
+});
+
+test("Settings › Skills: a change made while the session works is loaded once its turn is over", async ({ page, mockURL }) => {
+  const errors = await start(page, mockURL, "dark");
+  await send(page, "add light and dark themes to the settings page");
+  await expect(page.locator("[data-testid=composer]").getByRole("button", { name: "Stop" }).first()).toBeVisible();
+  const sec = await openSection(page, "skills");
+  const yours = sec.locator(".group").filter({ has: page.getByRole("heading", { name: "Your skills" }) });
+  await sw(yours, "docx").click();
+  await expect(sw(yours, "docx")).toHaveAttribute("aria-checked", "false");
+  await expect(yours.getByRole("status")).toContainText("This session loads it once Kyro finishes this turn.");
+  // nothing more to do: the turn ends, the session reloads it, and the line says so
+  await expect(yours.getByRole("status")).toContainText("Loaded in this session too.", { timeout: 60_000 });
+  await expect(yours.getByRole("status")).not.toContainText("once Kyro finishes this turn");
   expect(errors).toEqual([]);
 });

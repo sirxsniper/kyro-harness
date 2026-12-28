@@ -138,6 +138,9 @@ export interface SkillRequest {
   project?: boolean;
   /** on, off: the bundle of that name. */
   bundle?: boolean;
+  /** update, rollback, remove, programs_*: the bundle's copy, as its row's scope says (user: Kyro Desktop's own; shared:
+   * Kyro Code's, shared with it; project). */
+  scope?: "" | "user" | "shared" | "project";
   /** The answers to the questions the calls before returned (CONTRACT.md 4b): answers in the order the questions came,
    * asked the ask.id of each, picks the rows ticked in the pick list (left out: none yet) and picksFor its ask.id. */
   yes?: boolean;
@@ -169,7 +172,7 @@ export interface SkillRow {
   /** built-in, user, project, plugin <bundle>, other (<folder>) */
   source: string;
   bundle: string;
-  /** The app it was written for: kyro, claude, anthropic, pi, dsh, agents, other. */
+  /** The app it was written for: kyro, claude, anthropic, pi, dsh, agents (plain Agent Skills), other. */
   origin: string;
   /** The link it was installed from (imports). */
   from: string;
@@ -188,10 +191,13 @@ export interface SkillBundle {
   scope: "user" | "project" | "shared" | string;
   from: string;
   commit: string;
-  /** "" for a Kyro plugin; an import's format (claude-plugin, agent-skills, pi-package, dsh …). */
+  /** "" for a Kyro plugin; an import's format (skill, skill-collection, flat-skills, claude-plugin, claude-marketplace,
+   * pi-package, dsh-bundle, kyro-plugin). */
   format: string;
   harness: string;
   state: "on" | "off" | "problem" | "replaced" | string;
+  /** replaced: whose copy is used instead ("the project's", "Kyro Desktop's own"). */
+  replacedBy?: string;
   programsOn: boolean;
   runsPrograms: boolean;
   skills: string[];
@@ -206,12 +212,16 @@ export interface SkillHarness {
   folders: string[];
   count: number;
   skills: string[];
+  /** The skills' lines, in skills' order. */
+  descriptions: string[];
   note?: string;
 }
 
 export interface SkillFolder {
   dir: string;
+  /** The skills in it; hidden: those of them a skill of the same name hides (yours, an import's). */
   count: number;
+  hidden?: number;
 }
 
 export type MemoryAction = "list" | "search" | "add" | "change" | "move" | "undo" | "delete" | "hosts" | "host_forget" | "get_settings" | "set_settings";

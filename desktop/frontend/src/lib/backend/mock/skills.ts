@@ -96,21 +96,26 @@ function fresh(): Store {
       }),
     ],
     bundles: [
-      { name: "pdf", scope: "shared", from: "https://github.com/anthropics/skills/tree/main/skills/pdf", commit: "719bc4d", format: "agent-skills", harness: "", state: "on", programsOn: false, runsPrograms: false, skills: ["pdf"] },
-      { name: "anthropic-skills", scope: "shared", from: "https://github.com/anthropics/skills", commit: "719bc4d", format: "agent-skills", harness: "", state: "on", programsOn: false, runsPrograms: false, skills: ["docx", "xlsx"] },
+      { name: "pdf", scope: "shared", from: "https://github.com/anthropics/skills/tree/main/skills/pdf", commit: "719bc4d", format: "skill", harness: "anthropic", state: "on", programsOn: false, runsPrograms: false, skills: ["pdf"] },
+      { name: "anthropic-skills", scope: "shared", from: "https://github.com/anthropics/skills", commit: "719bc4d", format: "skill-collection", harness: "anthropic", state: "on", programsOn: false, runsPrograms: false, skills: ["docx", "xlsx"] },
       {
         name: "hookify", scope: "shared", from: "https://github.com/anthropics/claude-code/tree/main/plugins/hookify", commit: "3c1d9e2", format: "claude-plugin", harness: "",
         state: "on", programsOn: false, runsPrograms: true, skills: ["writing-rules"],
       },
-      { name: "pi-skills", scope: "shared", from: "git:github.com/badlogic/pi-skills", commit: "a41f0c7", format: "pi-package", harness: "", state: "on", programsOn: false, runsPrograms: false, skills: ["brave-search"] },
+      { name: "pi-skills", scope: "shared", from: "git:github.com/badlogic/pi-skills", commit: "a41f0c7", format: "pi-package", harness: "pi", state: "on", programsOn: false, runsPrograms: false, skills: ["brave-search"] },
+      // a plugin added in Extensions (format ""): Extensions' own remove takes it away (kyro skill refuses it)
       { name: "git-tools", scope: "user", from: "", commit: "", format: "", harness: "", state: "on", programsOn: false, runsPrograms: false, skills: ["changelog-entry"] },
     ],
     found: [
-      { id: "claude", title: "Claude Code", folders: ["C:\\Users\\you\\.claude\\skills"], count: 3, skills: ["webapp-testing", "mcp-builder", "canvas-design"] },
-      { id: "pi", title: "pi", folders: ["C:\\Users\\you\\.pi\\agent\\skills"], count: 2, skills: ["brave-search", "anti-slop-repo"] },
       {
-        id: "dsh", title: "DeepSeek Harness", folders: [], count: 0, skills: [],
-        note: "No skills in C:\\Users\\you\\.dsh\\skills: give a DeepSeek Harness skill's git link instead, or copy its folder here.",
+        id: "claude", title: "Claude Code", folders: ["C:\\Users\\you\\.claude\\skills"], count: 3, skills: ["webapp-testing", "mcp-builder", "canvas-design"],
+        descriptions: ["Test a local web app with Playwright: screenshots, logs, clicks.", "Build an MCP server: tools, resources, prompts.", "Posters and art in .png and .pdf, with design philosophy."],
+      },
+      { id: "pi", title: "pi", folders: ["C:\\Users\\you\\.pi\\agent\\skills"], count: 2, skills: ["brave-search", "anti-slop-repo"], descriptions: ["Search the web with Brave's API.", "Keep a repository free of AI slop."] },
+      {
+        id: "dsh", title: "DeepSeek Harness", folders: [], count: 0, skills: [], descriptions: [],
+        // the core's words (internal/skillimport/harness.go Local)
+        note: "No DeepSeek Harness skills on this computer (it may run on another machine): give its skills' git link, or copy their folder here",
       },
     ],
     folders: [{ dir: "C:\\Users\\you\\.claude\\skills", count: 1 }],
@@ -121,10 +126,17 @@ let store = fresh();
 /** Back to the mock's first skills and notes (tests). */
 export function resetMockSkills(): void {
   store = fresh();
+  updated.clear();
   notes = freshNotes();
   hosts = freshHosts();
   settings = freshSettings();
   mockLook.skills = mockLook.memory = "full";
+}
+
+/** A plugin removed through Extensions' remove (the backend's plugin): its bundle and skills go from the list too. */
+export function forgetPlugin(name: string): void {
+  store.bundles = store.bundles.filter((b) => b.name !== name || b.format);
+  store.skills = store.skills.filter((s) => s.bundle !== name || store.bundles.some((b) => b.name === name));
 }
 
 /** The skills as a session's desktop.extensions lists them. */
@@ -154,6 +166,8 @@ function answerFor(req: SkillRequest, at: number, id: string): { v?: number; cha
 
 // a source that "moves" (its id changes once after a first answer): the mock's way to show "changed"
 const moved = new Set<string>();
+// the imports brought up to date (Check for updates finds nothing new in them again)
+const updated = new Set<string>();
 
 const collection = [
   { label: "docx", detail: "Create, read and edit Word documents (.docx)." },
@@ -176,7 +190,7 @@ function nameOf(src: string): string {
 function addSkills(bundle: string, src: string, names: string[], origin: string, format: string, runs = false, programsOn = false, project = false) {
   store.bundles = [
     ...store.bundles.filter((b) => b.name !== bundle),
-    { name: bundle, scope: project ? "project" : "shared", from: src, commit: "719bc4d", format, harness: "", state: "on", programsOn, runsPrograms: runs, skills: names },
+    { name: bundle, scope: project ? "project" : "shared", from: src, commit: "719bc4d", format, harness: origin, state: "on", programsOn, runsPrograms: runs, skills: names },
   ];
   for (const n of names) {
     const was = store.skills.find((s) => s.name === n);
@@ -206,18 +220,23 @@ async function skill(req: SkillRequest): Promise<SetupResult> {
         if (!(req.yes && req.picks && req.picksFor === pickID)) {
           const lines = [looking];
           if (req.yes && req.picksFor && req.picksFor !== pickID) lines.push(said("warn", changedLine));
+          // the pick list is the install question for skills (instructions only): where they are from, what each carries
           return asking(lines, {
             title: "Which of " + short(src) + "?",
-            detail: "",
+            detail: [
+              `From ${short(src)} (main, 719bc4d, 22 Dec 2026)`,
+              `Into ${code}\\plugins (yours, every project)`,
+              "The skills you tick are installed at once: they add instructions only, and nothing in them runs by itself (a script runs only when the model runs it, with your usual approval).",
+            ].join("\n"),
             options: ["Install", "No"],
             multi: true,
-            items: collection.map((c) => ({ ...c, on: false })),
+            items: collection.map((c) => ({ ...c, detail: c.label === "xlsx" ? c.detail + " · has scripts/ (2 files)" : c.detail, on: false })),
             id: pickID,
           });
         }
         const picked = req.picks.filter((i) => i >= 0 && i < collection.length).map((i) => collection[i].label);
         if (!picked.length) return { done: true, lines: [looking, said("info", "Nothing changed.")] };
-        addSkills("anthropic-skills", src, [...new Set([...(store.bundles.find((b) => b.name === "anthropic-skills")?.skills ?? []), ...picked])], "anthropic", "agent-skills");
+        addSkills("anthropic-skills", src, [...new Set([...(store.bundles.find((b) => b.name === "anthropic-skills")?.skills ?? []), ...picked])], "anthropic", "skill-collection");
         return {
           done: true,
           reload: true,
@@ -255,20 +274,45 @@ async function skill(req: SkillRequest): Promise<SetupResult> {
       const opts = programs ? 3 : 2;
       if (a.v < 0 || a.v >= opts - 1) return { done: true, lines: [looking, said("info", "Nothing changed.")] };
       const on = programs && a.v === 1;
-      addSkills(bundle, src, [bundle], programs ? "claude" : "anthropic", programs ? "claude-plugin" : "agent-skills", programs, on, req.project);
+      addSkills(bundle, src, [bundle], programs ? "claude" : /anthropics/.test(src) ? "anthropic" : "agents", programs ? "claude-plugin" : "skill", programs, on, req.project);
       return {
         done: true,
         reload: true,
         lines: [
           looking,
-          said("ok", `Installed ${bundle} (from ${short(src)}, 719bc4d). New conversations list it; this one can load it now.${programs ? (on ? " Its hooks and MCP servers are on." : " Its hooks and MCP servers stay off: Programs › Turn on… runs them.") : ""}`),
+          said("ok", `Installed ${bundle} (from ${short(src)}, 719bc4d). New conversations list it; a running one can load it now.${programs ? (on ? " Its hooks and MCP servers are on." : " Its hooks and MCP servers are off: Turn on… in its row turns them on.") : ""}`),
         ],
       };
     }
     case "update": {
       const b = store.bundles.find((x) => x.name === name);
       if (name && !b) throw new Error(`no import called ${name}`);
-      if (!b || b.name !== "anthropic-skills") return { done: true, reload: false, lines: [said("ok", (name || "Every import") + " is up to date.")] };
+      if (!name) {
+        // Check for updates: the imports with updates in one list, as the core's "Update which?"
+        const ready = store.bundles.filter((x) => x.format && (x.name === "anthropic-skills" || x.name === "pi-skills") && !updated.has(x.name));
+        const rest = store.bundles.filter((x) => x.format && !ready.includes(x)).map((x) => said("ok", `${x.name} is up to date.`));
+        if (!ready.length) return { done: true, reload: false, lines: rest };
+        const listID = "m-updates:" + ready.map((x) => x.name).join(",");
+        if (!(req.yes && req.picks && req.picksFor === listID)) {
+          return asking(rest, {
+            title: "Update which?",
+            detail: ready
+              .map((x) => (x.name === "anthropic-skills" ? "anthropic-skills  719bc4d → 9f2c1e0\n    changed  skills/docx/SKILL.md\n    changed  skills/docx/scripts/unpack.py" : "pi-skills  a41f0c7 → c03e5d1\n    changed  skills/brave-search/SKILL.md"))
+              .join("\n"),
+            options: ["Update", "No"],
+            multi: true,
+            items: ready.map((x) => ({ label: x.name, detail: x.name === "anthropic-skills" ? "719bc4d → 9f2c1e0" : "a41f0c7 → c03e5d1", on: false })),
+            id: listID,
+          });
+        }
+        const picked = req.picks.filter((i) => i >= 0 && i < ready.length).map((i) => ready[i]);
+        for (const x of picked) {
+          x.commit = x.name === "anthropic-skills" ? "9f2c1e0" : "c03e5d1";
+          updated.add(x.name);
+        }
+        return { done: true, reload: picked.length > 0, lines: [...rest, ...picked.map((x) => said("ok", `Updated ${x.name} (${x.name === "anthropic-skills" ? "719bc4d → 9f2c1e0" : "a41f0c7 → c03e5d1"}). New conversations use it.`))] };
+      }
+      if (!b || b.name !== "anthropic-skills" || updated.has(b.name)) return { done: true, reload: false, lines: [said("ok", name + " is up to date.")] };
       const id = "m-update:" + b.name;
       const a = answerFor(req, 0, id);
       if (a.v === undefined) {
@@ -281,12 +325,16 @@ async function skill(req: SkillRequest): Promise<SetupResult> {
       }
       if (a.v !== 0) return { done: true, lines: [said("info", "Nothing changed.")] };
       b.commit = "9f2c1e0";
-      return { done: true, reload: true, lines: [said("ok", "Updated anthropic-skills 719bc4d → 9f2c1e0. New conversations use the change.")] };
+      updated.add(b.name);
+      return { done: true, reload: true, lines: [said("ok", "Updated anthropic-skills (719bc4d → 9f2c1e0). New conversations use it.")] };
     }
     case "remove":
     case "rollback": {
-      const b = store.bundles.find((x) => x.name === name) ?? store.bundles.find((x) => x.skills.includes(name));
+      const b =
+        store.bundles.find((x) => x.name === name && (!req.scope || x.scope === req.scope)) ?? store.bundles.find((x) => x.skills.includes(name) && (!req.scope || x.scope === req.scope));
       if (!b) throw new Error(`no skill or import called ${name}`);
+      if (!b.format) throw new Error(`${b.name} was not added from a link or another app: remove it in Settings › Extensions › Plugins`);
+      const at = b.scope === "shared" ? code : b.scope === "project" ? "D:\\Projects\\kyro-console\\.kyro" : home;
       const whole = b.name === name || b.skills.length === 1;
       const id = `m-${req.action}:${name}`;
       const a = answerFor(req, 0, id);
@@ -297,8 +345,8 @@ async function skill(req: SkillRequest): Promise<SetupResult> {
         return asking(
           [],
           whole
-            ? { title: `Remove ${b.name}?`, detail: `${code}\\plugins\\${b.name} is deleted.`, options: ["Remove it", "No"], id }
-            : { title: `Remove ${name}?`, detail: `${code}\\plugins\\${b.name}\\skills\\${name}`, options: [`Remove only ${name}`, `Remove the whole bundle ${b.name}`, "No"], id },
+            ? { title: `Remove ${b.name}?`, detail: `${at}\\plugins\\${b.name} is deleted.`, options: ["Remove it", "No"], id }
+            : { title: `Remove ${name}?`, detail: `${at}\\plugins\\${b.name}\\skills\\${name}`, options: [`Remove only ${name}`, `Remove the whole bundle ${b.name}`, "No"], id },
         );
       }
       if (a.v < 0 || a.v >= (whole || req.action === "rollback" ? 1 : 2)) return { done: true, lines: [said("info", "Nothing changed.")] };
@@ -329,8 +377,9 @@ async function skill(req: SkillRequest): Promise<SetupResult> {
     }
     case "programs_on":
     case "programs_off": {
-      const b = store.bundles.find((x) => x.name === name);
+      const b = store.bundles.find((x) => x.name === name && (!req.scope || x.scope === req.scope));
       if (!b) throw new Error(`no import called ${name}`);
+      if (!b.format) throw new Error(`${name} was not added from a link or another app: its hooks and MCP servers are its own, and run while it is on`);
       const on = req.action === "programs_on";
       if (on) {
         const id = "m-programs:" + name;
@@ -351,7 +400,8 @@ async function skill(req: SkillRequest): Promise<SetupResult> {
     case "link":
     case "unlink": {
       const target = src || name;
-      const dir = /^(claude|pi|dsh|agents|codex)$/.test(target) ? (store.found.find((f) => f.id === target)?.folders[0] ?? "") : target;
+      // an app's name means its skills folders (Kyro Code's: its skills folder), as the core's linkFolders
+      const dir = target === "kyro" ? code + "\\skills" : /^(claude|pi|dsh|agents|codex)$/.test(target) ? (store.found.find((f) => f.id === target)?.folders[0] ?? "") : target;
       if (!dir) return { done: true, lines: [said("info", "Nothing changed.")] };
       if (req.action === "unlink") {
         store.folders = store.folders.filter((f) => f.dir !== dir);
@@ -522,8 +572,8 @@ async function memory(req: MemoryRequest): Promise<MemoryResult> {
     case "undo": {
       const n = find(req.id ?? "", folder);
       if (!n.previous) throw new Error("that note has no earlier text to go back to");
-      n.text = n.previous;
-      n.previous = undefined;
+      // as the core's store: the text undone is kept as previous (Undo again goes back to it)
+      [n.text, n.previous] = [n.previous, n.text];
       n.updated = Date.now();
       line = "Memory back to: " + n.text;
       break;
@@ -551,7 +601,7 @@ async function memory(req: MemoryRequest): Promise<MemoryResult> {
         settings.where = settings.shared ? code + "\\memory" : home + "\\memory";
       }
       const parts = ["Saved."];
-      if (v.on !== undefined || v.auto !== undefined) parts.push("Sessions take it at their next new conversation; the start of the prompt does not change.");
+      if (v.on !== undefined || v.auto !== undefined) parts.push("Sessions take it at their next new conversation.");
       if (v.shared !== undefined && v.shared !== before) parts.push("Sharing with Kyro Code applies to the sessions opened from now on: an open session keeps the memory it started with until it ends.");
       line = parts.join(" ");
       break;

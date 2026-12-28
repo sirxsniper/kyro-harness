@@ -50,6 +50,9 @@ export interface ImportOffer {
   memory: number;
   /** Kyro Desktop uses Kyro Code's memory itself (sharing on, Kyro Code's home here): memory is never copied. */
   memory_shared?: boolean;
+  /** Kyro Code's imports Kyro Desktop shares with it (loaded from Kyro Code's folder): never copied; plugins counts the
+   * others. */
+  plugins_shared?: number;
   exaKey: boolean;
   settings: boolean;
 }
