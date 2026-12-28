@@ -218,6 +218,9 @@ func freeName(dir, name string) string {
 }
 
 func (e *Engine) rename(b *bundle, name string) {
+	if b.kind == "kyro-plugin" && !b.native {
+		b.notes = append(b.notes, fmt.Sprintf("plugin.json: named %s (another bundle has the name %s)", name, b.name))
+	}
 	b.name, b.dest, b.clashFrom = name, filepath.Join(b.plugins, name), ""
 }
 
@@ -274,6 +277,9 @@ func (e *Engine) plan(ctx context.Context, r Request, a Asker) (*Plan, error) {
 	}
 	if r.Ref != "" {
 		l.Ref, l.RefPath = r.Ref, ""
+	}
+	if l.Kind == "git" && l.Ref != "" && !validRef(l.Ref) {
+		return nil, errBadRef(l.Ref, shown(l.Repo)) // before anything is fetched or said
 	}
 	if l.Note != "" {
 		e.out("info", l.Note)
@@ -337,7 +343,7 @@ func (e *Engine) plan(ctx context.Context, r Request, a Asker) (*Plan, error) {
 	if l.Kind == "index" {
 		lay, err = readIndex(st)
 	} else {
-		lay, err = Detect(st.root(), st.names())
+		lay, err = detectAt(st.root(), st.names(), r.Source)
 	}
 	if err != nil {
 		if r.Native && Code(err) == "E10" {
@@ -406,6 +412,17 @@ func (e *Engine) plan(ctx context.Context, r Request, a Asker) (*Plan, error) {
 		}
 	}
 	return plan, nil
+}
+
+// detectAt is Detect on what was fetched: "nothing found" names what the
+// user gave (shownAs), never the quarantine folder, which is gone by the
+// time they read it.
+func detectAt(root string, names []string, shownAs string) (Layout, error) {
+	lay, err := Detect(root, names)
+	if err != nil && Code(err) == "E10" {
+		return lay, errNoSkills(shownAs)
+	}
+	return lay, err
 }
 
 // sourceHarness is the app a source's skills were written for: what the
@@ -489,7 +506,7 @@ func (e *Engine) choose(ctx context.Context, plan *Plan, base *bundle, lay Layou
 		}
 		if b.name == "" {
 			if len(lay.Skills) == 1 {
-				return nil, false, errNoName(st.root())
+				return nil, false, errNoName(r.Source)
 			}
 			b.name = sanitiseName(filepath.Base(st.root()))
 		}
@@ -857,7 +874,7 @@ func (e *Engine) entryBundle(ctx context.Context, plan *Plan, base *bundle, mlay
 			b.kind, b.skills, b.desc = "skill-collection", skills, en.Description
 			return &b, nil
 		}
-		lay, err := Detect(root, walkNames(root))
+		lay, err := detectAt(root, walkNames(root), en.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -869,7 +886,10 @@ func (e *Engine) entryBundle(ctx context.Context, plan *Plan, base *bundle, mlay
 		}
 		return &b, nil
 	}
-	l, ref, err := entryLink(en)
+	// An entry of a marketplace or an index fetched from the internet
+	// comes from the internet too, never from a folder here.
+	here := base.st.local || base.st.kind == "folder"
+	l, ref, err := entryLink(en, here)
 	if err != nil {
 		return nil, err
 	}
@@ -882,7 +902,7 @@ func (e *Engine) entryBundle(ctx context.Context, plan *Plan, base *bundle, mlay
 	if err := st.take(""); err != nil {
 		return nil, err
 	}
-	lay, err := Detect(st.root(), st.names())
+	lay, err := detectAt(st.root(), st.names(), en.Name+" ("+lookingAt(l)+")")
 	if err != nil {
 		return nil, err
 	}
@@ -899,8 +919,11 @@ func (e *Engine) entryBundle(ctx context.Context, plan *Plan, base *bundle, mlay
 
 // entryLink is where a marketplace's (or an index's) plugin comes from,
 // fetched at its pinned commit; ref is what the record follows ("" = the
-// default branch).
-func entryLink(en Entry) (Link, string, error) {
+// default branch). Everything in an entry is the list's author's: its
+// repository is an https link (a repository on this computer only for a
+// list that is on this computer itself, named by its full path), and its
+// commit and ref plain refs, never git options.
+func entryLink(en Entry, here bool) (Link, string, error) {
 	m, ok := en.Source.(map[string]any)
 	if !ok {
 		return Link{}, "", errNotImported(en.Name, "Kyro cannot fetch or run this kind of source")
@@ -915,22 +938,42 @@ func entryLink(en Entry) (Link, string, error) {
 		pin = str("commit")
 	}
 	ref := str("ref")
+	for _, r := range []string{pin, ref} {
+		if r != "" && !validRef(r) {
+			return Link{}, "", errNotImported(en.Name, fmt.Sprintf("its commit or ref %q is not one git can be given", cutLine(r, 80)))
+		}
+	}
 	switch kind {
 	case "github":
-		l := Link{Kind: "git", Repo: "https://github.com/" + strings.TrimSuffix(str("repo"), ".git") + ".git", Path: cleanPath(str("path"))}
+		repo := strings.TrimSuffix(str("repo"), ".git")
+		if m := reShorthand.FindStringSubmatch(repo); m == nil || m[3] != "" || strings.HasPrefix(repo, ".") {
+			return Link{}, "", errNotImported(en.Name, fmt.Sprintf("its repository %q is not owner/repo", cutLine(repo, 80)))
+		}
+		l := Link{Kind: "git", Repo: "https://github.com/" + repo + ".git", Path: cleanPath(str("path"))}
 		l.Ref = firstOf(pin, ref)
 		return l, ref, nil
 	case "url", "git", "git-subdir":
 		u := str("url")
-		if !strings.Contains(u, "://") && !strings.Contains(u, "@") && strings.Count(u, "/") == 1 {
+		if m := reShorthand.FindStringSubmatch(u); m != nil && m[3] == "" && !strings.HasPrefix(u, ".") {
 			u = "https://github.com/" + u
 		}
-		l, err := parseOne(u, "", "")
-		if err != nil {
-			return Link{}, "", err
-		}
-		if l.Kind == "local" {
-			l = Link{Kind: "git", Repo: l.Repo} // a repository on this computer
+		var l Link
+		low := strings.ToLower(u)
+		switch {
+		case strings.HasPrefix(low, "https://"), strings.HasPrefix(low, "git+https://"), strings.HasPrefix(low, "github:"),
+			reSCPLink.MatchString(u) && !reDriveStart.MatchString(u):
+			var err error
+			if l, err = parseOne(u, "", ""); err != nil {
+				return Link{}, "", err
+			}
+		case here && filepath.IsAbs(u) && !strings.HasPrefix(u, `\`) && !strings.HasPrefix(u, "//") && !strings.ContainsAny(u, "$%~"):
+			fi, err := os.Stat(u)
+			if err != nil || !fi.IsDir() {
+				return Link{}, "", errNotImported(en.Name, "its repository "+u+" is not on this computer")
+			}
+			l = Link{Kind: "git", Repo: u} // a repository on this computer, named by a list on this computer
+		default:
+			return Link{}, "", errNotImported(en.Name, fmt.Sprintf("its source %q is not an https link", cutLine(u, 120)))
 		}
 		if l.Kind != "git" {
 			return Link{}, "", errNotImported(en.Name, "Kyro cannot fetch or run this kind of source")
@@ -943,14 +986,30 @@ func entryLink(en Entry) (Link, string, error) {
 	case "npm":
 		name := firstOf(str("package"), str("name"), en.Name)
 		ver := firstOf(str("version"), en.Version)
-		if strings.HasPrefix(name, "https://") {
-			return Link{Kind: "archive", URL: name}, "", nil
+		if strings.HasPrefix(strings.ToLower(name), "https://") {
+			return entryArchive(en, name)
+		}
+		if !reNpmName.MatchString(name) {
+			return Link{}, "", errNotImported(en.Name, fmt.Sprintf("%q is not an npm package's name", cutLine(name, 80)))
 		}
 		return Link{Kind: "npm", Repo: name, Ref: ver}, ver, nil
 	case "archive":
-		return Link{Kind: "archive", URL: str("url")}, "", nil
+		return entryArchive(en, str("url"))
 	}
 	return Link{}, "", errNotImported(en.Name, "Kyro cannot fetch or run this kind of source")
+}
+
+// entryArchive is an entry's archive: an https link only (a path would be
+// a file on this computer).
+func entryArchive(en Entry, u string) (Link, string, error) {
+	l, err := parseOne(u, "", "")
+	if err != nil {
+		return Link{}, "", err
+	}
+	if !strings.HasPrefix(strings.ToLower(u), "https://") || l.Kind != "archive" {
+		return Link{}, "", errNotImported(en.Name, fmt.Sprintf("its archive %q is not an https link to a .zip, .skill or .tgz", cutLine(u, 120)))
+	}
+	return Link{Kind: "archive", URL: l.URL}, "", nil
 }
 
 func firstOf(list ...string) string {
@@ -985,17 +1044,51 @@ func (e *Engine) build(b *bundle) error {
 	b.needs = append(b.needs, lay.Needs...)
 	switch b.kind {
 	case "kyro-plugin":
-		b.addTree("", "", nil)
-		// Its own hooks and MCP servers, as its plugin.json has them.
-		if p, err := ext.ReadPlugin(b.root); err == nil {
-			b.hooks, b.servers = p.Hooks, p.MCPServers
-			b.hookLines = HookLines(p.Hooks)
-			for _, c := range p.Commands {
-				b.commands = append(b.commands, converted{name: c.Name, desc: c.Description})
-			}
-			for _, w := range p.Warnings {
-				b.others = append(b.others, w)
-			}
+		// Its plugin.json is the bundle's own, written below: named as the
+		// bundle is (name-2 when another has the name) and with a key in a
+		// server's env or headers as ${NAME}. kyro plugin add copies it as
+		// it is, as it always did.
+		manifest := filepath.Join(b.root, ext.PluginManifest)
+		b.addTree("", "", func(rel string) bool { return rel == ext.PluginManifest })
+		p, err := ext.ReadPlugin(b.root)
+		if err != nil {
+			return fmt.Errorf("%s is not a plugin Kyro can read: %v", b.name, err)
+		}
+		b.hooks = p.Hooks
+		b.hookLines = HookLines(p.Hooks)
+		for _, c := range p.Commands {
+			b.commands = append(b.commands, converted{name: c.Name, desc: c.Description})
+		}
+		for _, w := range p.Warnings {
+			b.others = append(b.others, w)
+		}
+		fi, err := os.Stat(manifest)
+		if err != nil {
+			return err
+		}
+		if b.native {
+			b.servers = p.MCPServers
+			b.copies = append(b.copies, copyItem{from: manifest, to: ext.PluginManifest, mode: fi.Mode().Perm()})
+			return nil
+		}
+		var needs []string
+		b.servers, needs = convertServers(p.MCPServers)
+		b.needs = uniq(append(b.needs, needs...))
+		data, err := manifestJSON(b, false)
+		if err != nil {
+			return err
+		}
+		if len(tools.SecretSpans(string(data))) > 0 {
+			return fmt.Errorf("the plugin.json of %s holds something that looks like a key or a password outside its MCP servers' env and headers, so Kyro does not install it. Take the key out of it (a server can read it from an environment variable), then add it again", b.name)
+		}
+		switch secretCheck(manifest, ext.PluginManifest, fi.Size()) {
+		case "":
+			b.original(ext.PluginManifest)
+		case "out":
+			b.notes = append(b.notes, "plugin.json: its keys left out (each server reads its key from ${NAME}; see Needs)")
+		}
+		if p.Name != b.name {
+			b.notes = append(b.notes, fmt.Sprintf("plugin.json: named %s (its own name is %s)", b.name, p.Name))
 		}
 		return nil
 	case "claude-plugin":
@@ -1332,7 +1425,7 @@ func (e *Engine) write(b *bundle, programsOn bool) error {
 			return err
 		}
 	}
-	if b.kind != "kyro-plugin" {
+	if b.kind != "kyro-plugin" || !b.native {
 		if err := writeManifest(tmp, b, programsOn); err != nil {
 			return err
 		}
@@ -1386,6 +1479,16 @@ func writeText(p, text string) error {
 // writeManifest writes the bundle's plugin.json: name, version,
 // description, its MCP servers (off unless its programs are on) and hooks.
 func writeManifest(dir string, b *bundle, programsOn bool) error {
+	data, err := manifestJSON(b, programsOn)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, ext.PluginManifest), data, 0o644)
+}
+
+// manifestJSON is the plugin.json a bundle gets: its own name (the bundle
+// folder's), version, description, MCP servers and hooks.
+func manifestJSON(b *bundle, programsOn bool) ([]byte, error) {
 	servers := map[string]config.MCPServer{}
 	for k, s := range b.servers {
 		if programsOn {
@@ -1399,9 +1502,9 @@ func writeManifest(dir string, b *bundle, programsOn bool) error {
 	}
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return os.WriteFile(filepath.Join(dir, ext.PluginManifest), append(data, '\n'), 0o644)
+	return append(data, '\n'), nil
 }
 
 // ---- the preview ---------------------------------------------------------------------

@@ -458,7 +458,7 @@ func pluginList(o pluginOpts) error {
 	tui.Say("title", fmt.Sprintf("%d plugin%s", len(list), map[bool]string{true: "", false: "s"}[len(list) == 1]))
 	for _, p := range list {
 		// An import's hooks and servers wait for the user's yes.
-		p.ProgramsOff = p.Imported() && p.RunsPrograms() && !s.ProgramsOn(p.Name)
+		p.ProgramsOff = p.Imported() && p.RunsPrograms() && !s.ProgramsOn(p.Bundle())
 		fmt.Print(listEntry(p, p.Scope == "project" && !trusted))
 	}
 	fmt.Println()
@@ -493,7 +493,7 @@ func listEntry(p ext.Plugin, waiting bool) string {
 	}
 	fmt.Fprintf(&b, "    %s\n", tui.Dim(ext.ShortPath(p.Dir)+" · "+installedFrom(p.Dir)))
 	if p.ProgramsOff {
-		fmt.Fprintf(&b, "    %s\n", tui.Warn("hooks and servers off: kyro skill programs on "+p.Name))
+		fmt.Fprintf(&b, "    %s\n", tui.Warn("hooks and servers off: kyro skill programs on "+p.Bundle()))
 	}
 	if p.Problem != "" {
 		return b.String()

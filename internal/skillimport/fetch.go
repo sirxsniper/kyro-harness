@@ -57,9 +57,11 @@ type stage struct {
 	reason string // why the watchdog stopped git ("E7", "E8")
 }
 
+// treeEntry is a file of the commit: its mode only. Its size is not
+// asked for (ls-tree -l would fetch every blob); what is checked out is
+// measured instead (checkSize).
 type treeEntry struct {
 	mode string
-	size int64
 }
 
 // newStage makes the quarantine folder in dir (made when missing).
@@ -273,7 +275,21 @@ func (st *stage) run(stdin string, args ...string) (string, error) {
 	if st.ctx.Err() != nil {
 		return "", st.ctx.Err()
 	}
-	return "", &gitError{args: args, msg: strings.TrimSpace(errb.String()), err: err}
+	return "", &gitError{args: args, repo: shown(st.link.Repo), msg: st.scrub(strings.TrimSpace(errb.String())), err: err}
+}
+
+// scrub takes the quarantine folder's own paths out of what git said: the
+// user never typed them, and the folder is gone once the import ends.
+func (st *stage) scrub(msg string) string {
+	for _, p := range []string{st.src, st.dir} {
+		if p == "" {
+			continue
+		}
+		for _, form := range []string{p, filepath.ToSlash(p)} {
+			msg = strings.ReplaceAll(msg, form, "the download folder")
+		}
+	}
+	return msg
 }
 
 // watch stops git when the stage passes MaxBytes or the import its time.
@@ -317,6 +333,7 @@ type startKey struct{}
 
 type gitError struct {
 	args []string
+	repo string // the repository, as the lines name it
 	msg  string
 	err  error
 }
@@ -326,20 +343,48 @@ func (g *gitError) Error() string {
 	if msg == "" {
 		msg = g.err.Error()
 	}
-	lines := strings.Split(msg, "\n")
+	var lines []string
+	for _, l := range strings.Split(msg, "\n") {
+		if l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "fatal:")); l != "" {
+			lines = append(lines, l)
+		}
+	}
 	if len(lines) > 3 {
 		lines = lines[len(lines)-3:]
 	}
-	return "git " + firstArg(g.args) + " failed: " + strings.Join(lines, " ")
+	what := "the repository"
+	if g.repo != "" {
+		what = g.repo
+	}
+	return fmt.Sprintf("git could not %s %s: %s", gitVerb(firstArg(g.args)), what, strings.Join(lines, " "))
 }
 
+// firstArg is git's command in a call's arguments: the first that is not
+// an option or the value of -C or -c.
 func firstArg(args []string) string {
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-C" || a == "-c":
+			i++
+		case !strings.HasPrefix(a, "-"):
 			return a
 		}
 	}
 	return ""
+}
+
+// gitVerb says what a git command was doing, in plain words.
+func gitVerb(cmd string) string {
+	switch cmd {
+	case "fetch", "ls-remote":
+		return "fetch from"
+	case "checkout", "sparse-checkout":
+		return "check out the files of"
+	case "init", "remote":
+		return "set up a download of"
+	}
+	return "read"
 }
 
 // plain turns what git said into the import's own words.
@@ -388,13 +433,16 @@ func (st *stage) fetchGit() error {
 	}
 	st.git, st.kind, st.source = true, "git", repo
 	st.ref, st.path = l.Ref, l.Path
+	if st.ref != "" && !validRef(st.ref) {
+		return errBadRef(st.ref, shown(repo))
+	}
 	if err := os.MkdirAll(st.src, 0o755); err != nil {
 		return err
 	}
 	if _, err := st.run("", "init", "-q", st.src); err != nil {
 		return err
 	}
-	if _, err := st.run("", "-C", st.src, "remote", "add", "origin", repo); err != nil {
+	if _, err := st.run("", "-C", st.src, "remote", "add", "--end-of-options", "origin", repo); err != nil {
 		return err
 	}
 	info := filepath.Join(st.src, ".git", "info")
@@ -408,6 +456,9 @@ func (st *stage) fetchGit() error {
 		}
 	}
 	want := st.ref
+	if want != "" && !validRef(want) {
+		return errBadRef(want, shown(repo))
+	}
 	switch {
 	case want == "":
 		if err := st.fetchRef("HEAD", 1); err != nil {
@@ -417,7 +468,7 @@ func (st *stage) fetchGit() error {
 		if err := st.fetchRef("HEAD", 200); err != nil {
 			return err
 		}
-		out, err := st.run("", "-C", st.src, "rev-parse", "--verify", "-q", want+"^{commit}")
+		out, err := st.run("", "-C", st.src, "rev-parse", "--verify", "-q", "--end-of-options", want+"^{commit}")
 		if err != nil {
 			return errNoCommit(want, shown(repo))
 		}
@@ -428,19 +479,22 @@ func (st *stage) fetchGit() error {
 		}
 	}
 	if st.commit == "" {
-		out, err := st.run("", "-C", st.src, "rev-parse", "FETCH_HEAD")
+		out, err := st.run("", "-C", st.src, "rev-parse", "--verify", "-q", "--end-of-options", "FETCH_HEAD^{commit}")
 		if err != nil {
-			return err
+			return st.plain(err)
 		}
 		st.commit = strings.TrimSpace(out)
 	}
-	if out, err := st.run("", "-C", st.src, "show", "-s", "--format=%cI", st.commit); err == nil {
+	if !reHex.MatchString(st.commit) {
+		return errNoCommit(want, shown(repo))
+	}
+	if out, err := st.run("", "-C", st.src, "show", "-s", "--format=%cI", "--end-of-options", st.commit); err == nil {
 		st.date, _ = time.Parse(time.RFC3339, strings.TrimSpace(out))
 	}
 	// Modes and names only: with no file contents fetched, asking for their
 	// sizes (ls-tree -l) would fetch every blob one by one. The watchdog
 	// holds the bytes instead.
-	out, err := st.run("", "-C", st.src, "ls-tree", "-r", "-z", "--full-tree", st.commit)
+	out, err := st.run("", "-C", st.src, "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", st.commit)
 	if err != nil {
 		return st.plain(err)
 	}
@@ -474,7 +528,7 @@ func (st *stage) fetchGit() error {
 // fetchRef fetches one ref (or commit) of origin, depth deep, without file
 // contents.
 func (st *stage) fetchRef(ref string, depth int) error {
-	_, err := st.run("", "-C", st.src, "fetch", "--depth", strconv.Itoa(depth), "--filter=blob:none", "--no-tags", "--no-recurse-submodules", "-q", "origin", ref)
+	_, err := st.run("", "-C", st.src, "fetch", "--depth", strconv.Itoa(depth), "--filter=blob:none", "--no-tags", "--no-recurse-submodules", "-q", "--end-of-options", "origin", ref)
 	if err != nil {
 		return st.plain(err)
 	}
@@ -483,7 +537,7 @@ func (st *stage) fetchRef(ref string, depth int) error {
 
 // hasRef reports whether the repository has a branch or tag called name.
 func (st *stage) hasRef(repo, name string) bool {
-	out, err := st.run("", "ls-remote", "--heads", "--tags", repo, name)
+	out, err := st.run("", "ls-remote", "--heads", "--tags", "--end-of-options", repo, name)
 	return err == nil && strings.TrimSpace(out) != ""
 }
 
@@ -495,7 +549,7 @@ func (st *stage) splitRef(repo, refPath string) error {
 	for i := 1; i <= len(parts); i++ {
 		cands = append(cands, strings.Join(parts[:i], "/"))
 	}
-	out, err := st.run("", append([]string{"ls-remote", "--heads", "--tags", repo}, cands...)...)
+	out, err := st.run("", append([]string{"ls-remote", "--heads", "--tags", "--end-of-options", repo}, cands...)...)
 	if err != nil {
 		return st.plain(err)
 	}
@@ -523,7 +577,8 @@ func (st *stage) splitRef(repo, refPath string) error {
 }
 
 // phase1 are the files Detect reads: the manifests and every SKILL.md (at
-// most 400 files and 8 MB; past that, SKILL.md files in path order).
+// most 400; past that, SKILL.md files in path order). What they hold is
+// measured once they are checked out.
 func (st *stage) phase1() []string {
 	prefix := ""
 	if st.path != "" {
@@ -531,7 +586,7 @@ func (st *stage) phase1() []string {
 	}
 	var manifests, skills []string
 	for p, te := range st.tree {
-		if !regularMode(te.mode) || !strings.HasPrefix(p, prefix) || te.size > 1<<20 {
+		if !regularMode(te.mode) || !strings.HasPrefix(p, prefix) {
 			continue
 		}
 		rel := strings.TrimPrefix(p, prefix)
@@ -553,13 +608,11 @@ func (st *stage) phase1() []string {
 	sort.Strings(manifests)
 	sort.Strings(skills)
 	var out []string
-	var n int64
 	for _, p := range append(manifests, skills...) {
-		if len(out) >= 400 || n+st.tree[p].size > 8<<20 {
+		if len(out) >= 400 {
 			break
 		}
 		out = append(out, p)
-		n += st.tree[p].size
 	}
 	return out
 }
@@ -593,7 +646,6 @@ func (st *stage) take(folders ...string) error {
 		return nil
 	}
 	var want []string
-	var bytes int64
 	links := 0
 	for _, f := range folders {
 		full := strings.Trim(path.Join(st.path, f), "/")
@@ -609,16 +661,7 @@ func (st *stage) take(folders ...string) error {
 	}
 	sort.Strings(want)
 	want = uniq(want)
-	count := 0
-	for _, p := range want {
-		bytes += st.tree[p].size
-		count++
-	}
-	lim := st.e.o.Limits
-	if bytes > lim.MaxBytes {
-		return errTooBig(shown(st.link.Repo), st.ref, st.path)
-	}
-	if count > lim.MaxFiles {
+	if len(want) > st.e.o.Limits.MaxFiles {
 		return errTooBig(shown(st.link.Repo), st.ref, st.path)
 	}
 	st.links += links
@@ -639,7 +682,7 @@ func (st *stage) checkout(files []string) error {
 		return st.plain(err)
 	}
 	if !st.checkedOut {
-		if _, err := st.run("", "-C", st.src, "checkout", "-q", st.commit); err != nil {
+		if _, err := st.run("", "-C", st.src, "checkout", "-q", "--end-of-options", st.commit); err != nil {
 			return st.plain(err)
 		}
 		st.checkedOut = true
@@ -649,6 +692,43 @@ func (st *stage) checkout(files []string) error {
 	}
 	for _, f := range files {
 		st.checked[f] = true
+	}
+	return st.checkSize()
+}
+
+// checkSize holds what was checked out to the limits: at most MaxBytes in
+// all and MaxFile a file (the watchdog only looks every half second, and
+// a checkout from a repository here can be quicker than that).
+func (st *stage) checkSize() error {
+	lim := st.e.o.Limits
+	var total int64
+	var big string
+	filepath.WalkDir(st.src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		total += info.Size()
+		if info.Size() > lim.MaxFile && big == "" {
+			rel, _ := filepath.Rel(st.src, p)
+			big = filepath.ToSlash(rel)
+		}
+		return nil
+	})
+	switch {
+	case total > lim.MaxBytes:
+		return errTooBig(shown(st.link.Repo), st.ref, st.path)
+	case big != "":
+		return errFileTooBig(shown(st.link.Repo), big)
 	}
 	return nil
 }
@@ -672,7 +752,7 @@ func escapePattern(p string) string {
 
 // gitShow reads one file of the commit (for an update's plugin.json).
 func (st *stage) gitShow(p string) ([]byte, error) {
-	out, err := st.run("", "-C", st.src, "show", st.commit+":"+p)
+	out, err := st.run("", "-C", st.src, "show", "--end-of-options", st.commit+":"+p)
 	return []byte(out), err
 }
 
@@ -821,23 +901,29 @@ func (st *stage) unpack(file string) error {
 		if packed > 0 && total > 100*packed && total > 1<<20 {
 			return "", fmt.Errorf("the archive unpacks to more than 100 times its size, so Kyro does not unpack it")
 		}
-		for _, part := range strings.Split(name, "/") {
-			if reservedName(part) {
-				return "", fmt.Errorf("the archive has a file Windows cannot hold (%s)", name)
+		for _, part := range strings.Split(strings.TrimSuffix(name, "/"), "/") {
+			if reservedName(part) || !plainPart(part) {
+				return "", fmt.Errorf("the archive has a file Windows cannot hold (%s), so Kyro does not unpack it", cutLine(name, 160))
 			}
 		}
-		return filepath.Join(st.src, filepath.FromSlash(name)), nil
+		to := filepath.Join(st.src, filepath.FromSlash(name))
+		if rel, err := filepath.Rel(st.src, to); err != nil || !inside(rel) {
+			return "", fmt.Errorf("the archive has a file outside its folder (%s), so Kyro does not unpack it", cutLine(name, 160))
+		}
+		return to, nil
 	}
 	write := func(to string, r io.Reader, mode fs.FileMode) error {
+		rel, _ := filepath.Rel(st.src, to)
+		cannot := fmt.Errorf("the archive has a file Kyro cannot unpack (%s)", filepath.ToSlash(rel))
 		os.MkdirAll(filepath.Dir(to), 0o755)
 		out, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode|0o600)
 		if err != nil {
-			return err
+			return cannot
 		}
 		n, err := io.Copy(out, io.LimitReader(r, lim.MaxFile+1))
 		out.Close()
 		if err != nil {
-			return err
+			return fmt.Errorf("the archive cannot be read: %v", err)
 		}
 		if n > lim.MaxFile {
 			return errTooBig(st.link.Typed, "", "")
@@ -870,7 +956,7 @@ func (st *stage) unpack(file string) error {
 			}
 			rc, err := zf.Open()
 			if err != nil {
-				return err
+				return fmt.Errorf("the archive cannot be read: %v", err)
 			}
 			err = write(to, rc, mode.Perm()&0o755)
 			rc.Close()
@@ -1036,15 +1122,24 @@ func (st *stage) fetchFile(u string) error {
 	if err != nil {
 		return errUnknown(u)
 	}
+	// The names come from the link: plain names only (url.Parse turns %5C
+	// into a backslash, which Windows reads as a folder), and the file
+	// stays in the quarantine folder whatever the link says.
 	name := path.Base(parsed.Path)
+	if name == "" || name == "/" || !plainPart(name) || name == "." || strings.Contains(name, "..") || reservedName(name) {
+		return errUnknown(u)
+	}
 	to := filepath.Join(st.src, name)
 	if strings.EqualFold(name, "SKILL.md") {
-		folder := path.Base(path.Dir(parsed.Path))
-		if folder == "/" || folder == "." || folder == "" {
+		folder := sanitiseName(path.Base(path.Dir(parsed.Path)))
+		if folder == "" || reservedName(folder) {
 			folder = "skill"
 		}
 		st.path, st.top = folder, folder
 		to = filepath.Join(st.src, folder, "SKILL.md")
+	}
+	if rel, err := filepath.Rel(st.src, to); err != nil || !inside(rel) {
+		return errUnknown(u)
 	}
 	if err := st.download(u, to, st.e.o.Limits.MaxFile, ""); err != nil {
 		return err

@@ -16,6 +16,15 @@ import (
 // YesAsker answers yes to every question: the first option, every row (-y).
 type YesAsker struct{}
 
+// nobody is the Asker of a caller that gave none: no one can answer.
+type nobody struct{}
+
+func (nobody) Confirm(title, detail, yes, no string) (bool, error)        { return false, ErrNoOneToAsk }
+func (nobody) Choose(title, detail string, options []string) (int, error) { return -1, ErrNoOneToAsk }
+func (nobody) ChooseMany(title, detail string, items []Item) ([]int, error) {
+	return nil, ErrNoOneToAsk
+}
+
 func (YesAsker) Confirm(title, detail, yes, no string) (bool, error) { return true, nil }
 func (YesAsker) Choose(title, detail string, options []string) (int, error) {
 	return 0, nil

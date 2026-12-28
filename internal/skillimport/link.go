@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // ParseLink reads a link, a folder or an install command (§3.2). A path is
@@ -21,7 +23,42 @@ var (
 	reHex        = regexp.MustCompile(`^[0-9a-fA-F]+$`)
 	reNpmName    = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$`)
 	reDriveStart = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	reRef        = regexp.MustCompile(`^[A-Za-z0-9._/@^~+-]+$`)
 )
+
+// validRef reports whether ref is something git may be given as a branch,
+// a tag or a commit: plain characters only and never an option (a ref of
+// "--upload-pack=…" would run a program).
+func validRef(ref string) bool {
+	return ref != "" && len(ref) <= 255 && !strings.HasPrefix(ref, "-") && reRef.MatchString(ref)
+}
+
+// secretQuery reports whether a link's query carries a sign-in: a key
+// that names a token, a password or a signature, or a value that looks
+// like a key. Such a link is refused (E4) and never said back or kept.
+func secretQuery(u *url.URL) bool {
+	if u == nil || u.RawQuery == "" {
+		return false
+	}
+	for k, vs := range u.Query() {
+		key := strings.ToLower(strings.TrimSpace(k))
+		key = strings.NewReplacer("-", "_", ".", "_").Replace(key)
+		switch {
+		case strings.Contains(key, "token"), strings.Contains(key, "password"), strings.Contains(key, "passwd"), strings.Contains(key, "secret"),
+			strings.Contains(key, "signature"), strings.Contains(key, "credential"), strings.Contains(key, "session"),
+			strings.Contains(key, "api_key"), strings.Contains(key, "apikey"), strings.HasSuffix(key, "_key"),
+			key == "auth", key == "authorization", strings.HasPrefix(key, "auth_"), strings.HasSuffix(key, "_auth"),
+			key == "key", key == "pwd", key == "pass", key == "sig", key == "jwt", key == "code":
+			return true
+		}
+		for _, v := range vs {
+			if len(tools.SecretSpans(k+"="+v)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // isFullSHA reports whether ref is a whole commit id.
 func isFullSHA(ref string) bool { return len(ref) == 40 && reHex.MatchString(ref) }
@@ -260,6 +297,12 @@ func parseGitSpec(s, typed string, github bool) (Link, error) {
 	if strings.Contains(u, "@") && strings.HasPrefix(strings.ToLower(u), "https://") && strings.Contains(strings.SplitN(u[8:], "/", 2)[0], "@") {
 		return Link{}, errCredentials()
 	}
+	if pu, err := url.Parse(u); err == nil && secretQuery(pu) {
+		return Link{}, errCredentials()
+	}
+	if i := strings.IndexByte(u, '?'); i >= 0 {
+		u = u[:i] // a repository's address has no query
+	}
 	u = strings.TrimSuffix(strings.TrimSuffix(u, "/"), ".git")
 	if github {
 		parts := strings.Split(strings.TrimPrefix(u, "https://github.com/"), "/")
@@ -303,7 +346,7 @@ func parseHTTPS(s string) (Link, error) {
 	if err != nil || u.Host == "" {
 		return Link{}, errUnknown(s)
 	}
-	if u.User != nil {
+	if u.User != nil || secretQuery(u) {
 		return Link{}, errCredentials()
 	}
 	host := strings.ToLower(u.Hostname())

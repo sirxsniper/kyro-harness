@@ -512,7 +512,7 @@ func skillList(s *config.Settings, root string, details bool) error {
 			if p.Imported() {
 				state := "programs on"
 				if p.ProgramsOff {
-					state = "programs off: kyro skill programs on " + p.Name
+					state = "programs off: kyro skill programs on " + p.Bundle()
 				}
 				if !p.RunsPrograms() {
 					state = "instructions only"

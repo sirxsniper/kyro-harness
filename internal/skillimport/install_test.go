@@ -435,10 +435,14 @@ func TestDshIndex(t *testing.T) {
 	env := newEnv(t)
 	repo := gitRepo(t, map[string]string{"packages/reviewer/package.json": `{"name":"dsh-reviewer","dsh":{"bundle":{"patch":"./p.yml"}}}`, "packages/reviewer/skills/review/SKILL.md": "---\nname: review\ndescription: Reviews.\nwhenToUse: on review requests\n---\nx\n"})
 	commit := run(t, repo, "rev-parse", "HEAD")
+	// An index on the internet names repositories on the internet: this one
+	// is https://example.test/team/reviewer.git, which git's insteadOf points
+	// at the folder here for the test.
+	remote := gitInsteadOf(t, repo, "https://example.test/team/reviewer.git")
 	index := map[string]any{"format": 1, "title": "Team", "plugins": []any{
 		map[string]any{"name": "dsh-reviewer", "description": "Reviews code", "versions": []any{
 			map[string]any{"version": "0.1.0", "publishTimestamp": 1, "source": map[string]any{"type": "git", "url": "https://example.invalid/old.git", "commit": strings.Repeat("0", 40)}},
-			map[string]any{"version": "0.2.0", "publishTimestamp": 2, "source": map[string]any{"type": "git", "url": repo, "commit": commit, "path": "packages/reviewer"}},
+			map[string]any{"version": "0.2.0", "publishTimestamp": 2, "source": map[string]any{"type": "git", "url": remote, "commit": commit, "path": "packages/reviewer"}},
 		}},
 		map[string]any{"name": "dsh-lan", "description": "LAN search", "versions": []any{map[string]any{"version": "1.0.0", "source": map[string]any{"type": "npm"}}}},
 	}}
@@ -456,9 +460,20 @@ func TestDshIndex(t *testing.T) {
 		t.Fatalf("pick list: %s", a.details[0])
 	}
 	rec, _ := ReadRecord(res.Dir)
-	if rec.Commit != commit || rec.Path != "packages/reviewer" || rec.Format != "dsh-bundle" {
+	if rec.Commit != commit || rec.Path != "packages/reviewer" || rec.Format != "dsh-bundle" || rec.Source != remote {
 		t.Fatalf("record: %+v", rec)
 	}
+}
+
+// gitInsteadOf makes git fetch an https address from a folder here (the
+// test's own git settings, as a user's insteadOf would), so a list on the
+// internet can name it; it returns the address.
+func gitInsteadOf(t *testing.T, repo, address string) string {
+	t.Helper()
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	write(t, global, "[url \""+filepath.ToSlash(repo)+"\"]\n\tinsteadOf = "+address+"\n[protocol \"file\"]\n\tallow = always\n[uploadpack]\n\tallowFilter = true\n\tallowAnySHA1InWant = true\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	return address
 }
 
 // Only https: an http link is refused before anything is fetched, and an

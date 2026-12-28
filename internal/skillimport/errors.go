@@ -77,6 +77,16 @@ func errNoCommit(short, x string) *Error {
 	return fail("E9", "There is no commit %s in %s. Give the full 40-character commit, a branch or a tag.", short, x)
 }
 
+// errBadRef: a ref git must never be given (an option, odd characters).
+func errBadRef(ref, x string) *Error {
+	return fail("E9", "There is no branch, tag or commit %q in %s. Give the full 40-character commit, a branch or a tag.", cutLine(ref, 80), x)
+}
+
+// errFileTooBig: one file past the 20 MB a file may have.
+func errFileTooBig(x, file string) *Error {
+	return fail("E7", "%s has a file of more than 20 MB (%s); Kyro imports files of at most 20 MB.", x, file)
+}
+
 func errNoSkills(x string) *Error {
 	return fail("E10", "No skills or plugin found at %s. Kyro looked for SKILL.md, skills/<name>/SKILL.md, .claude-plugin/plugin.json or marketplace.json, a Kyro plugin.json, a pi package (package.json with \"pi\"), and DeepSeek Harness skill folders.", x)
 }

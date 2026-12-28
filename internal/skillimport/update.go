@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 )
 
@@ -75,6 +77,7 @@ type pending struct {
 	edits    []string // files changed here since it was installed
 	hooks    []string // hook and server changes
 	programs bool     // what runs changed: its programs go off again
+	wasOn    bool     // its programs are on now
 	from, to string
 }
 
@@ -226,7 +229,7 @@ func (e *Engine) candidate(ctx context.Context, in Installed, ref string) (*pend
 		return nil, err
 	}
 	plan := &Plan{Link: l, stages: []*stage{st}}
-	lay, err := Detect(st.root(), st.names())
+	lay, err := detectAt(st.root(), st.names(), shown(rec.Source))
 	if err != nil {
 		plan.cleanup()
 		return nil, err
@@ -309,6 +312,7 @@ func (e *Engine) candidate(ctx context.Context, in Installed, ref string) (*pend
 	nm, _ := ext.ReadPlugin(tmp)
 	hookDiff := diffLines(HookLines(old.Hooks), HookLines(nm.Hooks))
 	serverDiff := diffLines(serverLines(old.MCPServers), serverLines(nm.MCPServers))
+	runs, runLines := runsChanged(old.Manifest, nm.Manifest, changes)
 	descDiff := old.Description != nm.Description && nm.Description != ""
 	os.RemoveAll(tmp)
 	if len(changes) == 0 && len(hookDiff) == 0 && len(serverDiff) == 0 && !descDiff {
@@ -329,11 +333,75 @@ func (e *Engine) candidate(ctx context.Context, in Installed, ref string) (*pend
 	}
 	p := &pending{in: in, plan: plan, b: b, changes: changes, edits: edits, from: shortOr(rec.Commit), to: shortOr(st.commit)}
 	p.hooks = append(hookDiff, serverDiff...)
-	p.programs = len(p.hooks) > 0
+	if len(p.hooks) == 0 {
+		p.hooks = runLines
+	}
+	p.programs = runs
+	p.wasOn = e.o.Settings != nil && e.o.Settings.ProgramsOn(in.Name)
 	if descDiff {
 		p.hooks = append(p.hooks, "description: "+cutLine(nm.Description, 160))
 	}
 	return p, nil
+}
+
+// runsChanged reports whether what an import's hooks and MCP servers run
+// differs between two versions: the hooks or the servers themselves (every
+// setting, not only the command lines), or any file of the bundle that is
+// not documentation (a hook's script, a server's code behind the same
+// command). lines say what, when the command lines are the same.
+func runsChanged(old, next ext.Manifest, changes []FileChange) (bool, []string) {
+	if old.Hooks.Count() == 0 && len(old.MCPServers) == 0 && next.Hooks.Count() == 0 && len(next.MCPServers) == 0 {
+		return false, nil
+	}
+	same := func(a, b any) bool {
+		x, _ := json.Marshal(a)
+		y, _ := json.Marshal(b)
+		return string(x) == string(y)
+	}
+	servers := func(m map[string]config.MCPServer) map[string]config.MCPServer {
+		out := map[string]config.MCPServer{}
+		for k, s := range m {
+			s.Enabled = nil // on or off is the user's, not the version's
+			out[k] = s
+		}
+		return out
+	}
+	var lines []string
+	if !same(old.Hooks, next.Hooks) {
+		lines = append(lines, "its hooks' settings changed")
+	}
+	if !same(servers(old.MCPServers), servers(next.MCPServers)) {
+		lines = append(lines, "its MCP servers' settings changed")
+	}
+	var files []string
+	for _, ch := range changes {
+		if !docFile(ch.Path) {
+			files = append(files, ch.Path)
+		}
+	}
+	if len(files) > 0 {
+		if len(files) > 8 {
+			files = append(files[:8:8], fmt.Sprintf("and %d more", len(files)-8))
+		}
+		lines = append(lines, "files its hooks or servers may run changed: "+strings.Join(files, ", "))
+	}
+	return len(lines) > 0, lines
+}
+
+// docFile reports a file that is read, never run: Markdown, plain text, a
+// licence or a readme.
+func docFile(rel string) bool {
+	base := strings.ToUpper(path.Base(rel))
+	switch strings.ToLower(path.Ext(rel)) {
+	case ".md", ".markdown", ".txt", ".rst":
+		return true
+	}
+	for _, p := range []string{"LICENSE", "LICENCE", "COPYING", "README", "NOTICE", "CHANGELOG"} {
+		if strings.HasPrefix(base, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func shortOr(c string) string {
@@ -387,7 +455,7 @@ func (p *pending) describe() string {
 	for _, l := range p.hooks {
 		fmt.Fprintf(&b, "    %s\n", l)
 	}
-	if p.programs {
+	if p.programs && p.wasOn {
 		b.WriteString("    What runs changed: its hooks and MCP servers are off again until you turn them on.\n")
 	}
 	if len(p.edits) > 0 {
@@ -446,7 +514,7 @@ func (e *Engine) writeInto(b *bundle, dir string, _ bool) error {
 		}
 	}
 	os.MkdirAll(dir, 0o755)
-	if b.kind != "kyro-plugin" {
+	if b.kind != "kyro-plugin" || !b.native {
 		return writeManifest(dir, b, e.o.Settings != nil && e.o.Settings.ProgramsOn(b.name))
 	}
 	return nil
@@ -477,7 +545,7 @@ func recordLink(rec Record) (Link, error) {
 // plugin_programs_on.
 func (e *Engine) Remove(name string, project bool, root string, a Asker) error {
 	if a == nil {
-		a = YesAsker{}
+		a = nobody{}
 	}
 	in, ok := e.find(name, project, root)
 	skillOnly := ""
@@ -608,7 +676,7 @@ func removeAllRetry(dir string) error {
 func (e *Engine) Rollback(name string, project bool, root string, a Asker) error {
 	bundle := name
 	if a == nil {
-		a = YesAsker{}
+		a = nobody{}
 	}
 	dir := e.pluginsDir(project, root)
 	cur := filepath.Join(dir, bundle)
@@ -623,7 +691,33 @@ func (e *Engine) Rollback(name string, project bool, root string, a Asker) error
 	if r, ok := ReadRecord(prev); ok {
 		to = shortOr(r.Commit)
 	}
-	ok, err := a.Confirm("Go back to the version of "+bundle+" before its last update?", from+" → "+to, "Go back", "No")
+	// What going back changes, as an update shows it; what runs changing
+	// turns the programs off again.
+	var detail strings.Builder
+	detail.WriteString(from + " → " + to + "\n")
+	changes := diffHashes(contentHashes(cur), contentHashes(prev))
+	for i, ch := range changes {
+		if i == 15 {
+			fmt.Fprintf(&detail, "    and %d more files\n", len(changes)-i)
+			break
+		}
+		fmt.Fprintf(&detail, "    %-8s %s\n", ch.Kind, ch.Path)
+	}
+	now, _ := ext.ReadPlugin(cur)
+	back, _ := ext.ReadPlugin(prev)
+	lines := append(diffLines(HookLines(now.Hooks), HookLines(back.Hooks)), diffLines(serverLines(now.MCPServers), serverLines(back.MCPServers))...)
+	runs, runLines := runsChanged(now.Manifest, back.Manifest, changes)
+	if len(lines) == 0 {
+		lines = runLines
+	}
+	for _, l := range lines {
+		fmt.Fprintf(&detail, "    %s\n", l)
+	}
+	on := e.o.Settings != nil && e.o.Settings.ProgramsOn(bundle)
+	if runs && on {
+		detail.WriteString("    What runs changed: its hooks and MCP servers are off again until you turn them on.\n")
+	}
+	ok, err := a.Confirm("Go back to the version of "+bundle+" before its last update?", detail.String(), "Go back", "No")
 	switch {
 	case errors.Is(err, ErrNoOneToAsk):
 		return errHeadless("rollback " + bundle)
@@ -643,6 +737,18 @@ func (e *Engine) Rollback(name string, project bool, root string, a Asker) error
 	}
 	if _, err := os.Stat(swap); err == nil {
 		os.Rename(swap, prev)
+	}
+	// Its servers as its programs now are: off when what runs changed.
+	if runs && on {
+		on = false
+		if e.o.Settings.SetProgramsOn(bundle, false) {
+			if err := e.o.Settings.Save(); err != nil {
+				return err
+			}
+		}
+	}
+	if back.Imported() && len(back.MCPServers) > 0 {
+		return setServersEnabled(cur, on)
 	}
 	return nil
 }
@@ -670,7 +776,7 @@ func (e *Engine) SetPrograms(name string, on bool, a Asker) error {
 	}
 	if on {
 		if a == nil {
-			a = YesAsker{}
+			a = nobody{}
 		}
 		var b strings.Builder
 		for _, l := range HookLines(p.Hooks) {
@@ -691,7 +797,7 @@ func (e *Engine) SetPrograms(name string, on bool, a Asker) error {
 	if err := setServersEnabled(in.Dir, on); err != nil {
 		return err
 	}
-	if s.SetProgramsOn(p.Name, on) {
+	if s.SetProgramsOn(in.Name, on) {
 		return s.Save()
 	}
 	return nil

@@ -154,7 +154,7 @@ func convertAgent(root string, f Found) converted {
 			notes = append(notes, k+" dropped")
 		}
 	}
-	desc := cutLine(f.Description, 500)
+	desc := cutLine(ext.PromptLine(f.Description), 500)
 	if desc == "" {
 		desc = "An agent imported with " + f.Name
 	}

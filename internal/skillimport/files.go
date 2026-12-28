@@ -311,6 +311,25 @@ func inside(rel string) bool {
 	return true
 }
 
+// plainPart reports whether one part of a path is kept as written: "" and
+// "." (a/./b, a//b) are, ".." is not, nor one ending in a dot or a space
+// (Windows drops those, so "..." or ".. " would name the folder above),
+// nor one with <>:"|?*, a backslash or a control character.
+func plainPart(part string) bool {
+	switch {
+	case part == "" || part == ".":
+		return true
+	case part == "..", strings.HasSuffix(part, "."), strings.HasSuffix(part, " "):
+		return false
+	}
+	for _, r := range part {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(`<>:"|?*\`, r) {
+			return false
+		}
+	}
+	return true
+}
+
 // reservedName reports a name Windows keeps for itself (CON, NUL, COM1…).
 func reservedName(name string) bool {
 	base := strings.ToUpper(strings.TrimSpace(name))

@@ -31,7 +31,7 @@ kyro skill remove pdf
 
 `kyro skill add` takes:
 
-- GitHub, GitLab and Codeberg repositories, their `tree/<ref>/<folder>`, `blob/…/SKILL.md` and raw links, `owner/repo`, `owner/repo@ref`, pi's `git:github.com/o/r@ref` and DeepSeek Harness's `github:o/r#<commit>` forms; any `https://…/x.git`, Azure DevOps `_git` links and gists. `git@github.com:o/r.git` is read as its https address: Kyro fetches over https only, never with a password or token in the link (git uses the sign-in it has saved; Kyro never asks for one or opens a sign-in window).
+- GitHub, GitLab and Codeberg repositories, their `tree/<ref>/<folder>`, `blob/…/SKILL.md` and raw links, `owner/repo`, `owner/repo@ref`, pi's `git:github.com/o/r@ref` and DeepSeek Harness's `github:o/r#<commit>` forms; any `https://…/x.git`, Azure DevOps `_git` links and gists. `git@github.com:o/r.git` is read as its https address: Kyro fetches over https only, never with a password or token in the link, before the host or in its `?query` (git uses the sign-in it has saved; Kyro never asks for one or opens a sign-in window).
 - `https://skills.sh/<owner>/<repo>/<skill>`.
 - `.zip`, `.skill` and `.tgz` files and links.
 - `npm:<package>[@version]`, an npmjs.com or pi.dev package page.
@@ -52,7 +52,7 @@ What it finds is shown before anything is written: each skill with its descripti
 | `--with-programs` | Turn its hooks and MCP servers on, after you saw them. |
 | `-y`, `--yes` | Do not ask. |
 
-Git fetches only what is needed: the trees of one commit, then the manifests and every `SKILL.md` to list the skills, then only the folders you picked; a skill from a 500 MB repository costs a few MB. No git hook, submodule, link or line-ending change ever applies, and nothing in an import runs when it is installed (no `npm install`, no scripts, no `` !`command` `` lines, no hooks, no MCP servers). Files that hold keys (`.env`, `*.pem`, `id_rsa`, `auth.json`, `.npmrc`, text with a key in it) are left out and named; Markdown that shows an example key is kept and named. An import stops past 100 MB, 5000 files or 3 minutes.
+Git fetches only what is needed: the trees of one commit, then the manifests and every `SKILL.md` to list the skills, then only the folders you picked; a skill from a 500 MB repository costs a few MB. No git hook, submodule, link or line-ending change ever applies, and nothing in an import runs when it is installed (no `npm install`, no scripts, no `` !`command` `` lines, no hooks, no MCP servers). Files that hold keys (`.env`, `*.pem`, `id_rsa`, `auth.json`, `.npmrc`, text with a key in it) are left out and named; Markdown that shows an example key is kept and named. An import stops past 100 MB, 5000 files, a file of more than 20 MB, or 3 minutes. A marketplace or index on the internet can name only sources on the internet (https), and its commits and refs are plain refs, never git options.
 
 When the model installs one in a chat, a link you typed is installed after one question (none in Bypass for a single skill with no hooks or servers); a link the model found itself is always asked about, Bypass too, and the question says so. Subagents and read-only turns never install.
 
@@ -90,7 +90,7 @@ kyro skill programs on hookify     # shows each command, then asks
 kyro skill programs off hookify
 ```
 
-(`plugin_programs_on` in your settings). A Claude Code plugin's hooks run with Claude's input on stdin (`hook_event_name`, `tool_name`, `tool_input`…), `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PROJECT_DIR`, and their JSON answer is read (`"decision": "block"` blocks a call). What an import's `session_start` hook prints goes on the conversation's first message, never into the system prompt. An update that changes the hooks or servers turns them off again.
+(`plugin_programs_on` in your settings). A Claude Code plugin's hooks run with Claude's input on stdin (`hook_event_name`, `tool_name`, `tool_input`…), `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PROJECT_DIR`, and their JSON answer is read (`"decision": "block"` blocks a call). What an import's `session_start` hook prints goes on the conversation's first message, never into the system prompt. An update that changes what they run turns them off again: the hooks or servers themselves, or any file of the bundle that is not documentation (a hook's script, a server's code behind the same command). Going back with `kyro skill rollback` does the same.
 
 ## On and off
 

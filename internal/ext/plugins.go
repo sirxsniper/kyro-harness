@@ -93,6 +93,20 @@ type ImportInfo struct {
 // programs are off until the user turns them on.
 func (p Plugin) Imported() bool { return p.Import.Format != "" }
 
+// PromptLine is a description made one plain line for the system prompt,
+// chat-template texts (<|im_start|>, [INST] …) taken out as they are from a
+// skill's: what a custom agent's description gets too.
+func PromptLine(s string) string { return promptLine(s) }
+
+// Bundle is the name an import is known by (its folder's): what
+// plugin_programs_on and kyro skill programs name.
+func (p Plugin) Bundle() string {
+	if p.Dir == "" {
+		return p.Name
+	}
+	return filepath.Base(p.Dir)
+}
+
 // readImport reads an installed plugin's record.
 func readImport(dir string) ImportInfo {
 	var r ImportInfo
@@ -444,7 +458,7 @@ func (ps *Plugins) LoadWith(o LoadOptions) {
 	list := findPlugins(o.Shared, o.UserDir, o.ProjectDir, o.Disabled)
 	for i := range list {
 		if list[i].Imported() && list[i].RunsPrograms() {
-			list[i].ProgramsOff = o.ProgramsOn == nil || !o.ProgramsOn(list[i].Name)
+			list[i].ProgramsOff = o.ProgramsOn == nil || !o.ProgramsOn(list[i].Bundle())
 		}
 	}
 	ps.mu.Lock()
