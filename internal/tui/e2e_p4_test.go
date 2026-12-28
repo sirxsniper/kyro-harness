@@ -621,6 +621,20 @@ func TestE2ESkillsToggle(t *testing.T) {
 	mark := e.model.count()
 	e.send("hello", nil)
 	start := e.model.since(mark)[0].start
+	// /settings: the Skills row counts them, with the folders and the
+	// Memory group beside it.
+	e.slash("/settings")
+	e.view(func(m *model) {
+		for i, it := range m.pick.items {
+			if it.Label == "Skills" {
+				m.pick.sel = i // the rows around it in view
+			}
+		}
+	})
+	if v := e.shot("b0-settings"); !strings.Contains(v, "on · 0 off · turn on or off, add from a link") || !strings.Contains(v, "MEMORY") {
+		t.Fatalf("/settings:\n%s", v)
+	}
+	e.keyName("esc")
 	e.slash("/skills")
 	e.pickLabel("● release")
 	e.shot("b1-skills-release-off")
@@ -869,5 +883,50 @@ func TestE2EMemoryBetweenChats(t *testing.T) {
 	e.keyName("esc")
 	if !e.s.MemoryOn() {
 		t.Fatal("not on again")
+	}
+}
+
+// (a') A collection added from the screen: the which-question, then the
+// pick list where space ticks a row; only what is ticked is installed.
+func TestE2EAddCollectionPickList(t *testing.T) {
+	e := newE2E(t)
+	src := t.TempDir()
+	for _, n := range []string{"docx", "pptx", "xlsx"} {
+		writeTestFile(t, filepath.Join(src, "skills", n, "SKILL.md"), "---\nname: "+n+"\ndescription: Make and edit "+n+" files.\n---\nUse the "+n+" library.\n")
+	}
+	e.slash("/skills")
+	e.pickLabel("+ Add from a link")
+	e.shot("e1-add-from-a-link-field")
+	e.typeLine(src)
+	e.wait("the which-question", func(m *model) bool {
+		return m.pick != nil && strings.Contains(m.pick.title, "space or enter ticks one")
+	}, func(q tools.Question) string {
+		e.shot("e2-which-question")
+		return "Choose"
+	})
+	e.shot("e3-pick-list")
+	e.view(func(m *model) {
+		for i, it := range m.pick.items {
+			if it.Label == "[ ] pptx" {
+				m.pick.sel = i
+			}
+		}
+	})
+	e.keyName("space")
+	e.shot("e4-pick-list-ticked")
+	e.view(func(m *model) { m.pick.sel = 0 })
+	e.keyName("enter")
+	e.wait("the install", func(m *model) bool { return !m.skillBusy }, func(tools.Question) string { return "Install" })
+	e.shot("e5-installed-ticked")
+	var got []string
+	entries, _ := os.ReadDir(config.PluginsDir())
+	for _, en := range entries {
+		skills, _ := os.ReadDir(filepath.Join(config.PluginsDir(), en.Name(), "skills"))
+		for _, sk := range skills {
+			got = append(got, sk.Name())
+		}
+	}
+	if strings.Join(got, ",") != "pptx" {
+		t.Fatalf("installed %v; said:\n%s", got, e.said())
 	}
 }
