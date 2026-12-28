@@ -4,6 +4,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/session"
 )
 
 // A saved conversation's exchanges, for the sessions view: what the user
@@ -32,5 +36,39 @@ func TestTurns(t *testing.T) {
 	}
 	if _, err := Do(Request{Op: "turns", Path: folder + "/x.jsonl"}); err == nil {
 		t.Fatal("a log outside the sessions folder was read")
+	}
+}
+
+// A saved conversation's turns list what their calls made (the log's media
+// events, by call id); those of calls no longer in the messages are the
+// first turn's.
+func TestTurnsListWhatTheCallsMade(t *testing.T) {
+	desktopHomes(t)
+	folder := t.TempDir()
+	dir := config.Path("sessions", config.ProjectSlug(folder))
+	l, err := session.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Event("media", map[string]any{"id": "gone", "tool": "make_picture", "items": []any{map[string]any{"kind": "image", "mime": "image/png", "path": `C:\m\early.png`, "sha256": "aa"}}})
+	l.Message(provider.Message{Role: "user", Content: "draw a fox"})
+	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "c1", Type: "function", Function: provider.FuncCall{Name: "make_picture", Arguments: "{}"}}}})
+	l.Event("media", map[string]any{"id": "c1", "tool": "make_picture", "items": []any{map[string]any{"kind": "image", "mime": "image/png", "path": `C:\m\fox.png`, "sha256": "bb"}}})
+	l.Message(provider.Message{Role: "tool", ToolCallID: "c1", Content: "made"})
+	l.Message(provider.Message{Role: "user", Content: "a song"})
+	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "c2", Type: "function", Function: provider.FuncCall{Name: "make_song", Arguments: "{}"}}}})
+	l.Event("media", map[string]any{"id": "c2", "tool": "make_song", "items": []any{map[string]any{"kind": "audio", "mime": "audio/mpeg", "path": `C:\m\song.mp3`, "sha256": "cc", "seconds": 120, "title": "Fox Steps"}}})
+	l.Message(provider.Message{Role: "tool", ToolCallID: "c2", Content: "made"})
+	l.Close()
+	got, err := Do(Request{Op: "turns", Path: l.Path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns := got.([]Turn)
+	if len(turns) != 2 || len(turns[0].Media) != 2 || turns[0].Media[0].Name != "early.png" || turns[0].Media[1].Path != `C:\m\fox.png` || turns[0].Media[1].Kind != "picture" {
+		t.Fatalf("turns %+v", turns)
+	}
+	if s := turns[1].Media; len(s) != 1 || s[0].Kind != "song" || s[0].Title != "Fox Steps" || s[0].Seconds != 120 || s[0].Name != "song.mp3" {
+		t.Fatalf("the song turn %+v", s)
 	}
 }

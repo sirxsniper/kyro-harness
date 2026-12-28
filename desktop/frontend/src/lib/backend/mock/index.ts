@@ -121,6 +121,9 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     async pickSave(req) {
       return "D:\\Projects\\" + (req.filename || "export.md");
     },
+    async saveBlob(req) {
+      return "C:\\Users\\you\\Music\\" + req.name;
+    },
     async clipboardWrite(text) {
       try {
         await navigator.clipboard.writeText(text);
@@ -185,9 +188,20 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     async conversationTurns(path) {
       const c = projects.flatMap((p) => p.recent).find((x) => x.path === path);
       if (!c) throw new Error("that is not a saved conversation of this app's");
+      const media = "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop\\media\\kyro-console\\";
       return [
         { index: 0, user: c.title, replies: ["I'll start with the settings page: the form reads its colours from fixed values."], tools: 4 },
-        { index: 1, user: "Keep the toggle's choice when the page reloads", replies: ["Done: the choice is saved on the member's profile, and the page reads it before it draws."], tools: 6 },
+        {
+          index: 1,
+          user: "Keep the toggle's choice when the page reloads",
+          replies: ["Done: the choice is saved on the member's profile, and the page reads it before it draws."],
+          tools: 6,
+          // what its Kyro Cloud calls made (the sessions view lists them with Open and Show in folder)
+          media: [
+            { kind: "picture", path: media + "2026-12-26-010500-toggle-icon.png", name: "2026-12-26-010500-toggle-icon.png", title: "A toggle icon" },
+            { kind: "song", path: media + "2026-12-26-011000-night-mode.mp3", name: "2026-12-26-011000-night-mode.mp3", title: "Night Mode", seconds: 119.6 },
+          ],
+        },
         { index: 2, user: "Run the tests again", replies: ["npm test: 18 passed."], tools: 1 },
       ];
     },

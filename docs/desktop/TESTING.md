@@ -282,8 +282,71 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   phone-wide page has no sideways scroll. Skipped without `KD_CONSOLE_DIR`
   (`KD_CONSOLE_PYTHON` names the Python, `KD_RC_SHOTS` a folder for the
   screenshots of both sides).
+- `specs/cloud/app-cloud.spec.ts`, Kyro Cloud in the real window against a
+  real Kyro console on this computer (`lib/console.ts` with `fakeCloud`:
+  the console of `KD_CONSOLE_DIR` with its `tests/fake_cloud.py` in place of
+  the service, a throwaway key) and the fake model server for a local
+  model: (1) the Kyro Cloud card's Sign in: the device code, approved by
+  the test member on the console's stdin (`approveCode`, no browser), then
+  Show folder before any file was made (Kyro makes the folder; the file
+  manager's call is caught, no Explorer opens); (2) the model
+  flyout lists Sparky under "Kyro Cloud", picked; (3-4) Sparky's
+  make_picture reaches the fake service and the picture shows in its row
+  (decoded, at least 256 px, `/kd/blob/<sha>`), in the Pictures tab and in
+  the viewer; (4b) a picture attached (Attach › Picture…) and changed: the
+  edit reaches the service with the picture and the new one shows; (4c) an
+  animation: its still with "▶ moving", the GIF in the viewer; (5) a song:
+  the player loads (about 2 s), plays muted, the lyrics unfold, and a
+  picture opened while it plays opens over the conversation: it plays on,
+  Esc leaves the place as it was; (5b)
+  seeking in WebView2 (`seekable.end(0) > 1`, a seek to 1.0 lands within
+  0.15 s: Range through the window's file server); (10) remote control on,
+  then another song: the console holds the pictures and no song or GIF;
+  (6) the window reloaded: the picture and the song again; (7) quit,
+  started again and the conversation reopened: the history shows the
+  pictures and the player, a history thumbnail opens the viewer over it
+  (the GIF plays, its turn, never "earlier"; Esc leaves the place), the
+  Pictures tab lists the three made pictures again, each with its turn;
+  (7b) the blob cache deleted: both play again (copied from the
+  files by their SHA-256), the song file changed: "The song file is no
+  longer at …"; (9) the member switched off (`setCloud`): a local model's
+  make_picture says so in its row and reaches nothing, the picker loses the
+  group, the Settings card says the console's line; a phone-narrow window
+  with no sideways scroll; (8) signed out in another home: no group, the
+  card says to sign in, no make_picture offered; the fake service's key in
+  none of the console's logs, rows or audit. Skipped without
+  `KD_CONSOLE_DIR`; screenshots (`kd-cloud-*.png`, light and dark) go to
+  `KD_CLOUD_SHOTS`.
 - `specs/smoke/mock-smoke.spec.ts`: the frontend loads on its mock backend
   in Edge without an error.
+- `specs/cloud/mock-cloud.spec.ts`, Kyro Cloud against the mock in Edge
+  (dark and light): the mock's cloud scenarios with their files served by
+  `page.route("**/kd/blob/**")` (the PNG and GIF fixtures of
+  `e2e/fixtures`, a WAV made in `cloud-lib.ts`: the mock has no blob route,
+  and data: or blob: sound is blocked by the page's rules): the picture
+  decoded, the animation's still with its badge and its GIF in the viewer
+  over the conversation (not the Pictures view in its place: a song playing
+  under it plays on, the conversation is not drawn again and keeps its
+  place), the song loaded unplayed, played muted and seeked, the lyrics,
+  Save a copy… with the picture's, the song's and the GIF's SHA-256, a
+  reopened history with earlier media, a song gone, a song in view loaded
+  unplayed (its player reads the file's head once in view), a style that
+  says a tag twice (one tag each, no page error), an older song (Open
+  file), one the window cannot play ("Kyro Desktop cannot play this
+  file."), the history's pictures in the viewer (one the Pictures tab
+  lists among its pictures, one it does not on its own, "3d ago", never
+  "just now"), the Settings card in all eight states of `desktop.cloud`
+  (the servers list the Kyro console and OpenAI), its Sign in through the
+  console's code box (then Kyro Cloud on) and Show folder
+  (`desktop.cloud_folder`, then the file manager), the model picker's
+  "Kyro Cloud" group with Sparky while on and none while off, a
+  phone-narrow window with no sideways scroll in the page or the
+  conversation's scroller and every song tag inside its card (a long style
+  shortens with …), and the sessions view's media lines of a saved
+  conversation (a song of 119.6 s says 2:00) with Open and Show in folder.
+- `specs/cloud/mock-live-signout.spec.ts` (no page): the live Kyro Cloud
+  spec signs the device out in a `finally` around its steps, so a failed
+  step never leaves the owner's approved device signed in on the console.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
 
 ### Adding specs
@@ -306,6 +369,26 @@ test("a permission card", async ({ launch }) => {
 });
 ```
 
+### Kyro Cloud's console commands (`lib/console_up.py`)
+
+The local console reads its stdin line by line (EOF ends it) and answers
+each command with one line, `ok …` or `error …`: `approve <account>
+<user_code>`, `cloud <account> on|off`, `cloud all on|off`, `requests` (the
+cloud rows by api), `leaks` (the fake service's key in the console's logs,
+rows and audit: a count), `blobs` (the files remote control uploaded),
+`fake` and `fake reset` (what reached the fake service). `KD_FAKE_CLOUD=1`
+starts the checkout's `tests/fake_cloud.py` with a throwaway key, its
+pictures drawn as a sunset (the sky moves on with each one) and its
+animation the fixtures' GIF; `KD_CLOUD_URL` / `KD_CLOUD_KEY_FILE` (the real
+service) are taken only with `KD_CLOUD_KEY_OK=1`. `lib/console.ts` has them
+as `ask`, `approveCode`, `setCloud`, `cloudRows`, `keyLeaks`,
+`remoteBlobs`, `fakeRequests`, `fakeReset`. Kyro Code's own end to end
+(`cmd/kyro/cloud_e2e_test.go`, tag `e2e`) runs the same console:
+
+```
+KD_CONSOLE_DIR=<kyro-console checkout> go test -tags e2e -run TestCloudE2E -timeout 30m ./cmd/kyro/ -v
+```
+
 ## Resources (`desktop/scripts/measure.ps1`)
 
 Builds the production app (or `-SkipBuild`/`-AppDir`), then measures with the
@@ -324,11 +407,28 @@ sample's detail) goes to `-Json` (default `%TEMP%\kd-measure-<time>.json`).
 5. Two more sessions in two more projects: how long each takes to be ready
    after `OpenSession`, and the private memory each adds.
 6. `idleSessionMinutes` set to 1: whether the unseen idle sessions end.
+6b. With `-Media` (`KD_MEASURE_MEDIA=1`), last, in a home of its own: idle
+   with the window in front and a conversation open that holds what Kyro
+   Cloud makes. A turn of the session's own is written to its log, the app
+   quits, the log gets a picture, an animation (GIF and still) and two
+   90 s songs (WAV, about 2.9 MB each) as `media` events with their files
+   in the home's media folder, and the app is started again on it (reopened
+   at start, else `OpenSession` with its path, else chosen in the sessions
+   rail). It is measured once the core has copied the files into the
+   window's cache: idle CPU (< 0.5 % of a core), private memory in all
+   (<= 320 MB), of the core (<= 80 MB) and of WebView2 (<= 200 MB), with a
+   note of the pictures and players shown and the animations running.
+   Nothing should move (the animation is its still; the GIF plays only in
+   the viewer) or grow (a song is a file-backed blob, never held in memory;
+   a reopened conversation's players, `preload="none"`, read their file
+   only when played).
 7. Sizes: both programs, the installer and portable exe (`-PackageDir`),
    the frontend's gzip size.
 
 `-Quick` samples 10 s instead of 60 and skips step 6 (about 1 minute in
-all); `-IdleSeconds n` sets the samples' length.
+all, 2 with `-Media`); `-IdleSeconds n` sets the samples' length. The
+Kyro Cloud check of SPEC 7.3 is `pwsh desktop/scripts/measure.ps1 -Quick
+-Media`, its figures set beside an earlier run's with `-Baseline`.
 
 ## Packages (`desktop/scripts/package.ps1`)
 
@@ -447,6 +547,19 @@ it); timeouts are generous (a tool task may take minutes).
 | L9 | With `-Vision`: a PNG attached with the Attach button; the model says what is in it (a red disc); the request carried the picture to that model |
 | L10 | While a real reply streams: the app's CPU and private memory by process (window, core, WebView2), then idle after the turn; the model's tok/s (the app's and the proxy's); set against the budget in the notes (the resource probe is its gate); after the turn no endless animation runs and the CPU is near nothing |
 | L11 | A second session in a second project (Ctrl Shift O) opened while the first works: both finish; the rail switches between them, each with its own conversation |
+
+`specs/live/live-cloud.spec.ts` is Kyro Cloud live: the real window
+against production (`KD_LIVE_CONSOLE=https://kyro.skynest.uk`), a
+throwaway home signed in with a device code the owner approves (printed;
+the spec waits up to 10 minutes), Sparky picked, "Make a picture of a
+lighthouse at dusk." (at least 512 px wide) and "Make a 20 second
+instrumental song called Harbour Lights." (15-25 s, played and seeked),
+with the same checks as `app-cloud.spec.ts` (`specs/cloud/cloud-lib.ts`),
+then signed out, in a `finally`: whatever step failed, the device is
+signed out on the console too (a sign-out that fails says to remove the
+device on the console's devices page). It is skipped without `KD_LIVE_CONSOLE` and runs only by
+hand, announced (it takes the shared picture and song queue for a few
+minutes): `npx playwright test --project=live specs/live/live-cloud.spec.ts`.
 
 ## Live checklist (by hand, announced first: it loads models)
 

@@ -12,6 +12,7 @@ import type {
   Prefs,
   PrefsPatch,
   QuitResult,
+  SaveBlobRequest,
   UpdateInfo,
   UserTheme,
   WindowAction,
@@ -33,6 +34,8 @@ export interface Backend {
   pickFolder(req: PickRequest): Promise<string>;
   pickFiles(req: PickRequest): Promise<string[]>;
   pickSave(req: PickRequest): Promise<string>;
+  /** Save a copy…: asks where (the system's dialog) and copies the file from the blob cache by its SHA-256; "" when cancelled. */
+  saveBlob(req: SaveBlobRequest): Promise<string>;
   clipboardWrite(text: string): Promise<void>;
   /** Opens text in the user's editor; resolves with it as saved when the editor closes. */
   editText(text: string): Promise<string>;
@@ -117,6 +120,7 @@ export const goMethods: Record<Exclude<keyof Backend, "on">, string> = {
   pickFolder: "PickFolder",
   pickFiles: "PickFiles",
   pickSave: "PickSave",
+  saveBlob: "SaveBlob",
   clipboardWrite: "ClipboardWrite",
   editText: "EditText",
   update: "Update",

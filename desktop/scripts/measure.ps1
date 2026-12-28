@@ -25,6 +25,9 @@
 .EXAMPLE
   pwsh desktop\scripts\measure.ps1 -Quick -IdleSeconds 30 -AppDir C:\old\bin -Json old.json
   pwsh desktop\scripts\measure.ps1 -Quick -IdleSeconds 30 -Baseline old.json
+.EXAMPLE
+  pwsh desktop\scripts\measure.ps1 -Quick -Media
+  (also idle with a reopened conversation that holds a picture, an animation and two songs Kyro Cloud made)
 #>
 param(
   [switch]$Quick,
@@ -35,6 +38,8 @@ param(
   [string]$Json = "",
   [string]$Go = "",
   [string]$Baseline = "",
+  # Also idle with a conversation that holds a picture, an animation and two songs (Kyro Cloud's).
+  [switch]$Media,
   [switch]$Keep
 )
 $ErrorActionPreference = "Stop"
@@ -67,6 +72,7 @@ try {
   $env:KD_RUN_DIR = $run
   $env:KD_MEASURE_JSON = $Json
   if ($Quick) { $env:KD_MEASURE_QUICK = "1" }
+  if ($Media) { $env:KD_MEASURE_MEDIA = "1" }
   if ($IdleSeconds -gt 0) { $env:KD_MEASURE_IDLE = "$IdleSeconds" }
   if ($PackageDir) { $env:KD_PACKAGE_DIR = $PackageDir }
   if ($Baseline) { $env:KD_MEASURE_BASELINE = (Resolve-Path $Baseline).Path }
@@ -81,7 +87,7 @@ try {
     $failed = [bool]$LASTEXITCODE
   } finally { Pop-Location }
 } finally {
-  foreach ($v in "KD_APP_DIR", "KD_FAKEMODEL", "KD_RUN_DIR", "KD_MEASURE_JSON", "KD_MEASURE_QUICK", "KD_MEASURE_IDLE", "KD_PACKAGE_DIR", "KD_MEASURE_BASELINE") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+  foreach ($v in "KD_APP_DIR", "KD_FAKEMODEL", "KD_RUN_DIR", "KD_MEASURE_JSON", "KD_MEASURE_QUICK", "KD_MEASURE_MEDIA", "KD_MEASURE_IDLE", "KD_PACKAGE_DIR", "KD_MEASURE_BASELINE") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
   if ($failed -or $Keep) { Write-Host "kept: $run" }
   else {
     for ($i = 0; $i -lt 20 -and (Test-Path $run); $i++) {

@@ -7,13 +7,15 @@
   // documents, "Goal met" and answered prompts are the prompts area's
   // components (they know the engine's boxes).
   import { Button, Chip, Icon, Tile, duration, tokens, windowSize } from "../../lib/ui";
-  import type { Item, WorkflowFields } from "../../lib/contract";
+  import type { HistoryMedia, Item, WorkflowFields } from "../../lib/contract";
   import type { Session } from "../../lib/session/store.svelte";
   import { getApp } from "../shell/app.svelte";
   import { DocumentCard, GoalMetCard, NoticeLine, ResolvedPrompt } from "../prompts";
   import Markdown from "./Markdown.svelte";
+  import SongCard from "./SongCard.svelte";
+  import { historyPicture, madeParts } from "./media";
   import UserMessage from "./UserMessage.svelte";
-  import { guideText, shown, whole, isBlob } from "./text";
+  import { blobUrl, guideText, shown, whole, isBlob } from "./text";
   import BenchCard from "../panel/bench/BenchCard.svelte";
   import { parseBenchCard } from "../panel/lib/bench";
 
@@ -146,15 +148,23 @@
     <div class="quiet center">Kyro goes on from this summary</div>
   </div>
 {:else if item.kind === "history"}
-  {const turns = $derived((f.turns as { user: string; replies: string[]; tools: number }[]) ?? [])}
+  {const turns = $derived((f.turns as { user: string; replies: string[]; tools: number; media?: HistoryMedia[] }[]) ?? [])}
+  {const before = $derived((f.earlier_media as HistoryMedia[] | undefined) ?? [])}
   <div class="history" data-kind="history">
     <div class="divider"><span class="rule"></span><span>Reopened · {turns.length + Number(f.earlier ?? 0)} turns</span><span class="rule"></span></div>
     {#if Number(f.earlier ?? 0) > 0}<div class="quiet center">{f.earlier} earlier turn{Number(f.earlier) === 1 ? "" : "s"} not shown</div>{/if}
+    {#if before.length}
+      <div class="hturn" data-kind="earlier_media">
+        <div class="quiet">Earlier in this conversation</div>
+        {@render made(before)}
+      </div>
+    {/if}
     {#each turns as t, i (i)}
       <div class="hturn">
         <div class="huser">{t.user}</div>
         {#each t.replies as r, k (k)}<div class="hreply"><Tile size={16} /><span>{r}</span></div>{/each}
         {#if t.tools}<div class="quiet">{t.tools} tool call{t.tools === 1 ? "" : "s"}</div>{/if}
+        {#if t.media?.length}{@render made(t.media)}{/if}
       </div>
     {/each}
   </div>
@@ -208,7 +218,84 @@
   <div class="quiet">{String(f.text ?? f.title ?? "")}</div>
 {/if}
 
+{#snippet made(list: HistoryMedia[])}
+  <!-- What the turn's calls made (Kyro Cloud): pictures that open in the viewer over the conversation (an animation as its still), songs that play -->
+  {const parts = $derived(madeParts(list))}
+  {const pics = $derived(parts.pictures)}
+  {#if pics.length}
+    <div class={["hpics", app.prefs.pictureSize ?? "medium"]}>
+      {#each pics as x, k (x.picture!.blob + k)}
+        {#if app.prefs.pictures === false}
+          <button type="button" class="pic-line" onclick={() => app.openPicture(session.id, x.picture!.blob, historyPicture(x))}><Icon name="image" size={12} />{x.name}{x.moving ? " · moving" : ""}</button>
+        {:else}
+          <button type="button" class="hpic" aria-label="Open the picture {x.name}{x.moving ? ' (it moves)' : ''}" onclick={() => app.openPicture(session.id, x.picture!.blob, historyPicture(x))}>
+            <img src={blobUrl(x.picture!.blob)} alt={x.title || x.name} loading="lazy" decoding="async" />
+            {#if x.moving}<span class="badge" aria-hidden="true">▶ moving</span>{/if}
+          </button>
+        {/if}
+      {/each}
+    </div>
+  {/if}
+  {#each parts.rows as x, k (k)}
+    {#if x.kind === "song"}
+      <SongCard compact clip={x.clip} mime={x.mime} title={x.title} style={x.style} lyrics={x.lyrics} path={x.path} name={x.name} durationMs={x.duration_ms} missing={x.missing} notLoaded={x.not_loaded} />
+    {:else if x.missing}
+      <div class="quiet">The picture file is no longer at {x.path || x.name}.</div>
+    {:else if x.not_loaded}
+      <div class="quiet">Older picture: {#if x.path}<button type="button" class="linkish" onclick={() => app.openPath(x.path!, "default")}>{x.name}</button>{:else}{x.name}{/if}</div>
+    {/if}
+  {/each}
+{/snippet}
+
 <style>
+  .hpics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .hpic {
+    position: relative;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--surface-1);
+  }
+  .hpic img {
+    display: block;
+    max-height: 160px;
+    max-width: min(100%, 320px);
+    object-fit: contain;
+  }
+  .hpics.small .hpic img {
+    max-height: 100px;
+  }
+  .hpics.large .hpic img {
+    max-height: 260px;
+  }
+  .badge {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font: 600 11px/16px var(--font);
+    color: #fff;
+    background: rgba(0, 0, 0, 0.62);
+  }
+  .pic-line,
+  .linkish {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    padding: 0;
+    background: none;
+    font: 400 12.5px/20px var(--font);
+    color: var(--cyan-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
   .divider {
     display: flex;
     align-items: center;

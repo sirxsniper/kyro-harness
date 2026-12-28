@@ -80,7 +80,8 @@ export function installKeys(): () => void {
     if (e.defaultPrevented || e.isComposing) return;
     const name = keyName(e);
     if (name === "Escape") {
-      if (app.ui.output || app.dialogs.length || app.ui.palette || document.querySelector(":popover-open")) return;
+      // the picture viewer closes on its own Esc (its dialog's), and nothing else does
+      if (app.ui.output || app.ui.picture || app.dialogs.length || app.ui.palette || document.querySelector(":popover-open")) return;
       if (app.ui.help) {
         app.ui.help = false;
         e.preventDefault();

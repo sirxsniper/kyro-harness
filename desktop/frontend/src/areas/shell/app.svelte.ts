@@ -10,7 +10,7 @@
 // path, scope, session}, "kd:thinking", "kd:quit" (a QuitResult).
 
 import { getContext, setContext } from "svelte";
-import type { AlertEvent, AppInfo, Backend, BootInfo, Level, Prefs, PrefsPatch, Project, QuitResult, UpdateInfo, UserTheme, WindowInfo } from "../../lib/contract";
+import type { AlertEvent, AppInfo, Backend, BootInfo, DesktopPicture, Level, Prefs, PrefsPatch, Project, QuitResult, UpdateInfo, UserTheme, WindowInfo } from "../../lib/contract";
 import { DefaultKeys, defaultPrefs, newCommandId } from "../../lib/contract";
 import { Session, Sessions } from "../../lib/session/store.svelte";
 import { look } from "../../lib/ui/theme.svelte";
@@ -79,6 +79,10 @@ export class App {
     popover: "" as PopoverName,
     /** The output viewer drawer: a tool call of a session. */
     output: undefined as undefined | { session: string; item: string },
+    /** The picture viewer over the conversation (a picture Kyro Cloud made, clicked in its row or a reopened
+     * conversation's history): by its still's or GIF's SHA-256, and the picture alone for one the Pictures tab does
+     * not list. The conversation stays as it is under it. */
+    picture: undefined as undefined | { session: string; blob: string; alone?: DesktopPicture },
     find: false,
     help: false,
     /** Narrow windows: the right panel shows as a drawer. */
@@ -181,17 +185,17 @@ export class App {
     this.ui.rightTab = boot.prefs.rightTab ?? "work";
     this.applyLook();
     for (const info of boot.sessions ?? []) {
-      if (!this.sessions.get(info.id)) this.sessions.list.push(new Session(this.backend, info));
+      if (this.sessions.get(info.id)) continue;
+      const s = new Session(this.backend, info);
+      this.sessions.list.push(s);
+      // The session runs already (a reloaded page, another window, "Open in
+      // its own window"): its transcript and state come as a snapshot.
+      void s.send({ type: "desktop.resync" }).catch(() => {});
     }
     // A window opened on a session's work ("Open in its own window": ?view=work&session=s2).
     const route = new URLSearchParams(location.search);
     const routed = route.get("view") === "work" ? route.get("session") : null;
     if (routed && this.sessions.get(routed)) {
-      // this window starts after the session did: its transcript comes as a snapshot
-      void this.sessions
-        .get(routed)!
-        .send({ type: "desktop.resync" })
-        .catch(() => {});
       this.show(routed);
       this.openView("work");
     } else if (boot.open?.session) this.show(boot.open.session);
@@ -387,8 +391,15 @@ export class App {
     this.sessions.activeId = id;
     if (this.ui.view !== "conversation" && this.ui.view !== "work" && this.ui.view !== "changes") this.ui.view = "conversation";
     this.ui.output = undefined;
+    this.ui.picture = undefined;
     this.ui.find = false;
     this.lookAt();
+  }
+
+  /** Opens a picture of a session's conversation in the viewer, over the conversation: among the session's pictures
+   * (← →) when the Pictures tab lists it, else alone. Nothing under it changes (a song plays on, the place is kept). */
+  openPicture(session: string, blob: string, alone?: DesktopPicture): void {
+    this.ui.picture = { session, blob, alone };
   }
 
   openView(view: string, nav: Nav = {}): void {

@@ -56,6 +56,10 @@ type Backend interface {
 	PickFiles(ctx context.Context, req PickRequest) ([]string, error)
 	// PickSave asks where to save a file (empty when cancelled).
 	PickSave(ctx context.Context, req PickRequest) (string, error)
+	// SaveBlob asks where to save a copy of a file of the session (a
+	// picture or a song Kyro made) and copies it there: the file comes only
+	// from the blob cache, by its SHA-256. "" when cancelled.
+	SaveBlob(ctx context.Context, req SaveBlobRequest) (string, error)
 	// ClipboardWrite puts text on the clipboard.
 	ClipboardWrite(text string) error
 	// EditText opens text in the user's editor (Notepad on Windows,

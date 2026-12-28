@@ -52,4 +52,17 @@ type ConversationTurn struct {
 	Tools   int      `json:"tools"` // the tool calls it made
 	// Summary: the turns before it were compacted into a summary.
 	Summary bool `json:"summary,omitempty"`
+	// Media are the files its calls made (Kyro Cloud's pictures and songs),
+	// listed with Open and Show in folder; those of calls no longer in the
+	// messages are the first turn's.
+	Media []TurnMedia `json:"media,omitempty"`
+}
+
+// TurnMedia is a file a turn's call made: a picture or a song, by its path.
+type TurnMedia struct {
+	Kind    string  `json:"kind"` // picture, song
+	Path    string  `json:"path"`
+	Name    string  `json:"name"`
+	Title   string  `json:"title,omitempty"`
+	Seconds float64 `json:"seconds,omitempty"`
 }

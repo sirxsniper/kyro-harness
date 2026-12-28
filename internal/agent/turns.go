@@ -406,6 +406,7 @@ func loggedCalls(path string) []loggedCall {
 // that goes on from those messages in a log of its own (a fork, a copy)
 // then reopens with the same chips. Every event of such an id is copied,
 // so an id the old log held for more than one call stays without marks.
+// So are the files those calls made (session.CopyMedia).
 func CopyCallMarks(l *session.Log, from string, msgs []provider.Message) {
 	if l == nil || from == "" || from == l.Path {
 		return
@@ -418,6 +419,7 @@ func CopyCallMarks(l *session.Log, from string, msgs []provider.Message) {
 			}
 		}
 	}
+	session.CopyMedia(l, from, kept) // what the kept calls made (Kyro Cloud's pictures and songs), so its history shows them
 	for _, c := range loggedCalls(from) {
 		if !kept[c.ID] {
 			continue

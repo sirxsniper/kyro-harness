@@ -9,6 +9,8 @@ package core
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -157,6 +159,10 @@ func flush(v *remote.View, w *writer, opt Options) {
 	}
 	if opt.Blobs != "" {
 		for sha, b := range remote.Blobs(evs) {
+			if b.Data == nil && b.Path != "" {
+				copyBlob(opt.Blobs, sha, b.Path) // a file-backed one (a song): from its file
+				continue
+			}
 			writeBlob(opt.Blobs, sha, b.Data)
 		}
 	}
@@ -191,6 +197,75 @@ func writeBlob(dir, sha string, data []byte) {
 		}
 	}
 }
+
+// copyBlob copies a file-backed blob's file (a song, an animation, a file
+// of a reopened conversation) into the window's cache, once: hashed as it
+// is copied, and kept only when its SHA-256 is the one the item names, so
+// a file changed or replaced since leaves none (the window shows it as
+// gone). A file found wrong is not read again while it stays as it was.
+func copyBlob(dir, sha, path string) {
+	if !shaRE.MatchString(sha) {
+		return
+	}
+	p := filepath.Join(dir, sha)
+	if _, err := os.Stat(p); err == nil {
+		return
+	}
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return
+	}
+	seen := wrongFile{path, st.Size(), st.ModTime()}
+	wrongMu.Lock()
+	known := wrong[sha] == seen
+	wrongMu.Unlock()
+	if known {
+		return
+	}
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	in, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer in.Close()
+	tmp := p + ".part"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return
+	}
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(out, h), in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil || hex.EncodeToString(h.Sum(nil)) != sha {
+		os.Remove(tmp)
+		if err == nil {
+			wrongMu.Lock()
+			wrong[sha] = seen
+			wrongMu.Unlock()
+		}
+		return
+	}
+	if os.Rename(tmp, p) != nil {
+		os.Remove(tmp)
+	}
+}
+
+// wrongFile is a file whose content was not the SHA-256 its blob named,
+// as it stood then.
+type wrongFile struct {
+	path string
+	size int64
+	mod  time.Time
+}
+
+var (
+	wrongMu sync.Mutex
+	wrong   = map[string]wrongFile{}
+)
 
 // maxLine is the longest command the window sends (a long paste rides in
 // a file; a message's own text is at most a few MB).

@@ -113,6 +113,9 @@ export const sections: SectionInfo[] = [
 export const searchIndex: { label: string; section: string; words: string }[] = [
   ["Servers", "models", "server kyro console sign in key api address test add remove llama openai openrouter"],
   ["Add a server", "models", "connect new provider cloud open-source address"],
+  ["Kyro Cloud", "models", "kyro cloud sparky pictures images songs music console account sign in"],
+  ["Sparky", "models", "sparky kyro cloud chat model 1m context vision"],
+  ["Pictures and songs folder", "models", "kyro cloud media folder saved pictures songs files"],
   ["Main model", "models", "model main conversation"],
   ["Subagent model", "models", "subagent helper explorer reviewer builder"],
   ["Vision model", "models", "vision pictures images"],
