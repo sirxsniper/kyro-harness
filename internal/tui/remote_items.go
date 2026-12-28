@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -419,6 +421,9 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 		f["images"] = pics
 		m.deskPicture(e, blobs) // Kyro Desktop's Pictures tab
 	}
+	if len(e.Media) > 0 {
+		m.rcMedia(e, f) // what a Kyro Cloud call made: its pictures and songs
+	}
 	if e.Took > 0 {
 		f["duration_ms"] = e.Took.Milliseconds()
 	}
@@ -452,6 +457,194 @@ func (m *model) rcToolEnd(e agent.Event, parent string) {
 		}
 	}
 	m.rcWorkflow(false) // a workflow call, or a verify whose final checks failed
+}
+
+// rcMedia puts what a call made for the user (Kyro Cloud's pictures,
+// animations and songs) in its item: the pictures in images (an
+// animation's still, never a picture that repaints for ever in the
+// conversation, with the GIF it stands for in moving), the songs in audio,
+// every file in saved. A picture of at most 8 MiB rides with its bytes
+// (a remote page shows it too); a larger one, the GIF and the song are
+// file-backed and local-only (remote.FileBlob): never held in memory,
+// never uploaded to the console. The pictures go to Kyro Desktop's
+// Pictures tab, never as proof of the work (deskMade).
+func (m *model) rcMedia(e agent.Event, f remote.Fields) {
+	var pics, moving, clips, saved []any
+	var made []madePic
+	anyMoving := false
+	for _, md := range e.Media {
+		saved = append(saved, md.Path)
+		name := filepath.Base(md.Path)
+		switch md.Kind {
+		case "image":
+			var b *remote.Blob
+			switch {
+			case md.Poster != nil: // a GIF: its still
+				b = remote.NewBlob(md.Poster, strings.TrimSuffix(name, filepath.Ext(name))+".poster.png", "image/png")
+			case md.Data != nil:
+				b = remote.NewBlob(md.Data, name, md.MIME)
+			default: // larger than 8 MiB: from the file
+				b = remote.FileBlob(md.Path, md.SHA, name, md.MIME)
+			}
+			b.Alt = cmpOrStr(md.Title, name)
+			pics = append(pics, b)
+			pm := madePic{still: b, path: md.Path, mime: md.MIME}
+			if md.Poster != nil {
+				mv := remote.FileBlob(md.Path, md.SHA, name, md.MIME) // the Lightbox plays it
+				moving = append(moving, mv)
+				pm.moving, anyMoving = mv, true
+			} else {
+				moving = append(moving, nil)
+			}
+			made = append(made, pm)
+		case "audio":
+			clips = append(clips, clipFields(md.Path, md.SHA, md.MIME, md.Title, md.Style, md.Lyrics, md.Seconds))
+		}
+	}
+	if len(pics) > 0 {
+		f["images"] = append(anyList(f["images"]), pics...)
+		m.deskMade(e.Tool, made)
+	}
+	if anyMoving {
+		f["moving"] = moving
+	}
+	if len(clips) > 0 {
+		f["audio"] = clips
+	}
+	f["saved"] = saved
+}
+
+// clipFields is a song as an item carries it: its file (file-backed,
+// local-only), its type, title, length, style and lyrics.
+func clipFields(path, sha, mime, title, style, lyrics string, seconds float64) map[string]any {
+	c := map[string]any{"clip": remote.FileBlob(path, sha, filepath.Base(path), mime), "mime": mime, "path": path,
+		"duration_ms": int64(seconds * 1000)}
+	if title != "" {
+		c["title"] = title
+	}
+	if style != "" {
+		c["style"] = style
+	}
+	if lyrics != "" {
+		c["lyrics"] = remote.Text(lyrics, "lyrics.txt")
+	}
+	return c
+}
+
+// anyList is a field's list, or none.
+func anyList(v any) []any {
+	l, _ := v.([]any)
+	return l
+}
+
+func cmpOrStr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// historyMediaMax is how many made files a reopened conversation's history
+// shows with their files (the newest); the older ones are named only.
+const historyMediaMax = 200
+
+// historyMedia is what the calls of a reopened conversation made (its
+// log's "media" events), by call id in log order, as the history item
+// shows them. No file is read: each is file-backed by the SHA-256 the log
+// says (the window's core copies it, checking the hash). A file gone, or
+// of another size than when it was made (changed since), is missing; past
+// the newest historyMediaMax, not loaded. The pictures go to the Pictures
+// tab again.
+func (m *model) historyMedia() (map[string][]any, []string) {
+	log := m.a.LogPath()
+	if log == "" {
+		return nil, nil
+	}
+	items := session.Media(log)
+	if len(items) == 0 {
+		return nil, nil
+	}
+	by := map[string][]any{}
+	var order []string
+	var made []madePic
+	for i, md := range items {
+		name := filepath.Base(md.Path)
+		row := map[string]any{"name": name, "path": md.Path, "mime": md.MIME}
+		if md.Title != "" {
+			row["title"] = md.Title
+		}
+		if md.Kind == "audio" {
+			row["kind"] = "song"
+			row["duration_ms"] = int64(md.Seconds * 1000)
+			if md.Style != "" {
+				row["style"] = md.Style
+			}
+			if md.Lyrics != "" {
+				row["lyrics"] = remote.Text(md.Lyrics, "lyrics.txt")
+			}
+		} else {
+			row["kind"] = "picture"
+			if md.W > 0 && md.H > 0 {
+				row["width"], row["height"] = md.W, md.H
+			}
+		}
+		switch {
+		case len(items)-i > historyMediaMax:
+			row["not_loaded"] = true
+		case len(md.SHA) != 64 || !sameFile(md.Path, md.Bytes):
+			row["missing"] = true
+		case md.Kind == "audio":
+			row["clip"] = remote.FileBlob(md.Path, md.SHA, name, md.MIME)
+		default:
+			pm := madePic{path: md.Path, mime: md.MIME, tool: md.Tool}
+			if md.PosterSHA != "" {
+				still := posterOf(md.Path)
+				if still == "" {
+					row["missing"] = true
+					break
+				}
+				pm.still = remote.FileBlob(still, md.PosterSHA, filepath.Base(still), "image/png")
+				pm.moving = remote.FileBlob(md.Path, md.SHA, name, md.MIME)
+				row["moving"] = pm.moving
+			} else {
+				pm.still = remote.FileBlob(md.Path, md.SHA, name, md.MIME)
+			}
+			pm.still.Alt = cmpOrStr(md.Title, name)
+			row["picture"] = pm.still
+			made = append(made, pm)
+		}
+		if _, ok := by[md.ID]; !ok {
+			order = append(order, md.ID)
+		}
+		by[md.ID] = append(by[md.ID], row)
+	}
+	if len(made) > 0 {
+		m.deskMade("", made)
+	}
+	return by, order
+}
+
+// sameFile reports a file that is there with the size it was made with
+// (0: the log did not say).
+func sameFile(path string, size int64) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular() && (size <= 0 || st.Size() == size)
+}
+
+// posterOf is the still saved beside an animation (<name>.poster.png, or
+// -2 … when one was there already), "" when there is none.
+func posterOf(gif string) string {
+	stem := strings.TrimSuffix(gif, filepath.Ext(gif)) + ".poster"
+	for i := 1; i < 10; i++ {
+		p := stem + ".png"
+		if i > 1 {
+			p = stem + "-" + strconv.Itoa(i) + ".png"
+		}
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
 }
 
 // rcTodo puts the task list as one item, updated at each todo_write in its
@@ -827,19 +1020,28 @@ func (m *model) rcReset(reason string) {
 	m.regSync(true)
 }
 
-// rcHistory is the conversation in brief: each turn's message and replies.
+// rcHistory is the conversation in brief: each turn's message and replies,
+// and what its calls made (media: Kyro Cloud's pictures and songs, from the
+// log). What calls made that are not in the messages any more (a
+// compaction took their turns) or in turns past the 50 shown comes first,
+// as earlier_media: nothing made is hidden.
 func (m *model) rcHistory() remote.Fields {
 	msgs := m.a.Messages()
 	if len(msgs) == 0 {
 		return nil
 	}
+	byCall, order := m.historyMedia()
+	used := map[string]bool{}
 	var turns []any
 	var cur map[string]any
-	var replies []any
+	var replies, media []any
 	tools := 0
 	flush := func() {
 		if cur != nil {
 			cur["replies"], cur["tools"] = replies, tools
+			if len(media) > 0 {
+				cur["media"] = media
+			}
 			turns = append(turns, cur)
 		}
 	}
@@ -851,21 +1053,44 @@ func (m *model) rcHistory() remote.Fields {
 				continue // a tool's result or Kyro's own note
 			}
 			flush()
-			cur, replies, tools = map[string]any{"user": s}, nil, 0
+			cur, replies, media, tools = map[string]any{"user": s}, nil, nil, 0
 		case "assistant":
 			if s, _ := msg.Content.(string); strings.TrimSpace(s) != "" {
 				replies = append(replies, s)
 			}
 			tools += len(msg.ToolCalls)
+			if cur == nil {
+				continue
+			}
+			for _, tc := range msg.ToolCalls {
+				if made, ok := byCall[tc.ID]; ok && !used[tc.ID] {
+					used[tc.ID] = true
+					media = append(media, made...)
+				}
+			}
 		}
 	}
 	flush()
 	earlier := 0
+	var before []any // the turns not shown
 	if len(turns) > 50 {
 		earlier = len(turns) - 50
+		for _, t := range turns[:earlier] {
+			before = append(before, anyList(t.(map[string]any)["media"])...)
+		}
 		turns = turns[earlier:]
 	}
-	return remote.Fields{"turns": turns, "earlier": earlier}
+	var gone []any // the calls a compaction took, oldest first
+	for _, id := range order {
+		if !used[id] {
+			gone = append(gone, byCall[id]...)
+		}
+	}
+	h := remote.Fields{"turns": turns, "earlier": earlier}
+	if all := append(gone, before...); len(all) > 0 {
+		h["earlier_media"] = all
+	}
+	return h
 }
 
 // rcRewound takes the conversation back to before turn: the user's
@@ -882,8 +1107,8 @@ func (m *model) rcRewound(turn int) {
 
 // toolFamily is what kind of work a call does, as a page names its steps
 // ("Ran npm test", "Read main.go", "Edited retry.ts"): command, read,
-// edit, write, search, web, agent, mcp (a server's tool, server__tool) or
-// other.
+// edit, write, search, web, agent, media (Kyro Cloud's pictures and
+// songs), mcp (a server's tool, server__tool) or other.
 func toolFamily(tool string) string {
 	switch tool {
 	case "run_shell_command", "try_checks", "verify":
@@ -900,6 +1125,8 @@ func toolFamily(tool string) string {
 		return "web"
 	case "agent":
 		return "agent"
+	case "make_picture", "retouch_picture", "make_song":
+		return "media" // Kyro Cloud's: what they made shows in the row
 	}
 	if strings.Contains(tool, "__") {
 		return "mcp"
@@ -1011,6 +1238,10 @@ func extFor(mime string) string {
 		return ".gif"
 	case "image/webp":
 		return ".webp"
+	case "audio/mpeg":
+		return ".mp3"
+	case "audio/wav":
+		return ".wav"
 	}
 	return ""
 }

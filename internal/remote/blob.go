@@ -20,6 +20,12 @@ type Blob struct {
 	Alt     string
 	Preview string
 	Lines   int
+	// Path is the file on this computer a file-backed blob (FileBlob)
+	// stands for, with no Data held; Local says it is never uploaded to
+	// the console (a song, an animation: Kyro Desktop's window alone shows
+	// it, from its own copy).
+	Path  string
+	Local bool
 
 	once sync.Once
 	sha  string
@@ -35,6 +41,17 @@ const blobMax = 20 << 20
 // NewBlob is a file of data.
 func NewBlob(data []byte, name, mime string) *Blob {
 	return &Blob{Data: data, Name: name, MIME: mime}
+}
+
+// FileBlob is a file on this computer that the window may show, by its
+// known SHA-256, without holding it in memory. It is never uploaded to the
+// console: a remote page shows such a reference as a missing file. Kyro
+// Desktop's core copies it into the window's file cache, checking the
+// SHA-256 as it copies (a file changed since has none).
+func FileBlob(path, sha, name, mime string) *Blob {
+	b := &Blob{Name: name, MIME: mime, Path: path, Local: true}
+	b.once.Do(func() { b.sha = strings.ToLower(sha) })
+	return b
 }
 
 // TextBlob is a text as a file, with its first lines as the preview the
@@ -62,7 +79,7 @@ func Text(s, name string) any {
 	return TextBlob(s, name)
 }
 
-// SHA is the file's SHA-256, in lower-case hex.
+// SHA is the file's SHA-256, in lower-case hex (a FileBlob's as given).
 func (b *Blob) SHA() string {
 	b.once.Do(func() {
 		sum := sha256.Sum256(b.Data)
