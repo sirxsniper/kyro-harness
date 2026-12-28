@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -98,9 +99,23 @@ func savedLine(md tools.Media) func(w int) string {
 		head := "  ⎿ saved "
 		path := md.Path
 		if room := w - cellWidth(head+facts) - 1; room > 8 && cellWidth(path) > room {
-			path = "…" + string([]rune(path)[len([]rune(path))-room+1:]) // the name is what matters
+			path = "…" + keepRight(path, room-1) // the name is what matters
 		}
 		s := sDim.Render(head) + hyperlink(linkTarget(md.Path), sDim.Render(path)) + sDim.Render(facts)
 		return s + strings.Join(also, "")
+	}
+}
+
+// keepRight is the end of s that fits in cells terminal cells, cut by
+// cells, not runes: a wide character (a CJK or emoji folder name) takes two.
+func keepRight(s string, cells int) string {
+	if cells <= 0 {
+		return ""
+	}
+	for cut := max(cellWidth(s)-cells, 0); ; cut++ {
+		out := ansi.TruncateLeft(s, cut, "")
+		if out == "" || cellWidth(out) <= cells {
+			return out
+		}
 	}
 }

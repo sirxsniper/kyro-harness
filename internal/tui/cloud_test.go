@@ -62,6 +62,22 @@ func TestSavedLines(t *testing.T) {
 	if got := ansi.Strip(pic(60)); !strings.HasSuffix(got, "red-fox.png · 1024×1024 · 2.1 MB") || !strings.Contains(got, "…") {
 		t.Fatalf("narrow: %q", got)
 	}
+	// Wide characters in the path (a CJK or emoji folder) take two cells:
+	// the cut is by cells, so no width panics and the line fits.
+	wide := savedLine(tools.Media{Kind: "image", Path: `D:\项目\我的应用程序\图片\🦊狐狸\2026-12-28-153012-red-fox.png`, Width: 1024, Height: 1024, Bytes: 2154321})
+	for w := 30; w <= 120; w++ {
+		got := ansi.Strip(wide(w))
+		want := "red-fox.png · 1024×1024 · 2.1 MB"
+		if w < 60 {
+			want = ".png · 1024×1024 · 2.1 MB" // narrower, the name's start gives way too
+		}
+		if !strings.HasSuffix(got, want) {
+			t.Fatalf("wide at %d: %q", w, got)
+		}
+		if lim := cellWidth("  ⎿ saved  · 1024×1024 · 2.1 MB") + 10; w >= lim && cellWidth(got) > w {
+			t.Fatalf("wide at %d is %d cells: %q", w, cellWidth(got), got)
+		}
+	}
 }
 
 // After a sign-in that turned Kyro Cloud on, the screen says so once;
