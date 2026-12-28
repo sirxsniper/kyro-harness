@@ -1,0 +1,696 @@
+package memory
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// TestMain keeps every test off the real home: ~/.ssh/config is a test's
+// own fixture or none.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "kyro-memory-home")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	os.Setenv("USERPROFILE", home)
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
+// clock is a test's time, a second on at each call.
+type clock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = c.at.Add(time.Second)
+	return c.at
+}
+
+const proj = "charades-1a2b3c4d"
+
+var reSecret = regexp.MustCompile(`KYRO_SECRET_[0-9]+|hunter2`)
+
+func testStore(t *testing.T) *Store {
+	t.Helper()
+	c := &clock{at: time.Date(2026, 12, 28, 12, 0, 0, 0, time.Local)}
+	return Open(t.TempDir(), Options{Now: c.now, SSHConfig: "-", Guard: func(s string) error {
+		if reSecret.MatchString(s) {
+			return errors.New("a secret")
+		}
+		return nil
+	}})
+}
+
+func mustSave(t *testing.T, s *Store, n Note) SaveResult {
+	t.Helper()
+	r, err := s.Save(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// The same subject in the same scope is one note: a save updates it, its
+// id kept, the text it said kept as its previous, hosts and tags joined.
+func TestSaveUpdatesSameSubject(t *testing.T) {
+	s := testStore(t)
+	a := mustSave(t, s, Note{Kind: "host", Subject: "ct132 charades", Text: "The charades page runs in CT 132.", Hosts: []string{"192.0.2.50"}})
+	if a.Action != "saved" || a.Note.Scope != User {
+		t.Fatalf("a host note is the user's: %+v", a)
+	}
+	b := mustSave(t, s, Note{Kind: "host", Subject: "  CT132   Charades ", Text: "The charades page runs in CT 132 (192.0.2.50); deploy with deploy.sh.", Hosts: []string{"ct132", "192.0.2.50"}, Tags: []string{"deploy"}})
+	if b.Action != "updated" || b.Note.ID != a.Note.ID || b.Before != a.Note.Text || b.Different {
+		t.Fatalf("updated in place: %+v", b)
+	}
+	notes := s.Notes(User, "")
+	if len(notes) != 1 || notes[0].Previous != a.Note.Text || strings.Join(notes[0].Hosts, ",") != "192.0.2.50,ct132" || notes[0].Tags[0] != "deploy" || notes[0].Updated.IsZero() {
+		t.Fatalf("one note: %+v", notes)
+	}
+	// A project's note of the same subject is a note of its own.
+	c := mustSave(t, s, Note{Kind: "project", Subject: "ct132 charades", Text: "This repo deploys to CT 132.", Project: proj})
+	if c.Action != "saved" || c.Note.Scope != Project {
+		t.Fatalf("another scope: %+v", c)
+	}
+	// Two different facts under one broad subject: the result says so.
+	d := mustSave(t, s, Note{Kind: "host", Subject: "ct132 charades", Text: "Backups of the container go to the NAS every night."})
+	if !d.Different || d.Before != b.Note.Text {
+		t.Fatalf("a different fact in place of another is said: %+v", d)
+	}
+}
+
+// An update keeps what it replaced; undo puts it back, and an undo can be
+// undone.
+func TestSameSubjectKeepsPrevious(t *testing.T) {
+	s := testStore(t)
+	a := mustSave(t, s, Note{Kind: "decision", Subject: "db", Text: "We use Postgres 16.", Project: proj})
+	mustSave(t, s, Note{Kind: "decision", Subject: "db", Text: "We use Postgres 17 since the upgrade.", Project: proj})
+	b, _ := os.ReadFile(filepath.Join(s.Root(), proj, a.Note.ID+".md"))
+	if !strings.Contains(string(b), `previous: "We use Postgres 16."`) || !strings.Contains(string(b), "subject: db\n") {
+		t.Fatalf("the file:\n%s", b)
+	}
+	// A new Store (another process) reads it the same.
+	n := Open(s.Root(), Options{SSHConfig: "-"}).Notes(Project, proj)[0]
+	if n.Previous != "We use Postgres 16." || n.Text != "We use Postgres 17 since the upgrade." || n.Kind != "decision" {
+		t.Fatalf("read back: %+v", n)
+	}
+}
+
+func TestUndo(t *testing.T) {
+	s := testStore(t)
+	a := mustSave(t, s, Note{Kind: "note", Subject: "ports", Text: "The app listens on 3000.", Project: proj})
+	if _, err := s.Undo(Project, proj, a.Note.ID); err == nil {
+		t.Fatal("nothing to undo yet")
+	}
+	newText := "The app listens on 4000 now."
+	if _, old, err := s.Update(Project, proj, a.Note.ID, Patch{Text: &newText}); err != nil || old != "The app listens on 3000." {
+		t.Fatalf("update: %q %v", old, err)
+	}
+	u, err := s.Undo(Project, proj, a.Note.ID)
+	if err != nil || u.Text != "The app listens on 3000." || u.Previous != newText {
+		t.Fatalf("undo: %+v %v", u, err)
+	}
+	if r, _ := s.Undo(Project, proj, a.Note.ID); r.Text != newText {
+		t.Fatalf("undo again: %+v", r)
+	}
+}
+
+// With no subject, a note of the same scope and kind with many of its
+// words is named; one with nearly all of them is updated.
+func TestSaveSimilarWarns(t *testing.T) {
+	s := testStore(t)
+	a := mustSave(t, s, Note{Kind: "command", Text: "Run the tests with go test ./... from the repository root folder.", Project: proj})
+	b := mustSave(t, s, Note{Kind: "command", Text: "Run the tests with go test -count=1 ./internal/... from the repository root.", Project: proj})
+	if b.Action != "saved" || b.Similar == nil || b.Similar.ID != a.Note.ID {
+		t.Fatalf("similar is named: %+v", b)
+	}
+	c := mustSave(t, s, Note{Kind: "note", Text: "Run the tests with go test ./... from the repository root folder.", Project: proj})
+	if c.Action != "saved" || c.Similar != nil {
+		t.Fatalf("another kind is another note: %+v", c)
+	}
+}
+
+func TestSaveNearDuplicateUpdates(t *testing.T) {
+	s := testStore(t)
+	a := mustSave(t, s, Note{Kind: "user", Text: "The user's Proxmox host is 192.0.2.4 and its containers hold the web pages."})
+	b := mustSave(t, s, Note{Kind: "user", Text: "The user's Proxmox host is 192.0.2.4; its containers hold the web pages."})
+	if b.Action != "updated" || b.Note.ID != a.Note.ID || len(s.Notes(User, "")) != 1 {
+		t.Fatalf("nearly the same words update it: %+v", b)
+	}
+}
+
+func TestSecretRefused(t *testing.T) {
+	s := testStore(t)
+	for _, n := range []Note{
+		{Text: "The root password is hunter2.", Project: proj},
+		{Text: "Log in with $KYRO_SECRET_1.", Project: proj},
+		{Text: "fine", Subject: "KYRO_SECRET_2", Project: proj},
+		{Text: "fine", Hosts: []string{"hunter2"}, Project: proj},
+	} {
+		if _, err := s.Save(n); !errors.Is(err, ErrSecret) {
+			t.Errorf("%+v: %v", n, err)
+		}
+	}
+	if len(s.Notes(Project, proj)) != 0 {
+		t.Fatal("nothing kept")
+	}
+	ok := mustSave(t, s, Note{Text: "Key login as root works on 192.0.2.4.", Project: proj})
+	secret := "now it is hunter2"
+	if _, _, err := s.Update(Project, proj, ok.Note.ID, Patch{Text: &secret}); !errors.Is(err, ErrSecret) {
+		t.Fatalf("an update is checked too: %v", err)
+	}
+}
+
+func TestTextCap(t *testing.T) {
+	s := testStore(t)
+	if _, err := s.Save(Note{Text: strings.Repeat("é", 601), Project: proj}); !errors.Is(err, ErrTooLong) {
+		t.Fatalf("601 characters: %v", err)
+	}
+	if _, err := s.Save(Note{Text: strings.Repeat("é", 600), Project: proj}); err != nil {
+		t.Fatalf("600 characters (1,200 bytes) fit: %v", err)
+	}
+}
+
+func TestNotesCap(t *testing.T) {
+	c := &clock{at: time.Date(2026, 12, 28, 12, 0, 0, 0, time.Local)}
+	s := Open(t.TempDir(), Options{Now: c.now, MaxNotes: 3, SSHConfig: "-"})
+	for i := 0; i < 3; i++ {
+		if _, err := s.Add(Note{Text: fmt.Sprintf("fact number %d about zebras", i), Project: proj}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Save(Note{Text: "a quite unrelated thought on penguins", Project: proj}); !errors.Is(err, ErrFull) {
+		t.Fatalf("full: %v", err)
+	}
+	if _, err := s.Save(Note{Text: "yours are counted apart", Scope: User}); err != nil {
+		t.Fatalf("the other scope has room: %v", err)
+	}
+	// An update of a full scope's note still works.
+	if r, err := s.Save(Note{Text: "fact number 2 about zebras", Project: proj}); err != nil || r.Action != "updated" {
+		t.Fatalf("update in a full scope: %+v %v", r, err)
+	}
+}
+
+// Notes older Kyros saved (no front matter) are read as notes of kind note.
+func TestOldPlainNotesRead(t *testing.T) {
+	s := testStore(t)
+	dir := filepath.Join(s.Root(), proj)
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "20261126-141530.md"), []byte("The check command is make test.\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "20261126-141530-2.md"), []byte("---\nnot front matter, a rule\n---\nkept whole\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "notes.md"), []byte("not a note"), 0o600)
+	notes := s.Notes(Project, proj)
+	if len(notes) != 2 {
+		t.Fatalf("%+v", notes)
+	}
+	var plain, rule Note
+	for _, n := range notes {
+		if n.ID == "20261126-141530" {
+			plain = n
+		} else {
+			rule = n
+		}
+	}
+	if plain.Text != "The check command is make test." || plain.Kind != "note" || plain.Source != "" || plain.Saved.Format(idLayout) != "20261126-141530" || plain.Scope != Project {
+		t.Fatalf("plain: %+v", plain)
+	}
+	if !strings.HasPrefix(rule.Text, "---\nnot front matter") {
+		t.Fatalf("a rule is text: %q", rule.Text)
+	}
+	if r := s.Search(Query{Text: "check command", Project: proj}); len(r) == 0 || r[0].Note.ID != plain.ID {
+		t.Fatalf("an old note is found: %+v", r)
+	}
+}
+
+// Notes are named u-<id> (yours), p-<id> (this project's), p:<slug>/<id>
+// (another's); a bare id is this project's.
+func TestIDsPrefixed(t *testing.T) {
+	s := testStore(t)
+	u := mustSave(t, s, Note{Kind: "user", Text: "The user is Daniel."}).Note
+	p := mustSave(t, s, Note{Text: "Builds with make.", Project: proj}).Note
+	if Ref(u, proj) != "u-"+u.ID || Ref(p, proj) != "p-"+p.ID || Ref(p, "other-00000000") != "p:"+proj+"/"+p.ID {
+		t.Fatal(Ref(u, proj), Ref(p, proj), Ref(p, "other-00000000"))
+	}
+	for ref, want := range map[string]string{
+		"u-" + u.ID:                    "user//" + u.ID,
+		"[p-" + p.ID + "]":             "project/" + proj + "/" + p.ID,
+		p.ID:                           "project/" + proj + "/" + p.ID,
+		"p:other-00000000/" + p.ID:     "project/other-00000000/" + p.ID,
+		"p:../x/" + p.ID:               "bad",
+		"u-../../etc/passwd":           "bad",
+		"x":                            "bad",
+		"p:user/20261228-120000":       "bad",
+		"p:hosts/20261228-120000":      "bad",
+		"u-20261228-120000-3":          "user//20261228-120000-3",
+		"p-20261228-120000-x":          "bad",
+		" u-" + u.ID + " ":             "user//" + u.ID,
+		"p:" + proj + "/" + p.ID + "/": "bad",
+	} {
+		sc, pr, id, ok := ParseRef(ref, proj)
+		got := string(sc) + "/" + pr + "/" + id
+		if !ok {
+			got = "bad"
+		}
+		if got != want {
+			t.Errorf("ParseRef(%q) = %s, want %s", ref, got, want)
+		}
+	}
+	if _, err := s.Forget(Project, proj, "../../etc/passwd"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a path is no id: %v", err)
+	}
+}
+
+// Moving a note between the user's and a project's keeps it whole.
+func TestUpdateMovesScope(t *testing.T) {
+	s := testStore(t)
+	p := mustSave(t, s, Note{Kind: "user", Scope: Project, Text: "The user's NAS is 192.0.2.9.", Project: proj}).Note
+	to := User
+	moved, _, err := s.Update(Project, proj, p.ID, Patch{Scope: &to})
+	if err != nil || moved.Scope != User || len(s.Notes(Project, proj)) != 0 || len(s.Notes(User, "")) != 1 {
+		t.Fatalf("moved: %+v %v", moved, err)
+	}
+	back := Project
+	if m, _, err := s.Update(User, proj, moved.ID, Patch{Scope: &back}); err != nil || m.Project != proj || len(s.Notes(Project, proj)) != 1 {
+		t.Fatalf("back: %+v %v", m, err)
+	}
+}
+
+func TestSearchRanking(t *testing.T) {
+	s := testStore(t)
+	ct := mustSave(t, s, Note{Kind: "host", Subject: "ct132 charades", Text: "The charades page runs in LXC CT 132 (192.0.2.50) on Proxmox 192.0.2.4.", Hosts: []string{"192.0.2.4", "ct132", "charades"}}).Note
+	other := mustSave(t, s, Note{Kind: "host", Subject: "blockwood", Text: "The blockwood game is served from CT 133 (192.0.2.51).", Hosts: []string{"ct133", "192.0.2.51"}}).Note
+	deploy := mustSave(t, s, Note{Kind: "project", Text: "deploy.sh needs the pct host key; it pushes the page and reloads nginx.", Project: proj}).Note
+	s.Record([]HostUse{{Kind: "pct", User: "root", Address: "192.0.2.4", CT: "132", Via: "192.0.2.4", Remote: "systemctl reload nginx"}},
+		Activity{At: time.Date(2026, 12, 28, 12, 5, 0, 0, time.Local), Project: `D:\Projects\charades`, Commands: []string{"pct exec 132 -- systemctl reload nginx"}, OK: true})
+	first := func(q string) Hit {
+		t.Helper()
+		r := s.Search(Query{Text: q, Project: proj})
+		if len(r) == 0 {
+			t.Fatalf("%q found nothing", q)
+		}
+		return r[0]
+	}
+	if h := first("192.0.2.50"); h.Note == nil || h.Note.ID != ct.ID {
+		t.Fatalf("an IP: %+v", h)
+	}
+	if h := first("CT 133"); h.Note == nil || h.Note.ID != other.ID {
+		t.Fatalf("CT 133: %+v", h)
+	}
+	if h := first("lxc 132"); h.Note == nil || h.Note.ID != ct.ID {
+		t.Fatalf("LXC 132 is ct132: %+v", h)
+	}
+	if h := first("charades page"); h.Note == nil || h.Note.ID != ct.ID {
+		t.Fatalf("subject words: %+v", h)
+	}
+	if h := first("deploy nginx"); h.Note == nil || h.Note.ID != deploy.ID {
+		t.Fatalf("text words: %+v", h)
+	}
+	r := s.Search(Query{Text: "ct132", Project: proj})
+	machine := false
+	for _, h := range r {
+		if h.Host != nil && h.Host.CT == "132" {
+			machine = true
+		}
+	}
+	if !machine {
+		t.Fatalf("the machine is found too: %+v", r)
+	}
+	if line := SearchLine(Hit{Host: &s.Hosts()[0]}); !strings.Contains(line, "machine 192.0.2.4 CT 132 (root) · first 28 Dec, last 28 Dec 12:05 · used in charades") ||
+		!strings.Contains(line, "\n    28 Dec 12:05 charades: pct exec 132 -- systemctl reload nginx") {
+		t.Fatalf("the machine's line:\n%s", line)
+	}
+	if r := s.Search(Query{Text: "penguins"}); len(r) != 0 {
+		t.Fatalf("nothing: %+v", r)
+	}
+	// Deterministic: the same order every time.
+	a, b := s.Search(Query{Text: "page", Project: proj}), s.Search(Query{Text: "page", Project: proj})
+	for i := range a {
+		if HitKey(a[i]) != HitKey(b[i]) {
+			t.Fatal("the order changed")
+		}
+	}
+}
+
+func TestSearchAllProjects(t *testing.T) {
+	s := testStore(t)
+	s.SetFolder("blockwood-00000001", `D:\Projects\blockwood`)
+	mine := mustSave(t, s, Note{Text: "Charades deploys with deploy.sh.", Project: proj}).Note
+	theirs := mustSave(t, s, Note{Text: "Blockwood deploys with deploy/deploy.sh too.", Project: "blockwood-00000001"}).Note
+	if r := s.Search(Query{Text: "deploys", Project: proj}); len(r) != 1 || r[0].Note.ID != mine.ID {
+		t.Fatalf("this project's only: %+v", r)
+	}
+	r := s.Search(Query{Text: "deploys", Project: proj, Scope: All})
+	if len(r) != 2 {
+		t.Fatalf("every project's: %+v", r)
+	}
+	for _, h := range r {
+		if h.Note.ID == theirs.ID && h.Ref != "p:blockwood-00000001/"+theirs.ID {
+			t.Fatalf("labelled with its project: %q", h.Ref)
+		}
+	}
+	if s.Folder("blockwood-00000001") != `D:\Projects\blockwood` || s.Folder(proj) != "" {
+		t.Fatal("the folder is written at the first save")
+	}
+}
+
+// Only strong keys bring notes up: an address, a container, a saved
+// subject of two words; a task that stands on its own reads nothing.
+func TestRecallStrongKeysOnly(t *testing.T) {
+	s := testStore(t)
+	mustSave(t, s, Note{Kind: "host", Subject: "ct132 charades", Text: "The charades page runs in LXC CT 132 (192.0.2.50).", Hosts: []string{"192.0.2.50", "ct132"}})
+	mustSave(t, s, Note{Kind: "project", Subject: "release checklist", Text: "Tag, build, upload the binaries, then the notes.", Project: proj})
+	mustSave(t, s, Note{Kind: "project", Subject: "deploy", Text: "Deploys need the VPN.", Project: proj})
+	for _, msg := range []string{"write hello.py", "deploy the page", "fix the server build", "make the web page faster", "update version 1.2.3.4.5"} {
+		if r := s.Recall(msg, proj, map[string]bool{}); len(r) != 0 {
+			t.Errorf("%q recalled %+v", msg, r)
+		}
+	}
+	for msg, want := range map[string]string{
+		"ssh to 192.0.2.50 and look":       "192.0.2.50",
+		"restart nginx in LXC 132":         "LXC 132",
+		"what is on ct132?":                "ct132",
+		"go through the Release Checklist": "Release Checklist",
+	} {
+		r := s.Recall(msg, proj, map[string]bool{})
+		if len(r) != 1 || r[0].Why != want {
+			t.Errorf("%q: %+v", msg, r)
+		}
+	}
+}
+
+// A one-word subject that is a common word never brings its note up.
+func TestCommonWordSubjectNoRecall(t *testing.T) {
+	s := testStore(t)
+	mustSave(t, s, Note{Subject: "deploy", Text: "Deploys need the VPN.", Project: proj})
+	mustSave(t, s, Note{Subject: "nginx", Text: "nginx config lives in /etc/nginx/sites-enabled.", Project: proj})
+	mustSave(t, s, Note{Subject: "zigbee2mqtt", Text: "The zigbee bridge runs in docker.", Project: proj})
+	if r := s.Recall("deploy it and reload nginx", proj, nil); len(r) != 0 {
+		t.Fatalf("common words: %+v", r)
+	}
+	if r := s.Recall("is zigbee2mqtt up?", proj, nil); len(r) != 1 {
+		t.Fatalf("a rare word is a key: %+v", r)
+	}
+}
+
+func TestRecallSeenOnce(t *testing.T) {
+	s := testStore(t)
+	mustSave(t, s, Note{Kind: "host", Text: "CT 132 holds the charades page.", Hosts: []string{"ct132"}})
+	seen := map[string]bool{}
+	if r := s.Recall("look at CT 132", proj, seen); len(r) != 1 {
+		t.Fatal(r)
+	}
+	if r := s.Recall("CT 132 again", proj, seen); len(r) != 0 {
+		t.Fatalf("shown once a conversation: %+v", r)
+	}
+	if r := s.Recall("CT 132 again", proj, map[string]bool{}); len(r) != 1 {
+		t.Fatal("a new conversation is shown it again")
+	}
+}
+
+func TestRecallBudget(t *testing.T) {
+	s := testStore(t)
+	for i := 0; i < 8; i++ {
+		mustSave(t, s, Note{Kind: "host", Subject: fmt.Sprintf("note %d", i), Text: fmt.Sprintf("Fact %d about 192.0.2.50: %s", i, strings.Repeat("words ", 80)), Hosts: []string{"192.0.2.50"}})
+	}
+	for i := 0; i < 3; i++ {
+		s.Record([]HostUse{{Kind: "ssh", User: "root", Address: "192.0.2.50", CT: fmt.Sprint(130 + i)}}, Activity{Commands: []string{"uptime"}})
+	}
+	s.Record([]HostUse{{Kind: "ssh", User: "root", Address: "192.0.2.50"}}, Activity{Commands: []string{"uptime"}})
+	r := s.Recall("check 192.0.2.50", proj, map[string]bool{})
+	notes, hosts := 0, 0
+	for _, h := range r {
+		if h.Note != nil {
+			notes++
+		} else {
+			hosts++
+		}
+	}
+	if notes > 4 || hosts > 2 || len(FormatHits(r, 0)) > 1800 || notes == 0 || hosts == 0 {
+		t.Fatalf("%d notes, %d machines, %d bytes", notes, hosts, len(FormatHits(r, 0)))
+	}
+	// The newest first.
+	if r[0].Note.Subject != "note 7" {
+		t.Fatalf("newest first: %s", r[0].Note.Subject)
+	}
+}
+
+// A machine saved under a name with no dot (an ssh alias) is found by it,
+// and by its HostName; a machine called by a common word is not found by
+// that word in an unrelated request.
+func TestRecallDotlessHost(t *testing.T) {
+	home := t.TempDir()
+	cfg := filepath.Join(home, "config")
+	os.WriteFile(cfg, []byte("Host pve\n  HostName 192.0.2.4\n  User root\nHost web\n  HostName 192.0.2.80\n"), 0o600)
+	s := testStore(t)
+	s.o.SSHConfig = cfg
+	conf := s.SSH()
+	s.Record(ParseHostCommands("ssh pve uptime", conf), Activity{Project: `D:\Projects\charades`, Commands: []string{"uptime"}, OK: true})
+	s.Record(ParseHostCommands("ssh web uptime", conf), Activity{Commands: []string{"uptime"}, OK: true})
+	r := s.Recall("connect to pve again and check the disks", proj, map[string]bool{})
+	if len(r) != 1 || r[0].Host == nil || r[0].Host.Address != "192.0.2.4" || r[0].Why != "pve" {
+		t.Fatalf("pve: %+v", r)
+	}
+	if r := s.Recall("is 192.0.2.4 up?", proj, map[string]bool{}); len(r) != 1 || r[0].Host == nil {
+		t.Fatalf("by its HostName: %+v", r)
+	}
+	if r := s.Recall("make the web page", proj, map[string]bool{}); len(r) != 0 {
+		t.Fatalf("a common word alone: %+v", r)
+	}
+	if r := s.Recall("ssh into web and restart it", proj, map[string]bool{}); len(r) != 1 {
+		t.Fatalf("a common word next to ssh: %+v", r)
+	}
+	if r := s.Recall("log in to root@web", proj, map[string]bool{}); len(r) != 1 {
+		t.Fatalf("user@name: %+v", r)
+	}
+	if r := s.Recall("mail dc@example.com", proj, map[string]bool{}); len(r) != 0 {
+		t.Fatalf("an email: %+v", r)
+	}
+	// A note saved with the alias in its hosts is found by the HostName.
+	mustSave(t, s, Note{Kind: "host", Text: "The Proxmox host holds the containers.", Hosts: []string{"pve"}})
+	r = s.Recall("ssh root@192.0.2.4", proj, map[string]bool{})
+	if len(r) != 2 || r[0].Note == nil {
+		t.Fatalf("the alias's note by the address: %+v", r)
+	}
+}
+
+// ssh pve and ssh root@192.0.2.4 are one machine when ~/.ssh/config says
+// pve is 192.0.2.4, with pve among its names.
+func TestSSHConfigJoinsAlias(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "config"), []byte("# mine\nUser nobody-default\nInclude conf.d/*.conf\nMatch host x\n  HostName 192.0.2.99\nHost pve proxmox\n  HostName 192.0.2.4\n  Port 2222\n  IdentityFile ~/.ssh/id_test\nHost *.lan\n  User admin\n"), 0o600)
+	os.MkdirAll(filepath.Join(dir, "conf.d"), 0o700)
+	os.WriteFile(filepath.Join(dir, "conf.d", "nas.conf"), []byte("Host nas\n  HostName=192.0.2.9\n  User=dc\n"), 0o600)
+	c := ReadSSHConfig(filepath.Join(dir, "config"))
+	if hn, user, port, ok := c.Lookup("pve"); !ok || hn != "192.0.2.4" || port != 2222 || user != "nobody-default" {
+		t.Fatalf("pve: %q %q %d %v", hn, user, port, ok)
+	}
+	if hn, user, _, ok := c.Lookup("nas"); !ok || hn != "192.0.2.9" || user != "nobody-default" {
+		t.Fatalf("the include (the first value wins, as ssh has it): %q %q %v", hn, user, ok)
+	}
+	if _, _, _, ok := c.Lookup("box.lan"); ok {
+		t.Fatal("a wildcard block names no alias")
+	}
+	if hn, _, _, _ := c.Lookup("x"); hn == "192.0.2.99" {
+		t.Fatal("Match blocks are skipped")
+	}
+	if ReadSSHConfig(filepath.Join(dir, "none")) != nil {
+		t.Fatal("no file, no config")
+	}
+	s := testStore(t)
+	s.Record(ParseHostCommands("ssh pve uptime", c), Activity{Commands: []string{"uptime"}})
+	s.Record(ParseHostCommands("ssh -p 2222 root@192.0.2.4 df -h", c), Activity{Commands: []string{"df -h"}})
+	hosts := s.Hosts()
+	if len(hosts) != 1 || hosts[0].Address != "192.0.2.4" || !containsFold(hosts[0].Aliases, "pve") || hosts[0].Port != 2222 || len(hosts[0].Activity) != 2 {
+		t.Fatalf("one machine: %+v", hosts)
+	}
+	if !c.Same("pve", "root@192.0.2.4") || !SameMachine("CT 132", "lxc132") || !SameMachine("vm 132", "ct132") || SameMachine("ct132", "ct133") {
+		t.Fatal("SameMachine")
+	}
+	if !hosts[0].Is("PVE") || !strings.Contains(hosts[0].Label(), "aka pve") {
+		t.Fatalf("its names: %s", hosts[0].Label())
+	}
+}
+
+func TestHostFileNameIPv6(t *testing.T) {
+	s := testStore(t)
+	uses := ParseHostCommands("ssh root@[2001:db8::1] uptime", nil)
+	if len(uses) != 1 || uses[0].Address != "2001:db8::1" {
+		t.Fatalf("%+v", uses)
+	}
+	if err := s.Record(uses, Activity{Commands: []string{"uptime"}, OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	name := hostFile(HostKey(uses[0]))
+	if strings.ContainsAny(name, `:<>"/\|?*`) || !strings.HasPrefix(name, "2001_db8__1-") {
+		t.Fatalf("file name %q", name)
+	}
+	h, ok := Open(s.Root(), Options{SSHConfig: "-"}).Host("2001:db8::1")
+	if !ok || h.Key != "2001:db8::1" || h.Users[0] != "root" {
+		t.Fatalf("read back: %+v", h)
+	}
+	if hostFile("a:b") == hostFile("a_b") {
+		t.Fatal("two keys, two files")
+	}
+}
+
+func TestActivityCapAndScrub(t *testing.T) {
+	s := testStore(t)
+	u := []HostUse{{Kind: "ssh", User: "root", Address: "192.0.2.4"}}
+	for i := 0; i < 35; i++ {
+		s.Record(u, Activity{Session: fmt.Sprint(i), Commands: []string{"a", "b", "a", "c", "d", "e", "f", strings.Repeat("x", 300)}})
+	}
+	h, _ := s.Host("192.0.2.4")
+	if len(h.Activity) != 30 || h.Activity[29].Session != "34" || len(h.Activity[0].Commands) != 5 || strings.Join(h.Activity[0].Commands, " ") != "a b c d e" {
+		t.Fatalf("%d activities, %v", len(h.Activity), h.Activity[0].Commands)
+	}
+	s.Record(u, Activity{Commands: []string{strings.Repeat("y", 300)}})
+	h, _ = s.Host("192.0.2.4")
+	if c := h.Activity[29].Commands[0]; len(c) > 160 || !strings.HasSuffix(c, "…") {
+		t.Fatalf("cut: %d %q", len(c), c)
+	}
+	if err := s.ForgetHost("192.0.2.4"); err != nil || len(s.Hosts()) != 0 {
+		t.Fatal("forgotten", err)
+	}
+}
+
+// Two Kyros on one memory save at once: no note lost, no id twice.
+func TestConcurrentSaves(t *testing.T) {
+	root := t.TempDir()
+	a, b := Open(root, Options{SSHConfig: "-"}), Open(root, Options{SSHConfig: "-"})
+	var wg sync.WaitGroup
+	for k, s := range []*Store{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				if _, err := s.Add(Note{Text: fmt.Sprintf("store %d note %d", k, i), Project: proj}); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	notes := Open(root, Options{SSHConfig: "-"}).Notes(Project, proj)
+	ids := map[string]bool{}
+	for _, n := range notes {
+		ids[n.ID] = true
+	}
+	if len(notes) != 100 || len(ids) != 100 {
+		t.Fatalf("%d notes, %d ids", len(notes), len(ids))
+	}
+}
+
+func TestMergeDesktopIntoShared(t *testing.T) {
+	desk, code := t.TempDir(), t.TempDir()
+	d := Open(desk, Options{SSHConfig: "-"})
+	c := Open(code, Options{SSHConfig: "-"})
+	same, _ := c.Add(Note{Text: "Both apps know this.", Project: proj})
+	d.Add(Note{Text: "Both apps know this.", Project: proj})
+	d.Add(Note{Text: "Only Kyro Desktop knew this.", Project: proj})
+	d.Add(Note{Kind: "user", Text: "The user is Daniel."})
+	d.Record([]HostUse{{Kind: "ssh", Address: "192.0.2.4"}}, Activity{Commands: []string{"uptime"}})
+	os.WriteFile(filepath.Join(desk, proj, ".project"), []byte(`D:\Projects\charades`+"\n"), 0o600)
+	n, err := Merge(desk, code)
+	if err != nil || n != 2 {
+		t.Fatalf("%d copied, %v", n, err)
+	}
+	notes := c.Notes(Project, proj)
+	if len(notes) != 2 || len(c.Notes(User, "")) != 1 || len(c.Hosts()) != 1 || c.Folder(proj) != `D:\Projects\charades` {
+		t.Fatalf("merged: %+v", notes)
+	}
+	if _, err := os.Stat(filepath.Join(desk, ".shared")); err != nil {
+		t.Fatal("marked shared")
+	}
+	if len(d.Notes(Project, proj)) != 2 {
+		t.Fatal("the originals stay")
+	}
+	if n, _ := Merge(desk, code); n != 0 {
+		t.Fatalf("nothing twice: %d", n)
+	}
+	_ = same
+}
+
+// A note whose id the shared memory has with another text gets the next
+// free id.
+func TestMergeIdClash(t *testing.T) {
+	desk, code := t.TempDir(), t.TempDir()
+	for _, root := range []string{desk, code} {
+		os.MkdirAll(filepath.Join(root, proj), 0o700)
+	}
+	os.WriteFile(filepath.Join(code, proj, "20261201-090000.md"), []byte("Kyro Code's note.\n"), 0o600)
+	os.WriteFile(filepath.Join(code, proj, "20261201-090000-2.md"), []byte("Another of Kyro Code's.\n"), 0o600)
+	os.WriteFile(filepath.Join(desk, proj, "20261201-090000.md"), []byte("Kyro Desktop's note.\n"), 0o600)
+	if n, err := Merge(desk, code); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	b, err := os.ReadFile(filepath.Join(code, proj, "20261201-090000-3.md"))
+	if err != nil || strings.TrimSpace(string(b)) != "Kyro Desktop's note." {
+		t.Fatalf("the next free id: %q %v", b, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(code, proj, "20261201-090000.md")); strings.TrimSpace(string(b)) != "Kyro Code's note." {
+		t.Fatal("the shared note is untouched")
+	}
+}
+
+// Recall looks at every message: with 2,000 notes and 200 machines it
+// takes under 5 ms.
+func BenchmarkRecall(b *testing.B) {
+	s := benchStore(b)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		s.Recall("can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move", proj, map[string]bool{})
+	}
+}
+
+func benchStore(tb testing.TB) *Store {
+	root := tb.TempDir()
+	s := Open(root, Options{SSHConfig: "-", MaxNotes: 5000})
+	for i := 0; i < 2000; i++ {
+		scope, kind := Project, "project"
+		if i%2 == 0 {
+			scope, kind = User, "host"
+		}
+		n := Note{ID: fmt.Sprintf("20261201-%06d", i), Scope: scope, Project: proj, Kind: kind, Subject: fmt.Sprintf("subject %d thing", i),
+			Text: fmt.Sprintf("Note %d says the service on 192.0.%d.%d listens on port %d and deploys with make release.", i, i%250, i%200, 3000+i), Hosts: []string{fmt.Sprintf("192.0.%d.%d", i%250, i%200), fmt.Sprintf("ct%d", 100+i%300)}}
+		if scope == User {
+			n.Project = ""
+		}
+		dir, _ := dirOf(scope, n.Project)
+		os.MkdirAll(filepath.Join(root, dir), 0o700)
+		os.WriteFile(filepath.Join(root, dir, n.ID+".md"), formatNote(n), 0o600)
+	}
+	for i := 0; i < 200; i++ {
+		s.Record([]HostUse{{Kind: "ssh", User: "root", Address: fmt.Sprintf("192.0.3.%d", i), CT: fmt.Sprint(100 + i)}}, Activity{Commands: []string{"uptime", "systemctl status nginx"}})
+	}
+	s.Recall("warm up", proj, nil)
+	return s
+}
+
+func TestRecallUnder5ms(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing")
+	}
+	s := benchStore(t)
+	start := time.Now()
+	const n = 20
+	for i := 0; i < n; i++ {
+		s.Recall("can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move", proj, map[string]bool{})
+	}
+	per := time.Since(start) / n
+	t.Logf("recall with 2,000 notes and 200 machines: %v a message", per)
+	if per > 5*time.Millisecond*4 { // a busy CI runner gets four times the budget
+		t.Fatalf("recall takes %v", per)
+	}
+}
