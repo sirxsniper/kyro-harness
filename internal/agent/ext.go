@@ -54,11 +54,29 @@ func (a *Agent) prepareExtensions(ctx context.Context) {
 		}
 	}
 	if a.sessionStarted {
+		// A conversation that started again (/new, a reopen, a compaction):
+		// imported plugins' session_start hooks run again with Claude Code's
+		// word for why, and what they print now goes on its next message in
+		// place of what they printed before.
+		if why := a.takeHookStartAgain(); why != "" && ex.Hooks.ImportedStarts() > 0 {
+			out := ex.Hooks.SessionStartAgain(ctx, why)
+			a.hookNotices(out.Notices)
+			a.mu.Lock()
+			a.hookStartNote = strings.TrimSpace(out.Imported)
+			a.mu.Unlock()
+		}
 		return
 	}
 	a.sessionStarted = true
 	out := ex.Hooks.SessionStart(ctx)
 	a.hookNotices(out.Notices)
+	if s := strings.TrimSpace(out.Imported); s != "" {
+		// What imported plugins' hooks print never goes into the system
+		// prompt: it rides on the conversation's first message.
+		a.mu.Lock()
+		a.hookStartNote = s
+		a.mu.Unlock()
+	}
 	if s := strings.TrimSpace(out.Output); s != "" {
 		a.mu.Lock()
 		a.hookSystem = "\n# Session start\n" + s + "\n"
