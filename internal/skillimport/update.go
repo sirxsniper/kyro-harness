@@ -2,6 +2,8 @@ package skillimport
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -180,9 +182,11 @@ func (e *Engine) Update(ctx context.Context, name string, o UpdateOptions, a Ask
 			if err == nil && i == 1 {
 				var items []Item
 				for _, p := range ready {
-					items = append(items, Item{Label: p.in.Name, Detail: arrow(p.from, p.to)})
+					items = append(items, Item{Label: p.in.Name, Detail: p.change()})
 				}
-				idx, err2 := a.ChooseMany("Update which?", "", items)
+				// The rows ticked are updated at once: the list shows what
+				// each update changes.
+				idx, err2 := a.ChooseMany("Update which?", detail.String(), items)
 				if err2 != nil || len(idx) == 0 {
 					return results, ErrDeclined
 				}
@@ -212,11 +216,7 @@ func (e *Engine) Update(ctx context.Context, name string, o UpdateOptions, a Ask
 		}
 		r := p.plan.result([]*bundle{p.b})
 		results = append(results, r)
-		if a := arrow(p.from, p.to); a != "" {
-			e.out("ok", fmt.Sprintf("Updated %s (%s). New conversations use it.", p.in.Name, a))
-		} else {
-			e.out("ok", fmt.Sprintf("Updated %s. New conversations use it.", p.in.Name))
-		}
+		e.out("ok", fmt.Sprintf("Updated %s (%s). New conversations use it.", p.in.Name, p.change()))
 	}
 	return results, nil
 }
@@ -460,13 +460,25 @@ func diffLines(old, next []string) []string {
 }
 
 // describe is what an update changes.
+// change is an update's versions, "719bc4d → 9f2c1e0", or what changed
+// when there are none to say (a folder that is no git repository).
+func (p *pending) change() string {
+	if p.from != "?" || p.to != "?" {
+		return p.from + " → " + p.to
+	}
+	switch n := len(p.changes); n {
+	case 0:
+		return "its settings changed"
+	case 1:
+		return "1 file changed"
+	default:
+		return fmt.Sprintf("%d files changed", n)
+	}
+}
+
 func (p *pending) describe() string {
 	var b strings.Builder
-	if a := arrow(p.from, p.to); a != "" {
-		fmt.Fprintf(&b, "%s  %s\n", p.in.Name, a)
-	} else {
-		fmt.Fprintf(&b, "%s\n", p.in.Name)
-	}
+	fmt.Fprintf(&b, "%s  %s\n", p.in.Name, p.change())
 	for i, ch := range p.changes {
 		if i == 15 {
 			fmt.Fprintf(&b, "    and %d more files\n", len(p.changes)-i)
@@ -493,25 +505,95 @@ func (p *pending) describe() string {
 // applyUpdate puts the new version in place; the one before goes to
 // .prev/<name>.
 func (e *Engine) applyUpdate(p *pending, ref string) error {
-	programsOn := e.o.Settings != nil && e.o.Settings.ProgramsOn(p.in.Name) && !p.programs
+	s := e.o.Settings
+	programsOn := s != nil && s.ProgramsOn(p.in.Name) && !p.programs
+	manifestOn := programsOn
+	if e.shared(p.in) {
+		// The other app's plugin.json: its servers stay as that app had
+		// them, off when what runs changed.
+		manifestOn = serversOnIn(p.in.Dir) && !p.programs
+	}
 	if ref != "" {
 		p.b.recRef, p.b.ownRef = ref, true
 	}
 	rec := p.in.Record
-	if err := e.write(p.b, programsOn); err != nil {
+	if err := e.write(p.b, manifestOn); err != nil {
 		return err
 	}
+	runs := ""
 	if nr, ok := ReadRecord(p.b.dest); ok {
 		nr.Added, nr.Updated = rec.Added, e.o.Now().Format(time.RFC3339)
 		if ref == "" && !p.b.ownRef {
 			nr.Ref = rec.Ref
 		}
 		WriteRecord(p.b.dest, nr)
+		runs = nr.Runs
 	}
-	if p.programs && e.o.Settings != nil && e.o.Settings.SetProgramsOn(p.in.Name, false) {
-		return e.o.Settings.Save()
+	if s == nil {
+		return nil
+	}
+	changed := false
+	switch {
+	case p.programs:
+		changed = s.SetProgramsOn(p.in.Name, false)
+	case programsOn:
+		// What runs is the same: the yes holds for the new version.
+		changed = s.SetProgramsRuns(p.in.Name, runs)
+	}
+	if changed {
+		return s.Save()
 	}
 	return nil
+}
+
+// shared reports an import in the other Kyro app's folder (Options.Shared).
+func (e *Engine) shared(in Installed) bool { return e.o.Shared && !in.Project }
+
+// serversOnIn reports whether a bundle's plugin.json has an MCP server on.
+func serversOnIn(dir string) bool {
+	p, err := ext.ReadPlugin(dir)
+	if err != nil {
+		return false
+	}
+	for _, s := range p.MCPServers {
+		if s.IsEnabled() {
+			return true
+		}
+	}
+	return false
+}
+
+// RunsHash is what an import's hooks and MCP servers run, as one hash: its
+// hooks, its servers' settings (on or off left out) and every file in it
+// that is not documentation; "" when it runs nothing. A yes to its
+// programs is for this (plugin_programs_runs): an update or a rollback
+// that changes it needs a new yes, in each app.
+func RunsHash(dir string) string {
+	p, err := ext.ReadPlugin(dir)
+	if err != nil || !p.RunsPrograms() {
+		return ""
+	}
+	servers := map[string]config.MCPServer{}
+	for k, s := range p.MCPServers {
+		s.Enabled = nil
+		servers[k] = s
+	}
+	hooks, _ := json.Marshal(p.Hooks)
+	srv, _ := json.Marshal(servers)
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00", hooks, srv)
+	files := contentHashes(dir)
+	var names []string
+	for n := range files {
+		if !docFile(n) {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(h, "%s\x00%s\x00", n, files[n])
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // writeInto writes a bundle into dir as it would be installed.
@@ -764,15 +846,29 @@ func (e *Engine) Rollback(name string, project bool, root string, a Asker) error
 		os.Rename(swap, prev)
 	}
 	// Its servers as its programs now are: off when what runs changed.
-	if runs && on {
-		on = false
-		if e.o.Settings.SetProgramsOn(bundle, false) {
-			if err := e.o.Settings.Save(); err != nil {
+	if s := e.o.Settings; s != nil && on {
+		changed := false
+		if runs {
+			on = false
+			changed = s.SetProgramsOn(bundle, false)
+		} else if r, ok := ReadRecord(cur); ok {
+			changed = s.SetProgramsRuns(bundle, r.Runs)
+		}
+		if changed {
+			if err := s.Save(); err != nil {
 				return err
 			}
 		}
 	}
 	if back.Imported() && len(back.MCPServers) > 0 {
+		if e.o.Shared && !project {
+			// The other app's plugin.json: off when what runs changed,
+			// else as it was.
+			if runs {
+				return setServersEnabled(cur, false)
+			}
+			return nil
+		}
 		return setServersEnabled(cur, on)
 	}
 	return nil
@@ -783,13 +879,22 @@ func (e *Engine) Rollback(name string, project bool, root string, a Asker) error
 // SetPrograms lets an import's hooks and MCP servers run (after one
 // question that shows them), or stops them (no question).
 func (e *Engine) SetPrograms(name string, on bool, a Asker) error {
+	return e.SetProgramsIn(name, false, "", on, a)
+}
+
+// SetProgramsIn is SetPrograms for an import of the user's (project false)
+// or of the project at root.
+func (e *Engine) SetProgramsIn(name string, project bool, root string, on bool, a Asker) error {
 	bundle := name
 	s := e.o.Settings
 	if s == nil {
 		return errors.New("there are no settings to change")
 	}
-	in, ok := e.find(bundle, false, "")
+	in, ok := e.find(bundle, project, root)
 	if !ok {
+		if _, err := os.Stat(filepath.Join(e.pluginsDir(project, root), bundle)); err == nil {
+			return fmt.Errorf("%s was not added with kyro skill add: its hooks and MCP servers are its own, and run while it is on", bundle)
+		}
 		return fmt.Errorf("no import called %s (kyro skill list shows them)", bundle)
 	}
 	p, err := ext.ReadPlugin(in.Dir)
@@ -820,10 +925,16 @@ func (e *Engine) SetPrograms(name string, on bool, a Asker) error {
 			return ErrDeclined
 		}
 	}
-	if err := setServersEnabled(in.Dir, on); err != nil {
-		return err
+	if !e.shared(in) {
+		if err := setServersEnabled(in.Dir, on); err != nil {
+			return err
+		}
 	}
-	if s.SetProgramsOn(in.Name, on) {
+	changed := s.SetProgramsOn(in.Name, on)
+	if on && s.SetProgramsRuns(in.Name, in.Record.Runs) {
+		changed = true
+	}
+	if changed {
 		return s.Save()
 	}
 	return nil

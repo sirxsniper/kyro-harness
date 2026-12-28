@@ -341,7 +341,7 @@ func (e *Engine) Local(root string) []Harness {
 			}
 		case "dsh":
 			if len(h.Skills) == 0 {
-				h.Note = "The owner's DeepSeek Harness runs on CT 118: give its skills' git link, or copy the folder here"
+				h.Note = "No DeepSeek Harness skills on this computer (it may run on another machine): give its skills' git link, or copy their folder here"
 			}
 		}
 		sort.Slice(h.Skills, func(i, j int) bool { return h.Skills[i].Name < h.Skills[j].Name })

@@ -48,11 +48,18 @@ var (
 	// words between the password word and "is". The value must look like a
 	// password (passwordLike), so "the password reset page is broken" is
 	// talk, not a secret.
-	rePasswordFar = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pwd|parola|parolă)((?:[ \t]+[^\s:=,;!?]*[^\s:=,;.!?]){1,4}?[ \t]+(?:is|was|are|=|:)[ \t]+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	rePasswordFar = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pwd|parola|parolă)((?:[ \t]+[^\s:=,;!?]*[^\s:=,;.!?]){1,4}?(?:[ \t]*[:=][ \t]*|[ \t]+(?:is|was|are|-)[ \t]+))("[^"\n]+"|'[^'\n]+'|\S+)`)
 	// A dotted name in code (process.env.BRAVE_API_KEY, config.api_key,
 	// self.token): where a value is read from, not the value.
 	reCodeRef = regexp.MustCompile(`^[A-Za-z_$][\w$]{0,31}(?:\.[A-Za-z_$][\w$]{0,31})+$`)
+	// reSlashLogin is a login written "user / password" after the word:
+	// "pve login root / Hunter2-xyz9", "credentials: admin/S3cret-pw".
+	reSlashLogin = regexp.MustCompile(`(?i)\b(?:login|logon|log in|sign[ -]?in|credentials|creds)\b[ \t]*:?[ \t]*[^\s/:@]+[ \t]*/[ \t]*(\S+)`)
 )
+
+// keyKind are the names of kinds of key that "login root / ed25519" names
+// (how to get in, not a password).
+var keyKind = map[string]bool{"ed25519": true, "ed448": true, "x25519": true, "rsa2048": true, "rsa3072": true, "rsa4096": true, "ecdsa256": true, "ecdsa384": true, "nistp256": true, "nistp384": true, "sha256": true, "sha512": true}
 
 // Words that follow "password is" or "password:" without being one.
 var notSecret = map[string]bool{}
@@ -143,6 +150,11 @@ func findSecrets(text string) []secretSpan {
 				continue
 			}
 			add(m[4], m[5], kindOf(text[m[0]:m[2]]))
+		}
+	}
+	for _, m := range reSlashLogin.FindAllStringSubmatchIndex(text, -1) {
+		if v := strings.Trim(text[m[2]:m[3]], `"'.,;)`); passwordLike(v) && plausibleSecret(text[m[2]:m[3]], false) && !strings.Contains(v, "/") && !keyKind[strings.ToLower(v)] {
+			add(m[2], m[3], "password")
 		}
 	}
 	// In order, without overlaps: the first (widest) found wins.

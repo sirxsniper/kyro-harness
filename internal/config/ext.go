@@ -190,12 +190,51 @@ func (s *Settings) SetSkillEnabled(name string, on bool) bool {
 func (s *Settings) ProgramsOn(name string) bool { return s != nil && hasName(s.PluginPrograms, name) }
 
 // SetProgramsOn lets an imported plugin's hooks and MCP servers run, or
-// stops them; it reports whether anything changed.
+// stops them; it reports whether anything changed. Stopped, the yes to
+// what it ran goes too (plugin_programs_runs).
 func (s *Settings) SetProgramsOn(name string, on bool) bool {
 	var changed bool
 	s.PluginPrograms, changed = setName(s.PluginPrograms, name, on)
+	if !on && s.SetProgramsRuns(name, "") {
+		changed = true
+	}
 	return changed
 }
+
+// ProgramsOnFor reports whether the import called name may run what it
+// runs now (runs: its record's): it is in plugin_programs_on, and the yes
+// was given to this (no runs said, on either side: a yes from before Kyro
+// kept them, or an import that does not say, counts by its name).
+func (s *Settings) ProgramsOnFor(name, runs string) bool {
+	if !s.ProgramsOn(name) {
+		return false
+	}
+	said := s.PluginProgramsRuns[programsKey(name)]
+	return said == "" || runs == "" || said == runs
+}
+
+// SetProgramsRuns keeps what the import called name ran when the user said
+// yes to its programs ("" forgets it); it reports whether anything changed.
+func (s *Settings) SetProgramsRuns(name, runs string) bool {
+	k := programsKey(name)
+	if s.PluginProgramsRuns[k] == runs {
+		return false
+	}
+	if runs == "" {
+		delete(s.PluginProgramsRuns, k)
+		if len(s.PluginProgramsRuns) == 0 {
+			s.PluginProgramsRuns = nil
+		}
+		return true
+	}
+	if s.PluginProgramsRuns == nil {
+		s.PluginProgramsRuns = map[string]string{}
+	}
+	s.PluginProgramsRuns[k] = runs
+	return true
+}
+
+func programsKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
 
 // hasName reports whether list holds name, in any case.
 func hasName(list []string, name string) bool {

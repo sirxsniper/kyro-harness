@@ -58,6 +58,12 @@ type Options struct {
 	// Others are more plugins folders a new bundle's name must not clash
 	// with (Kyro Desktop's own, when it imports into Kyro Code's folder).
 	Others []string
+	// Shared: UserDir is the other Kyro app's plugins folder (Kyro Desktop
+	// sharing Kyro Code's imports). A bundle's plugin.json there says
+	// whether that app runs its MCP servers, so this app never turns them
+	// on or off in it: its own plugin_programs_on (and the runs said yes
+	// to) decides what runs here.
+	Shared bool
 	// OtherHome is the other Kyro app's home folder, for kyro: and
 	// desktop: names ("" for none), and OtherID which of the two it is
 	// ("kyro" for Kyro Code's, "desktop" for Kyro Desktop's): only that
@@ -227,6 +233,9 @@ type Record struct {
 	// marketplace's name (for name@marketplace later).
 	Entry       string `json:"entry,omitempty"`
 	Marketplace string `json:"marketplace,omitempty"`
+	// Runs is what its hooks and MCP servers run, as one hash (RunsHash);
+	// "" for an import that runs nothing.
+	Runs string `json:"runs,omitempty"`
 }
 
 // Engine runs imports.

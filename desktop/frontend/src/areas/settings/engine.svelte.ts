@@ -332,23 +332,6 @@ export class EngineLink {
     }
   }
 
-  /** Adds, changes or deletes a memory note (desktop.memory), as /memory does. */
-  async memory(args: "add" | "change" | "delete", name?: string, text?: string): Promise<boolean> {
-    const s = this.session;
-    if (!s || !this.usable) return false;
-    try {
-      const ack = await s.send({ type: "desktop.memory", args, name, value: text === undefined ? undefined : { text } });
-      if (ack.status === "refused") throw new Error(ack.message || "Kyro did not change its memory.");
-      const r = ack.result as DesktopResults["desktop.memory"] | undefined;
-      if (r && this.ext) this.ext.memory = r.memory;
-      this.say("memory", { add: "Saved", change: "Changed", delete: "Deleted" }[args], "ok");
-      return true;
-    } catch (e) {
-      this.say("memory", e instanceof Error ? e.message : String(e), "error");
-      return false;
-    }
-  }
-
   value(key: string): string {
     return this.rows[key]?.value ?? "";
   }

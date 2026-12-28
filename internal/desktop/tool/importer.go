@@ -49,8 +49,13 @@ type ImportOffer struct {
 	// is on and Kyro Code's home is reachable), so its memory is never
 	// copied: Memory still counts Kyro Code's notes folders.
 	MemoryShared bool `json:"memory_shared"`
-	ExaKey       bool `json:"exaKey"`
-	Settings     bool `json:"settings"`
+	// PluginsShared counts Kyro Code's imports (kyro skill add) that Kyro
+	// Desktop loads from Kyro Code's folder itself, as it shares it: never
+	// copied (a copy would replace the shared one and stay behind its
+	// updates). Plugins counts only the others then.
+	PluginsShared int  `json:"plugins_shared,omitempty"`
+	ExaKey        bool `json:"exaKey"`
+	Settings      bool `json:"settings"`
 }
 
 // ImportServer is one of Kyro Code's model servers.
@@ -188,7 +193,7 @@ func Offer(declined bool) (ImportOffer, error) {
 	off.Commands = count(filepath.Join(from, "commands"), isMD)
 	off.Agents = count(filepath.Join(from, "agents"), isMD)
 	off.Guides = count(filepath.Join(from, "guides"), func(os.DirEntry) bool { return true })
-	off.Plugins = count(filepath.Join(from, "plugins"), isDir)
+	off.Plugins, off.PluginsShared = pluginsToCopy(mine, from)
 	off.MCPServers = len(theirs.MCPServers)
 	off.Memory = count(filepath.Join(from, "memory"), isDir)
 	off.MemoryShared = memoryShared(mine, from)
@@ -356,7 +361,38 @@ func Import(choice ImportChoice) (ImportResult, error) {
 	tree(choice.Commands, "commands", "Your commands")
 	tree(choice.Agents, "agents", "Your agents")
 	tree(choice.Guides, "guides", "Guides")
-	tree(choice.Plugins, "plugins", "Plugins")
+	if choice.Plugins {
+		// With sharing, Kyro Code's imports are loaded from its folder:
+		// only its other plugins are copied.
+		shared := pluginsShared(mine, from)
+		n, kept := 0, 0
+		entries, _ := os.ReadDir(filepath.Join(from, "plugins"))
+		for _, en := range entries {
+			dir := filepath.Join(from, "plugins", en.Name())
+			if strings.HasPrefix(en.Name(), ".") || !en.IsDir() || shared && imported(dir) {
+				continue
+			}
+			c, k, err := copyTree(dir, config.Path("plugins", en.Name()))
+			if err != nil {
+				bad("The plugin %s could not all be copied: %v.", en.Name(), err)
+			}
+			n, kept = n+c, kept+k
+		}
+		switch {
+		case n == 1:
+			ok("Plugins (1 file).")
+		case n > 1:
+			ok("Plugins (%d files).", n)
+		}
+		if kept > 0 {
+			bad("Plugins: %d files Kyro Desktop has already were kept.", kept)
+		}
+		if shared {
+			if _, s := pluginsToCopy(mine, from); s > 0 {
+				ok("Imports: shared with Kyro Code, so nothing was copied.")
+			}
+		}
+	}
 	if choice.Memory && memoryShared(mine, from) {
 		ok("Memory: Kyro Desktop uses Kyro Code's memory, so nothing was copied.")
 	} else {
@@ -517,6 +553,47 @@ func copyTree(src, dst string) (copied, kept int, err error) {
 		return nil
 	})
 	return copied, kept, err
+}
+
+// pluginsShared reports a Kyro Desktop that loads Kyro Code's imports from
+// Kyro Code's plugins folder itself (share_with_kyro_code).
+func pluginsShared(mine *config.Settings, from string) bool {
+	if mine == nil || from == "" {
+		return false
+	}
+	d := config.SharedPluginsDir(mine)
+	return d != "" && strings.EqualFold(filepath.Clean(d), filepath.Clean(filepath.Join(from, "plugins")))
+}
+
+// imported reports a plugin folder that is an import (kyro skill add): its
+// record names a format.
+func imported(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, ".kyro-source.json"))
+	if err != nil {
+		return false
+	}
+	var r struct {
+		Format string `json:"format"`
+	}
+	return json.Unmarshal(b, &r) == nil && r.Format != ""
+}
+
+// pluginsToCopy counts Kyro Code's plugins that can be copied, and those
+// that are shared (its imports, when Kyro Desktop shares them).
+func pluginsToCopy(mine *config.Settings, from string) (copy, shared int) {
+	share := pluginsShared(mine, from)
+	entries, _ := os.ReadDir(filepath.Join(from, "plugins"))
+	for _, en := range entries {
+		if strings.HasPrefix(en.Name(), ".") || !en.IsDir() {
+			continue
+		}
+		if share && imported(filepath.Join(from, "plugins", en.Name())) {
+			shared++
+		} else {
+			copy++
+		}
+	}
+	return copy, shared
 }
 
 // memoryShared reports a Kyro Desktop that keeps its memory in Kyro Code's

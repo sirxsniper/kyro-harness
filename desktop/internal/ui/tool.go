@@ -18,8 +18,22 @@ import (
 // --desktop-tool, internal/desktop/tool): the window never links the
 // engine, so it stays small and starts fast.
 
-// toolWait is the longest one request may take.
-const toolWait = 2 * time.Minute
+// toolWait is the longest one request may take; toolWaitFor a skill
+// request's, which fetches a link (the engine's own limit for that is 3
+// minutes, SPEC 5.4: the window waits past it, so the engine stops first,
+// says why and cleans up after itself).
+const (
+	toolWait      = 2 * time.Minute
+	toolWaitSkill = 4 * time.Minute
+)
+
+// toolWaitFor is the longest the request op may take.
+func toolWaitFor(op any) time.Duration {
+	if op == "skill" {
+		return toolWaitSkill
+	}
+	return toolWait
+}
 
 // runTool asks the core's program one thing: req goes on its stdin, the
 // answer's result is decoded into out.
@@ -34,7 +48,7 @@ func (d *Desktop) runTool(req map[string]any, out any) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolWait)
+	ctx, cancel := context.WithTimeout(context.Background(), toolWaitFor(req["op"]))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, d.Paths.CoreExe, "--desktop-tool")
 	cmd.Env = d.coreEnv()

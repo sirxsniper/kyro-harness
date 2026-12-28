@@ -1,8 +1,7 @@
 <script lang="ts">
-  // Instructions and memory (SettingsExtensions board, lower half): your
-  // KYRO.md and the project's (add a line, open in your editor, show what
-  // Kyro reads, /init), the project's memory notes (add, change, delete with
-  // an inline confirm: desktop.memory) and the guides.
+  // Instructions (SettingsExtensions board, lower half): your KYRO.md and
+  // the project's (add a line, open in your editor, show what Kyro reads,
+  // /init), a row to Memory (its own section now) and the guides.
   import { settings } from "../ctx.svelte";
   import type { EngineFile } from "../../../lib/contract";
   import Icon from "../ui/Icon.svelte";
@@ -14,10 +13,6 @@
   const { engine, backend } = ctx;
   let visible = $state(false);
   let shown = $state<Record<string, string>>({});
-  let confirm = $state("");
-  let editing = $state("");
-  let editText = $state("");
-  let memo = $state("");
 
   $effect(() => {
     if (visible && engine.usable && !engine.ext) void engine.loadExt();
@@ -50,16 +45,6 @@
     }
   }
 
-  async function addMemory(e: SubmitEvent) {
-    e.preventDefault();
-    if (memo.trim() && (await engine.memory("add", undefined, memo.trim()))) memo = "";
-  }
-
-  async function saveEdit(id: string) {
-    if (editText.trim() && (await engine.memory("change", id, editText.trim()))) editing = "";
-  }
-
-  const day = (t: number) => new Date(t).toLocaleDateString([], { day: "numeric", month: "short" }) + " " + new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 </script>
 
 {#if !engine.usable}
@@ -96,72 +81,21 @@
   <div class="group">
     <div class="caption-row">
       <h3 class="caption">Memory</h3>
-      <!-- what a change said, beside the caption: the add field keeps its width -->
-      {#if engine.said.memory}<span class={["saved", engine.said.memory.level]} role="status">{engine.said.memory.text}</span>{/if}
-      <span class="meta">{count(notes.length, "note")} for {project || "this project"}</span>
+      <span class="meta">{engine.ext ? count(notes.length, "note") : ""}</span>
     </div>
     <div class="card">
-      {#if !engine.ext}
-        <div class="skeleton" aria-busy="true"></div>
-      {:else}
-        {#each notes as n (n.id)}
-          <div class="item note">
-            <Icon name="note" size={14} />
-            <div class="item-main">
-              {#if editing === n.id}
-                <form
-                  class="edit"
-                  onsubmit={(e) => {
-                    e.preventDefault();
-                    void saveEdit(n.id);
-                  }}>
-                  <label class="grow"><span class="sr">The note</span><textarea class="input area" rows="2" bind:value={editText}></textarea></label>
-                  <div class="row-btns">
-                    <button type="button" class="btn small" onclick={() => (editing = "")}>Cancel</button>
-                    <button type="submit" class="btn primary small" disabled={!editText.trim()}>Save</button>
-                  </div>
-                </form>
-              {:else}
-                <span class="ntext">{n.text}</span>
-                <span class="item-sub num">{day(n.saved)}</span>
-              {/if}
-            </div>
-            {#if confirm === n.id}
-              <div class="item-acts kd-unfold" role="group" aria-label="Delete this memory?">
-                <span class="ask">Delete this memory?</span>
-                <button
-                  type="button"
-                  class="btn danger-solid small"
-                  onclick={() => {
-                    confirm = "";
-                    void engine.memory("delete", n.id);
-                  }}>Delete it</button>
-                <button type="button" class="btn small" onclick={() => (confirm = "")}>Keep it</button>
-              </div>
-            {:else if editing !== n.id}
-              <div class="item-acts">
-                <button
-                  type="button"
-                  class="btn ghost small"
-                  onclick={() => {
-                    editing = n.id;
-                    editText = n.text;
-                  }}>Change</button>
-                <button type="button" class="btn ghost small" onclick={() => (confirm = n.id)}>Delete</button>
-              </div>
-            {/if}
-          </div>
-        {:else}
-          <div class="empty-line">Kyro remembers nothing about this project yet.</div>
-        {/each}
-      {/if}
-      <form class="foot" onsubmit={addMemory}>
-        <label class="grow">
-          <span class="sr">A memory</span>
-          <input class="input full" placeholder="One or two sentences Kyro should keep in mind here" bind:value={memo} />
-        </label>
-        <button type="submit" class="btn primary small" disabled={!memo.trim()}><Icon name="plus" size={14} />Add a memory</button>
-      </form>
+      <a
+        class="link-row"
+        href="#set-memory"
+        onclick={(e) => {
+          e.preventDefault();
+          ctx.go("memory");
+        }}>
+        <Icon name="memory" />
+        <span class="lr-text"
+          ><span class="row-label">Memory has its own section</span><span class="row-desc">What Kyro remembers between conversations, the machines it worked on, and its switches.</span></span>
+        <Icon name="chevron-right" />
+      </a>
     </div>
   </div>
 
@@ -217,48 +151,33 @@
     max-height: 220px;
     overflow: auto;
   }
-  .note {
-    flex-wrap: nowrap;
-    align-items: flex-start;
-    color: var(--k-light);
-  }
-  .note > :global(svg) {
-    margin-top: 3px;
-  }
-  .ntext {
-    font: 400 13.5px/20px var(--k-font);
-    color: var(--k-text);
-    overflow-wrap: anywhere;
-  }
-  .ask {
-    font: 500 12.5px/1 var(--k-font);
-    color: var(--k-text2);
-    margin-right: 4px;
-  }
-  .edit {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .row-btns {
-    display: flex;
-    gap: 6px;
-    justify-content: flex-end;
-  }
-  .area {
-    height: auto;
-    padding: 6px 10px;
-    line-height: 20px;
-    resize: vertical;
-    width: 100%;
-  }
   .grow {
     flex: 1 1 260px;
     display: flex;
     min-width: 0;
   }
-  .full {
-    width: 100%;
+  .link-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 56px;
+    padding: 10px 16px;
+    color: var(--k-light);
+    text-decoration: none;
+    border-radius: 12px;
+  }
+  .link-row:hover {
+    background: var(--k-s3);
+  }
+  .link-row > :global(svg:last-child) {
+    margin-left: auto;
+    color: var(--k-text3);
+  }
+  .lr-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
   }
   .item.slim {
     min-height: 44px;

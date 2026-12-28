@@ -742,8 +742,10 @@ export type DesktopCommand =
   | { type: "desktop.state"; id: string }
   /** What the session loaded: MCP servers, skills, hooks, guides, plugins, commands, agents, memory notes, code intelligence. */
   | { type: "desktop.extensions"; id: string }
-  /** A memory note added (value.text), changed (name: its id, value.text) or deleted (name), as /memory does. */
-  | { type: "desktop.memory"; id: string; args: "add" | "change" | "delete"; name?: string; value?: { text: string } }
+  /** A memory note added (value: text, scope user or project (default), kind, subject), changed (name: its id, value.text)
+   * or deleted (name), as /memory does; ids as desktop.extensions gives them (u-…, p-…). The Memory section (backend
+   * memory) works with no session; this one says it in the conversation. */
+  | { type: "desktop.memory"; id: string; args: "add" | "change" | "delete"; name?: string; value?: { text: string; scope?: "user" | "project"; kind?: string; subject?: string } }
   /** A permission rule added (Settings › Permission rules › Add a rule): args what the user wrote (a command's start, a tool, a file
    * pattern, or a rule as the settings file writes it), name the scope (yours, project: shared, local: this project on this computer). */
   | { type: "desktop.rule"; id: string; args: string; name?: "yours" | "project" | "local"; value?: { effect: "allow" | "ask" | "deny" } }
@@ -870,8 +872,21 @@ export interface DesktopExtensions {
     /** It refused Kyro: signing in may help (/mcp login). */
     needs_sign_in?: boolean;
   }[];
-  /** source: built-in, user, project, plugin <name>, other (<folder>) */
-  skills: { name: string; description: string; source: string; dir: string }[];
+  /** source: built-in, user, project, plugin <name>, other (<folder>). state as the settings have it now (on, off,
+   * user-only: started by the user only); after_reload: what the loaded list says until the session reloads; bundle,
+   * origin (kyro, claude, anthropic, pi, dsh, agents, other) and from (the link) as the import's record says. */
+  skills: {
+    name: string;
+    description: string;
+    source: string;
+    dir: string;
+    state?: "on" | "off" | "user-only";
+    after_reload?: "on" | "off";
+    bundle?: string;
+    origin?: string;
+    from?: string;
+    hidden?: boolean;
+  }[];
   /** By event (pre_tool, post_tool, tool_failed, session_start, user_prompt, pre_compact, agent_end, stop, attention, session_end). */
   hooks: { event: string; what: string; tool: boolean; hooks: { command: string; match?: string; plugin?: string }[] }[];
   guides: { name: string; when: string; source: string; file: string }[];
@@ -898,8 +913,8 @@ export interface DesktopExtensions {
   /** source: built-in, user, project, plugin <name> */
   commands: { name: string; description: string; source: string }[];
   agents: { name: string; description: string; path: string; edits: boolean; model?: string }[];
-  /** The project's memory notes, newest first (saved: Unix ms). */
-  memory: { id: string; text: string; saved: number }[];
+  /** Yours and this project's memory notes, newest first (saved, updated: Unix ms; ids u-… yours, p-… this project's). */
+  memory: { id: string; text: string; saved: number; updated?: number; scope?: "user" | "project"; kind?: string; subject?: string; hosts?: string[] }[];
   /** The language servers Kyro knows (code intelligence), and whether one is installed. */
   code: { name: string; lang: string; installed: boolean; command: string }[];
   /** The folder is not trusted: its own extensions wait for that. */

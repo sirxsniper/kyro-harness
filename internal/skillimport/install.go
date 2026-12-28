@@ -177,14 +177,21 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 		e.out("info", detail)
 	}
 	for _, b := range fresh {
-		if err := e.write(b, withPrograms); err != nil {
+		// In the other app's folder its plugin.json stays that app's: off.
+		if err := e.write(b, withPrograms && !(e.o.Shared && b.scope != "project")); err != nil {
 			return Result{}, err
 		}
 	}
 	if s := e.o.Settings; s != nil && withPrograms && !r.Native {
 		changed := false
 		for _, b := range fresh {
-			if b.programs() && s.SetProgramsOn(b.name, true) {
+			if !b.programs() {
+				continue
+			}
+			if s.SetProgramsOn(b.name, true) {
+				changed = true
+			}
+			if rec, ok := ReadRecord(b.dest); ok && s.SetProgramsRuns(b.name, rec.Runs) {
 				changed = true
 			}
 		}
@@ -587,7 +594,7 @@ func (e *Engine) choose(ctx context.Context, plan *Plan, base *bundle, lay Layou
 			return nil, false, headless(r)
 		}
 		var err error
-		chosen, err = e.pick(lay, units, r, a, plan)
+		chosen, err = e.pick(lay, units, r, a, plan, base)
 		if err != nil {
 			return nil, false, err
 		}
@@ -667,7 +674,7 @@ func (e *Engine) choose(ctx context.Context, plan *Plan, base *bundle, lay Layou
 }
 
 // pick asks which: All / Choose / No, and the rows when Choose.
-func (e *Engine) pick(lay Layout, units []unit, r Request, a Asker, plan *Plan) ([]unit, error) {
+func (e *Engine) pick(lay Layout, units []unit, r Request, a Asker, plan *Plan, base *bundle) ([]unit, error) {
 	nSkills, nPlugins := 0, 0
 	for _, u := range units {
 		if u.entry != nil {
@@ -725,8 +732,28 @@ func (e *Engine) pick(lay Layout, units []unit, r Request, a Asker, plan *Plan) 
 	case i == 0:
 		return units, nil
 	}
+	// The pick list is the install question for the skills ticked (they
+	// add instructions only): it says where they are from and what each
+	// carries (rows), as the preview would.
+	names := base.st.names()
+	for i, u := range units {
+		if u.entry != nil {
+			continue
+		}
+		var more []string
+		switch n := scriptsIn(names, u.skill); {
+		case n == 1:
+			more = append(more, "has scripts/ (1 file)")
+		case n > 1:
+			more = append(more, fmt.Sprintf("has scripts/ (%d files)", n))
+		}
+		more = append(more, u.skill.Flags...)
+		if len(more) > 0 {
+			rows[i].Detail = cutLine(rows[i].Detail+" · "+strings.Join(more, "; "), 240)
+		}
+	}
 	pin(a, plan)
-	idx, err := a.ChooseMany("Which of "+where+"?", "", rows)
+	idx, err := a.ChooseMany("Which of "+where+"?", pickHead(base, units), rows)
 	switch {
 	case errors.Is(err, ErrNoOneToAsk):
 		return nil, headless(r)
@@ -743,6 +770,57 @@ func (e *Engine) pick(lay Layout, units []unit, r Request, a Asker, plan *Plan) 
 		return nil, ErrDeclined
 	}
 	return out, nil
+}
+
+// pickHead is what a pick list says above its rows: where they are from
+// (with its commit) and where they go, and that the skills ticked are
+// installed at once (instructions only) while a plugin that runs programs
+// is asked about again.
+func pickHead(base *bundle, units []unit) string {
+	st := base.st
+	from := shown(base.recordSource())
+	if st.kind == "npm" {
+		from = st.source + "@" + st.version
+	}
+	if at := st.at(""); len(at) > 0 {
+		from += " (" + strings.Join(at, ", ") + ")"
+	}
+	where := "yours, every project"
+	if base.scope == "project" {
+		where = "this project only"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "From %s\n", from)
+	fmt.Fprintf(&b, "Into %s (%s)\n", ext.ShortPath(base.plugins), where)
+	plugins := false
+	for _, u := range units {
+		plugins = plugins || u.entry != nil
+	}
+	b.WriteString("The skills you tick are installed at once: they add instructions only, and nothing in them runs by itself (a script runs only when the model runs it, with your usual approval).\n")
+	if plugins {
+		b.WriteString("A plugin you tick is fetched first; one with hooks or MCP servers shows what they run and asks again.\n")
+	}
+	return b.String()
+}
+
+// scriptsIn counts the files of a skill's scripts/ folder among names
+// (what was fetched: the tree of a repository not fetched whole yet).
+func scriptsIn(names []string, s Found) int {
+	if s.File != "" {
+		return 0
+	}
+	prefix := strings.Trim(filepath.ToSlash(s.Dir), "/")
+	if prefix != "" {
+		prefix += "/"
+	}
+	prefix += "scripts/"
+	n := 0
+	for _, p := range names {
+		if strings.HasPrefix(p, prefix) {
+			n++
+		}
+	}
+	return n
 }
 
 // findSkill finds a skill by its name or its folder's.
@@ -1468,6 +1546,7 @@ func (e *Engine) write(b *bundle, programsOn bool) error {
 	rec := b.record(e.o.Now())
 	if !b.native {
 		rec.Files = contentHashes(tmp)
+		rec.Runs = RunsHash(tmp)
 	}
 	if err := WriteRecord(tmp, rec); err != nil {
 		return err
@@ -1571,16 +1650,7 @@ func (bd *bundle) describe(p *Plan) string {
 	if bd.st.kind == "npm" {
 		from = bd.st.source + "@" + bd.st.version
 	}
-	var at []string
-	if h := shortHash(bd.st.commit); h != "" {
-		at = append(at, h)
-	}
-	if !bd.st.date.IsZero() {
-		at = append(at, bd.st.date.Format("2 Jan 2006"))
-	}
-	if bd.st.ref != "" && !isFullSHA(bd.st.ref) {
-		at = append([]string{bd.st.ref}, at...)
-	}
+	at := bd.st.at("")
 	head := fmt.Sprintf("Install %q from %s", bd.name, from)
 	if bd.rel != "" && bd.st.kind == "git" {
 		at = append([]string{bd.rel}, at...)

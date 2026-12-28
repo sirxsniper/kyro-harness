@@ -124,7 +124,7 @@ export function toolLook(name: string, family?: string, status?: string): { icon
   if (/^workflow/.test(n)) return by("workflow", "var(--accent)");
   if (/^(job|jobs|bg|background)/.test(n)) return by("job", "var(--warn)");
   if (/^(ask|approve|question|ask_user)/.test(n)) return by("help", "var(--warn)");
-  if (/^(memory|remember|note)/.test(n)) return by("note", "var(--light)");
+  if (/^(memory|save_memory|remember|note)/.test(n)) return by("note", "var(--light)"); // save_memory: old conversations' name
   if (/^(code|lsp|definition|references|symbols)/.test(n)) return by("code", "var(--light)");
   if (/^skill/.test(n)) return by("sparkle", "var(--light)");
   if (/^(script|codemode)/.test(n)) return by("script", "var(--light)");

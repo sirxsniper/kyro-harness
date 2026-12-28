@@ -4,9 +4,9 @@
 // is optional inside the app, where getApp() gives them: backend, app
 // (BootInfo.app), prefs, session (the Session on screen: Kyro's own
 // settings are read and changed through it), section ("models",
-// "behaviour", "safety", "remote", "extensions", "instructions",
-// "appearance", "alerts", "keyboard", "updates", or another name for one:
-// "keys", "mcp", "memory"…), chrome (draw its own title bar with the window
+// "behaviour", "safety", "remote", "extensions", "skills", "memory",
+// "instructions", "appearance", "alerts", "keyboard", "updates", or
+// another name for one: "keys", "mcp", "otherskills"…), chrome (draw its own title bar with the window
 // buttons), onclose (default: back to the conversation).
 //
 // FirstRun (the whole body while app.firstRun): backend, app, sessions,

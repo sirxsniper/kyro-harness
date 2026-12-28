@@ -4,6 +4,7 @@
 // the terminal comes back with ask; the same call with yes does it.
 
 import type { Backend, DoctorReport, MCPCheck, SetupResult, UserTheme } from "../../contract";
+import { forgetPlugin } from "./skills";
 
 type Setup = Pick<Backend, "plugin" | "mcpServer" | "doctor" | "reservedPorts" | "setReservedPorts" | "openEngineFile" | "themes" | "importTheme" | "saveTheme">;
 
@@ -59,6 +60,7 @@ export function mockSetup(): Setup {
           if (!req.yes) {
             return { done: false, lines: [], ask: { title: "Remove the plugin " + req.name + "?", detail: "Its folder is deleted.", options: ["Yes, remove it", "No"] } };
           }
+          forgetPlugin(req.name ?? "");
           return { done: true, reload: true, lines: [said("ok", `Removed ${req.name}. Kyro stops loading it at the next start.`)] };
         default:
           return { done: true, reload: true, lines: [said("ok", `Plugin ${req.name} turned ${req.action === "enable" ? "on" : "off"}; this applies from the next start.`)] };
@@ -127,7 +129,7 @@ export function mockSetup(): Setup {
         project_instructions: (req.folder || "D:\\Projects\\kyro-console") + "\\KYRO.md",
         settings: home + "\\settings.json",
         project_settings: (req.folder || "D:\\Projects\\kyro-console") + "\\.kyro\\settings.json",
-        memory: home + "\\memory\\kyro-console-1a2b3c4d",
+        memory: "C:\\Users\\you\\.kyro\\memory", // memory's folder (Kyro Code's when shared), made first
         home,
       };
       return at[req.which] ?? home;

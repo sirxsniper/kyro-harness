@@ -17,6 +17,7 @@
   import Tile from "./ui/Tile.svelte";
   import PromptHost from "./prompts/PromptHost.svelte";
   import SetupAskDialog from "./prompts/SetupAskDialog.svelte";
+  import SkillPick from "./dialogs/SkillPick.svelte";
 
   // Every prop is optional inside the app: the shell's state (getApp())
   // gives the backend, the app, the prefs, the session on screen, the
@@ -75,9 +76,11 @@
     "remote-control": "remote",
     mcp: "extensions",
     plugins: "extensions",
-    skills: "extensions",
     hooks: "extensions",
-    memory: "instructions",
+    otherskills: "skills",
+    memorynotes: "memory",
+    memoryauto: "memory",
+    machines: "memory",
     theme: "appearance",
     motion: "appearance",
     notifications: "alerts",
@@ -107,6 +110,7 @@
       return session?.info.folder || session?.status?.folder || session?.hello?.root || "";
     },
     open: (d) => (dialog = d),
+    go: (id) => void jump(id),
   });
 
   $effect(() => engine.attach(session));
@@ -325,6 +329,7 @@
 
   <PromptHost {engine} {backend} />
   <SetupAskDialog {setup} />
+  <SkillPick {setup} />
   {#if dialog === "import"}
     {#await import("./dialogs/ImportDialog.svelte") then m}<m.default onclose={() => (dialog = "")} />{/await}
   {:else if dialog === "remote"}

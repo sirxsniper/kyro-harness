@@ -157,8 +157,8 @@ test("palette commands that open the window's own views and popovers", async ({ 
   await expect(page.getByRole("complementary", { name: /code map/i }).or(page.getByRole("dialog", { name: /code map/i })).first()).toBeVisible();
   await shot(app, "palette-repomap-drawer");
   await escape(page);
-  // /mcp, /skills, /hooks, /plugins: Settings › Extensions; /connect: Settings › Models and servers
-  for (const [n, sec] of [["mcp", "extensions"], ["skills", "extensions"], ["hooks", "extensions"], ["plugins", "extensions"], ["connect", "models"]]) {
+  // /mcp, /hooks, /plugins: Settings › Extensions; /skills: Settings › Skills; /connect: Settings › Models and servers
+  for (const [n, sec] of [["mcp", "extensions"], ["skills", "skills"], ["hooks", "extensions"], ["plugins", "extensions"], ["connect", "models"]]) {
     await palette(app, n);
     await expect(page.locator(`section#set-${sec}`)).toBeInViewport();
     await escape(page);
@@ -250,7 +250,7 @@ test("palette commands that ask in a card: rewind, fork, memory, instructions, b
   await shot(app, "palette-fork-dialog");
   await page.getByRole("button", { name: "Cancel" }).click();
   await palette(app, "memory");
-  await cardTitle(page, /Memory · 0 notes for this project/);
+  await cardTitle(page, /Memory · 0 yours · 0 this project · 0 machines/);
   await escape(page);
   await palette(app, "instructions");
   await cardTitle(page, /Instructions Kyro follows/);

@@ -168,6 +168,11 @@ type Settings struct {
 	// PluginPrograms names the imported plugins whose hooks and MCP servers may
 	// run; an imported plugin's programs are off until you say yes. Yours only.
 	PluginPrograms []string `json:"plugin_programs_on,omitempty"`
+	// PluginProgramsRuns is, for an import in plugin_programs_on, what its
+	// hooks and MCP servers ran when you said yes (its record's runs): an
+	// update or a rollback that changes what runs needs a new yes, also
+	// when the other Kyro app made it in the folder the two share. Yours only.
+	PluginProgramsRuns map[string]string `json:"plugin_programs_runs,omitempty"`
 	// Memory is "on" (the default) or "off": off, Kyro neither finds nor saves memory.
 	Memory string `json:"memory,omitempty"`
 	// MemoryAuto is "on" (the default) or "off": on, Kyro records the machines
@@ -606,10 +611,10 @@ func (s *Settings) TakeExtensions(fresh *Settings) {
 	defer saveMu.Unlock()
 	s.MCPServers, s.Hooks, s.Permissions, s.PluginsDisabled = fresh.MCPServers, fresh.Hooks, fresh.Permissions, fresh.PluginsDisabled
 	s.OtherSkills = fresh.OtherSkills
-	s.SkillsDisabled, s.PluginPrograms = fresh.SkillsDisabled, fresh.PluginPrograms
+	s.SkillsDisabled, s.PluginPrograms, s.PluginProgramsRuns = fresh.SkillsDisabled, fresh.PluginPrograms, fresh.PluginProgramsRuns
 	s.Memory, s.MemoryAuto, s.ShareWithCode = fresh.Memory, fresh.MemoryAuto, fresh.ShareWithCode
 	s.syncedFrom(fresh, "mcp_servers", "hooks", "permissions", "plugins_disabled", "other_skills",
-		"skills_disabled", "plugin_programs_on", "memory", "memory_auto", "share_with_kyro_code")
+		"skills_disabled", "plugin_programs_on", "plugin_programs_runs", "memory", "memory_auto", "share_with_kyro_code")
 }
 
 // TakeSkillSettings sets the skill and plugin choices from a fresh Load: what
@@ -625,6 +630,7 @@ func (s *Settings) TakeSkillSettings(fresh *Settings) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	s.SkillsDisabled, s.PluginsDisabled, s.PluginPrograms, s.OtherSkills = fresh.SkillsDisabled, fresh.PluginsDisabled, fresh.PluginPrograms, fresh.OtherSkills
+	s.PluginProgramsRuns = fresh.PluginProgramsRuns
 	s.syncedFrom(fresh, SkillSettingKeys...)
 }
 
@@ -663,7 +669,7 @@ func (s *Settings) syncedFrom(fresh *Settings, keys ...string) {
 // SkillSettingKeys are the settings that decide which skills a new
 // conversation lists: the skills and plugins turned off, the imports whose
 // programs may run, and the other tools' skill folders.
-var SkillSettingKeys = []string{"skills_disabled", "plugins_disabled", "plugin_programs_on", "other_skills"}
+var SkillSettingKeys = []string{"skills_disabled", "plugins_disabled", "plugin_programs_on", "plugin_programs_runs", "other_skills"}
 
 // SkillSettingsText is the SkillSettingKeys of settings.json as the file
 // holds them now (another process may have changed them), one per line, for

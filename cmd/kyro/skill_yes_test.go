@@ -94,7 +94,7 @@ func TestSkillUpdateOfAFolderSaysNoQuestionMarks(t *testing.T) {
 		t.Fatalf("update --check: %v\n%s", err, out)
 	}
 	out, err = kyroSkill(t, "update", "notes", "-y")
-	if err != nil || !strings.Contains(out, "Updated notes. New conversations use it.") {
+	if err != nil || !strings.Contains(out, "Updated notes (1 file changed). New conversations use it.") {
 		t.Fatalf("update -y: %v\n%s", err, out)
 	}
 	out, err = kyroSkill(t, "remove", "notes", "-y")
