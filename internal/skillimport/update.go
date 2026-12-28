@@ -151,7 +151,7 @@ func (e *Engine) Update(ctx context.Context, name string, o UpdateOptions, a Ask
 	keepMine := false
 	if !o.Yes {
 		if a == nil {
-			return results, errHeadless("update")
+			return results, errHeadlessDo("Updating", strings.TrimSpace("update "+name))
 		}
 		edits := false
 		for _, p := range ready {
@@ -180,7 +180,7 @@ func (e *Engine) Update(ctx context.Context, name string, o UpdateOptions, a Ask
 			if err == nil && i == 1 {
 				var items []Item
 				for _, p := range ready {
-					items = append(items, Item{Label: p.in.Name, Detail: p.from + " → " + p.to})
+					items = append(items, Item{Label: p.in.Name, Detail: arrow(p.from, p.to)})
 				}
 				idx, err2 := a.ChooseMany("Update which?", "", items)
 				if err2 != nil || len(idx) == 0 {
@@ -197,7 +197,7 @@ func (e *Engine) Update(ctx context.Context, name string, o UpdateOptions, a Ask
 		}
 		switch {
 		case errors.Is(err, ErrNoOneToAsk):
-			return results, errHeadless("update")
+			return results, errHeadlessDo("Updating", strings.TrimSpace("update "+name))
 		case err != nil || i >= 2 && !keepMine:
 			return results, ErrDeclined
 		}
@@ -212,7 +212,11 @@ func (e *Engine) Update(ctx context.Context, name string, o UpdateOptions, a Ask
 		}
 		r := p.plan.result([]*bundle{p.b})
 		results = append(results, r)
-		e.out("ok", fmt.Sprintf("Updated %s (%s → %s). New conversations use it.", p.in.Name, p.from, p.to))
+		if a := arrow(p.from, p.to); a != "" {
+			e.out("ok", fmt.Sprintf("Updated %s (%s). New conversations use it.", p.in.Name, a))
+		} else {
+			e.out("ok", fmt.Sprintf("Updated %s. New conversations use it.", p.in.Name))
+		}
 	}
 	return results, nil
 }
@@ -409,6 +413,15 @@ func docFile(rel string) bool {
 	return false
 }
 
+// arrow is "719bc4d → 2c4e1a9", or "" when neither side has a commit (a
+// folder on this computer): "? → ?" says nothing.
+func arrow(from, to string) string {
+	if from == "?" && to == "?" {
+		return ""
+	}
+	return from + " → " + to
+}
+
 func shortOr(c string) string {
 	if h := shortHash(c); h != "" {
 		return h
@@ -449,7 +462,11 @@ func diffLines(old, next []string) []string {
 // describe is what an update changes.
 func (p *pending) describe() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  %s → %s\n", p.in.Name, p.from, p.to)
+	if a := arrow(p.from, p.to); a != "" {
+		fmt.Fprintf(&b, "%s  %s\n", p.in.Name, a)
+	} else {
+		fmt.Fprintf(&b, "%s\n", p.in.Name)
+	}
 	for i, ch := range p.changes {
 		if i == 15 {
 			fmt.Fprintf(&b, "    and %d more files\n", len(p.changes)-i)
@@ -580,7 +597,7 @@ func (e *Engine) Remove(name string, project bool, root string, a Asker) error {
 		i, err := a.Choose("Remove "+skillOnly+"?", ext.ShortPath(in.Dir), []string{"Remove only " + skillOnly, "Remove the whole bundle " + in.Name, "No"})
 		switch {
 		case errors.Is(err, ErrNoOneToAsk):
-			return errHeadless("remove " + name)
+			return errHeadlessDo("Removing "+name, "remove "+name)
 		case err != nil || i >= 2 || i < 0:
 			return ErrDeclined
 		case i == 0:
@@ -590,7 +607,7 @@ func (e *Engine) Remove(name string, project bool, root string, a Asker) error {
 		ok, err := a.Confirm("Remove "+in.Name+"?", ext.ShortPath(in.Dir)+" is deleted.", "Remove it", "No")
 		switch {
 		case errors.Is(err, ErrNoOneToAsk):
-			return errHeadless("remove " + name)
+			return errHeadlessDo("Removing "+name, "remove "+name)
 		case err != nil || !ok:
 			return ErrDeclined
 		}
@@ -699,7 +716,9 @@ func (e *Engine) Rollback(name string, project bool, root string, a Asker) error
 	// What going back changes, as an update shows it; what runs changing
 	// turns the programs off again.
 	var detail strings.Builder
-	detail.WriteString(from + " → " + to + "\n")
+	if a := arrow(from, to); a != "" {
+		detail.WriteString(a + "\n")
+	}
 	changes := diffHashes(contentHashes(cur), contentHashes(prev))
 	for i, ch := range changes {
 		if i == 15 {
@@ -726,7 +745,7 @@ func (e *Engine) Rollback(name string, project bool, root string, a Asker) error
 	ok, err := a.Confirm("Go back to the version of "+bundle+" before its last update?", detail.String(), "Go back", "No")
 	switch {
 	case errors.Is(err, ErrNoOneToAsk):
-		return errHeadless("rollback " + bundle)
+		return errHeadlessDo("Going back to the version before", "rollback "+bundle)
 	case err != nil || !ok:
 		return ErrDeclined
 	}
@@ -796,7 +815,7 @@ func (e *Engine) SetPrograms(name string, on bool, a Asker) error {
 		ok, err := a.Confirm("Let "+bundle+"'s hooks and MCP servers run?", b.String(), "Turn them on", "No")
 		switch {
 		case errors.Is(err, ErrNoOneToAsk):
-			return errHeadless("programs on " + bundle)
+			return errHeadlessDo("Turning its hooks and MCP servers on", "programs on "+bundle)
 		case err != nil || !ok:
 			return ErrDeclined
 		}

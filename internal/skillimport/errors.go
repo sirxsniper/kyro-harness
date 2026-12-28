@@ -111,6 +111,13 @@ func errHeadless(link string) *Error {
 	return fail("E15", "Installing needs a yes and no one can answer here: run `kyro skill add %s` in a terminal.", link)
 }
 
+// errHeadlessDo is E15 for a kyro skill command other than add (update,
+// remove, rollback, programs on, link): what it does needs a yes and no
+// one can answer.
+func errHeadlessDo(what, command string) *Error {
+	return fail("E15", "%s needs a yes and no one can answer here: run `kyro skill %s` in a terminal, or add -y.", what, command)
+}
+
 func errUntrusted() *Error {
 	return fail("E16", "This folder is not trusted yet, so it cannot have skills of its own. Trust it first (Kyro asks when you open it), or install for yourself without --project.")
 }

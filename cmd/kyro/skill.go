@@ -146,7 +146,7 @@ func runSkill(args []string) error {
 	}
 	var a skillimport.Asker = termAsker{}
 	if o.yes {
-		a = skillimport.YesAsker{}
+		a = yesSaid{}
 	}
 	switch sub {
 	case "add", "install":
@@ -402,6 +402,34 @@ var readLine = func(prompt string) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
+// yesSaid answers kyro skill's questions yes (-y) and prints what it said
+// yes to: the hooks and MCP servers programs on lets run, what a remove
+// deletes, the folders link reads.
+type yesSaid struct{}
+
+func (yesSaid) Confirm(title, detail, yes, no string) (bool, error) {
+	sayYes(title, detail, yes)
+	return true, nil
+}
+
+func (yesSaid) Choose(title, detail string, options []string) (int, error) {
+	sayYes(title, detail, options[0])
+	return 0, nil
+}
+
+func (yesSaid) ChooseMany(title, detail string, items []skillimport.Item) ([]int, error) {
+	return skillimport.YesAsker{}.ChooseMany(title, detail, items)
+}
+
+// sayYes prints a question -y answered and the answer.
+func sayYes(title, detail, answer string) {
+	tui.Say("title", title)
+	if strings.TrimSpace(detail) != "" {
+		sayBlock(detail)
+	}
+	tui.Say("dim", "-y: "+answer+".")
+}
+
 // termAsker asks on the terminal: a pick list is a numbered list and the
 // numbers typed.
 type termAsker struct{}
@@ -628,12 +656,15 @@ func skillFind(e *skillimport.Engine, s *config.Settings, root, only string) err
 	for _, sk := range loadedSkills(s, root).skills {
 		loaded[strings.ToLower(sk.Name)] = true
 	}
-	shown := 0
+	shown, id := 0, "pi"
 	for _, h := range e.Local(root) {
 		if only != "" && h.ID != only {
 			continue
 		}
 		shown++
+		if shown == 1 || only != "" {
+			id = h.ID
+		}
 		tui.Say("title", fmt.Sprintf("%s (%s)", h.Title, h.ID))
 		for _, d := range h.Folders {
 			tui.Say("dim", ext.ShortPath(d))
@@ -660,7 +691,7 @@ func skillFind(e *skillimport.Engine, s *config.Settings, root, only string) err
 		return nil
 	}
 	fmt.Println()
-	tui.Say("dim", "kyro skill add pi:<name> copies one in; kyro skill link pi uses that tool's folders in place.")
+	tui.Say("dim", "kyro skill add "+id+":<name> copies one in; kyro skill link "+id+" uses that tool's folders in place.")
 	return nil
 }
 

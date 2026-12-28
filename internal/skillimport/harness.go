@@ -499,7 +499,7 @@ func (e *Engine) Link(target string, a Asker) ([]string, error) {
 		b.WriteString("Kyro reads them in place, below its own skills; they change when the other app changes them.\n")
 		ok, err := a.Confirm("Use these skills folders?", b.String(), "Use them", "No")
 		if errors.Is(err, ErrNoOneToAsk) {
-			return nil, errHeadless("link " + target)
+			return nil, errHeadlessDo("Linking "+target, "link "+target)
 		}
 		if err != nil || !ok {
 			return nil, ErrDeclined
