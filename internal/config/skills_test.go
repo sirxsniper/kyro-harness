@@ -146,8 +146,9 @@ func TestPluginDataDir(t *testing.T) {
 }
 
 // The memory switches another process saved (kyro memory off, kyro memory
-// auto off) are taken from the file with the skill settings, or alone at a
-// new conversation, as read: this process's next save keeps them.
+// auto off) are taken alone, at a new conversation, never with the skill
+// settings (loaded again in the middle of one); either way this process's
+// next save keeps what the file has.
 func TestTakeMemorySwitches(t *testing.T) {
 	t.Setenv("KYRO_HOME", t.TempDir())
 	s, _ := Load()
@@ -156,13 +157,20 @@ func TestTakeMemorySwitches(t *testing.T) {
 	}
 	other, _ := Load()
 	other.Memory, other.MemoryAuto = "off", "off"
+	other.SkillsDisabled = []string{"foo"}
 	if err := other.Save(); err != nil {
 		t.Fatal(err)
 	}
 	fresh, _ := Load()
 	s.TakeSkillSettings(fresh)
-	if s.MemoryOn() || s.MemoryAutoOn() {
-		t.Fatalf("not taken with the skill settings: %q %q", s.Memory, s.MemoryAuto)
+	if !s.MemoryOn() || !s.MemoryAutoOn() || !s.SkillDisabled("foo") {
+		t.Fatalf("taken with the skill settings: %q %q, skills off %v", s.Memory, s.MemoryAuto, s.SkillsDisabled)
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := Load(); again.MemoryOn() || again.MemoryAutoOn() {
+		t.Fatalf("a save after the skill settings wrote the switches back: %q %q", again.Memory, again.MemoryAuto)
 	}
 	other.Memory, other.MemoryAuto = "", "off"
 	if err := other.Save(); err != nil {

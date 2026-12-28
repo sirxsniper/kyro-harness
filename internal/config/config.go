@@ -615,15 +615,17 @@ func (s *Settings) TakeExtensions(fresh *Settings) {
 // TakeSkillSettings sets the skill and plugin choices from a fresh Load: what
 // another process (kyro skill off in another terminal, Kyro Desktop, a hand
 // edit) changed in settings.json, which the next new conversation's list of
-// skills follows; and the memory switches (kyro memory on|off, kyro memory
-// auto on|off), which the next new conversation follows. As with
-// TakeExtensions, they count as read from the file.
+// skills follows. As with TakeExtensions, they count as read from the file.
+// The memory switches are not taken here: a session loads its skills again
+// in the middle of a conversation, and a conversation keeps the memory
+// switches it started with (TakeMemorySettings, at the next new one). A
+// later save of this process's still leaves the file's switches as they
+// are, as a save writes only what changed here.
 func (s *Settings) TakeSkillSettings(fresh *Settings) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	s.SkillsDisabled, s.PluginsDisabled, s.PluginPrograms, s.OtherSkills = fresh.SkillsDisabled, fresh.PluginsDisabled, fresh.PluginPrograms, fresh.OtherSkills
-	s.Memory, s.MemoryAuto = fresh.Memory, fresh.MemoryAuto
-	s.syncedFrom(fresh, append(append([]string(nil), SkillSettingKeys...), MemorySettingKeys...)...)
+	s.syncedFrom(fresh, SkillSettingKeys...)
 }
 
 // MemorySettingKeys are the memory switches: whether memory is on, and
