@@ -196,24 +196,31 @@ func (c *Command) pluginDir() string {
 
 // expandDefaults fills ${NAME:-default}: the value, or the default when
 // there is none.
+// The scan goes on after what it put in, so a value that holds the form
+// itself is left as it is.
 func expandDefaults(body, name, value string) string {
 	open := "${" + name + ":-"
+	var b strings.Builder
 	for {
 		i := strings.Index(body, open)
 		if i < 0 {
-			return body
+			break
 		}
 		j := strings.IndexByte(body[i+len(open):], '}')
 		if j < 0 {
-			return body
+			break
 		}
 		def := body[i+len(open) : i+len(open)+j]
 		v := value
 		if v == "" {
 			v = def
 		}
-		body = body[:i] + v + body[i+len(open)+j+1:]
+		b.WriteString(body[:i])
+		b.WriteString(v)
+		body = body[i+len(open)+j+1:]
 	}
+	b.WriteString(body)
+	return b.String()
 }
 
 // expandPositional fills the arguments of a command with args: set. A $

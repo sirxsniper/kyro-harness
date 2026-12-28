@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A native command (no args: key) keeps $1 and shell snippets as written;
@@ -84,4 +85,28 @@ func mkdirWrite(path, text string) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(text), 0o644)
+}
+
+// A typed value that holds ${ARGUMENTS:-…} itself is put in once and left
+// as it is: the scan goes on after it (it used to scan it again, forever).
+func TestDefaultsValueHoldsTheForm(t *testing.T) {
+	for _, mode := range []string{"", "pi", "claude0"} {
+		c := Parse("cmd", "---\nargs: "+mode+"\n---\nDo ${ARGUMENTS:-x} now.")
+		if mode == "" {
+			c = Parse("cmd", "Do ${ARGUMENTS:-x} now.")
+		}
+		done := make(chan string, 1)
+		go func() { done <- c.Expand("${ARGUMENTS:-y}") }()
+		select {
+		case got := <-done:
+			if !strings.Contains(got, "Do ${ARGUMENTS:-y} now.") {
+				t.Fatalf("%q: %q", mode, got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%q: Expand did not return", mode)
+		}
+	}
+	if got := expandDefaults("a ${ARGUMENTS:-1} b ${ARGUMENTS:-2} c", "ARGUMENTS", ""); got != "a 1 b 2 c" {
+		t.Fatalf("defaults: %q", got)
+	}
 }
