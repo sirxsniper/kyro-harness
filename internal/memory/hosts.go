@@ -254,8 +254,11 @@ const (
 
 // Record keeps what a turn did on the machines its commands reached: one
 // activity for each machine, with at most 5 distinct commands of at most
-// 160 bytes each (the caller hides secrets in them first). A machine
-// reached for the first time gets a record of its own.
+// 160 bytes each. The caller hides the secrets it knows of first; Record
+// hides the passwords a command line gives by a program's flag (mysql -pX,
+// --password=X, a token in a header: hideCommand) and leaves out a command
+// the secret check still refuses, and a user it refuses. A machine reached
+// for the first time gets a record of its own.
 func (s *Store) Record(uses []HostUse, a Activity) error {
 	if s == nil || len(uses) == 0 {
 		return nil
@@ -266,7 +269,11 @@ func (s *Store) Record(uses []HostUse, a Activity) error {
 	a.At = a.At.Truncate(time.Second)
 	var cmds []string
 	for _, c := range a.Commands {
-		c = cut(oneLine(c), maxCommand)
+		c = hideCommand(oneLine(c))
+		if s.guard(c) != nil {
+			continue // it still looks like it holds a password: not kept
+		}
+		c = cut(c, maxCommand)
 		if c != "" && !containsFold(cmds, c) && len(cmds) < maxCommands {
 			cmds = append(cmds, c)
 		}
@@ -329,8 +336,8 @@ func (s *Store) mergeUse(h *Host, u HostUse) {
 	if h.CT != "" && h.Via == "" {
 		h.Via = h.Address
 	}
-	if u.User != "" && !strings.Contains(u.User, "$") && !containsFold(h.Users, u.User) {
-		h.Users = append(h.Users, u.User)
+	if user := loginUser(u.User); user != "" && s.guard(user) == nil && !containsFold(h.Users, user) {
+		h.Users = append(h.Users, user)
 	}
 	if u.Port != 0 && h.CT == "" {
 		h.Port = u.Port

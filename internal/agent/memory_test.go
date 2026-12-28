@@ -198,6 +198,44 @@ func TestActivityScrubbed(t *testing.T) {
 	}
 }
 
+// A password a program takes by a flag of its own is never kept in the
+// machine's record, so a conversation in another project that names the
+// machine is not shown it.
+func TestRecordedPasswordNotRecalled(t *testing.T) {
+	mt := newMemTest(t, shellCall(`./ssh root@192.0.2.5 "mysql -uroot -pHunter2xyz -e 'show databases'"`), "Listed.")
+	fakeSSH(t, mt.root, 0)
+	mt.run(t, "list the databases")
+	h, found := mt.store.Host("192.0.2.5")
+	if !found {
+		t.Fatal(mt.store.Hosts())
+	}
+	if c := strings.Join(h.Activity[0].Commands, " "); c != "mysql -uroot -p[hidden] -e 'show databases'" {
+		t.Fatalf("kept: %q", c)
+	}
+	other := memory.Open(mt.store.Root(), memory.Options{Guard: tools.MemoryGuard, SSHConfig: "-"})
+	hits := other.Recall("is mysql still up on 192.0.2.5?", "other-0b1c2d3e", map[string]bool{})
+	if len(hits) != 1 || hits[0].Host == nil {
+		t.Fatalf("recalled: %+v", hits)
+	}
+	if lines := memory.FormatHits(hits, 1800); strings.Contains(lines, "Hunter2xyz") || !strings.Contains(lines, "-p[hidden]") {
+		t.Fatalf("shown: %s", lines)
+	}
+}
+
+// ssh -T git@github.com is git's, not a machine: nothing recorded, no
+// reminder, no step more.
+func TestGitRemoteNotAMachine(t *testing.T) {
+	mt := newMemTest(t, shellCall("./ssh -T git@github.com"), "Your key works.")
+	fakeSSH(t, mt.root, 1)
+	mt.run(t, "does my github key work?")
+	if hosts := mt.store.Hosts(); len(hosts) != 0 {
+		t.Fatalf("recorded: %+v", hosts)
+	}
+	if all := strings.Join(mt.sent(), "\n"); strings.Contains(all, "memory has no note") || len(*mt.seen) != 2 {
+		t.Fatalf("%d requests: %s", len(*mt.seen), all)
+	}
+}
+
 // In host mode the machine is recorded when it is turned on, and every
 // command run there is work on it; a bare pct is a container on it.
 func TestHostModeRecorded(t *testing.T) {

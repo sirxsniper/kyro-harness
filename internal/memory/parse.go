@@ -351,7 +351,7 @@ func sshUses(args []string, cfg *SSHConfig, depth int) []HostUse {
 	}
 	u.Kind = "ssh"
 	if user != "" && !strings.Contains(args[i], "@") { // user@ wins over -l and the config
-		u.User = user
+		u.User = loginUser(user)
 	}
 	if port != 0 {
 		u.Port = port
@@ -361,6 +361,9 @@ func sshUses(args []string, cfg *SSHConfig, depth int) []HostUse {
 			u.Alias = u.Address
 		}
 		u.Address = hostName
+	}
+	if gitRemote(u) || isLocal(u.Address) { // -l git, -o HostName=github.com
+		return nil
 	}
 	u.Remote = strings.TrimSpace(strings.Join(args[i+1:], " "))
 	if u.Remote == "" || depth > 1 {
@@ -417,10 +420,7 @@ func destination(d string, cfg *SSHConfig) (HostUse, bool) {
 		}
 	}
 	if i := strings.LastIndex(d, "@"); i >= 0 {
-		u.User, d = d[:i], d[i+1:]
-		if u.User == "" || strings.Contains(u.User, "$") {
-			u.User = ""
-		}
+		u.User, d = loginUser(d[:i]), d[i+1:]
 	}
 	d = strings.Trim(d, "[]")
 	if !validHost(d) {
@@ -438,10 +438,34 @@ func destination(d string, cfg *SSHConfig) (HostUse, bool) {
 			u.Port = port
 		}
 	}
-	if isLocal(u.Address) {
+	if isLocal(u.Address) || gitRemote(u) {
 		return HostUse{}, false
 	}
 	return u, true
+}
+
+// loginUser is the user of user@host: "" for a variable; user:password's
+// user alone (the password is never kept).
+func loginUser(user string) string {
+	if i := strings.IndexByte(user, ':'); i >= 0 {
+		user = user[:i]
+	}
+	if strings.Contains(user, "$") {
+		return ""
+	}
+	return user
+}
+
+// gitHosts are the git services whose ssh is git's, not a machine's.
+var gitHosts = map[string]bool{"github.com": true, "ssh.github.com": true, "gitlab.com": true, "altssh.gitlab.com": true,
+	"bitbucket.org": true, "altssh.bitbucket.org": true, "codeberg.org": true, "gitea.com": true, "git.sr.ht": true,
+	"ssh.dev.azure.com": true, "vs-ssh.visualstudio.com": true, "aur.archlinux.org": true, "git.heroku.com": true,
+	"source.developers.google.com": true}
+
+// gitRemote reports a git remote, which is no machine: user git anywhere
+// (ssh -T git@github.com, a Gitea's git@192.0.2.30), or a git service.
+func gitRemote(u HostUse) bool {
+	return strings.EqualFold(u.User, "git") || gitHosts[strings.ToLower(strings.TrimSuffix(u.Address, "."))]
 }
 
 // reHostName is a machine's name or address as a command gives it.

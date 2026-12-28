@@ -33,12 +33,17 @@ it): memory is read only when it is needed.
   is named so the model can update or forget it. Kinds `user` and `host` are yours (every project); the others are
   this project's.
 - **Kyro records machines itself** (automatic saving): after each command, the machines it reached over ssh, mosh,
-  scp, rsync, sftp, or pct and qm inside them, with up to 5 of the commands run there each turn; passwords and keys
-  are hidden. A remote command that failed still means the machine was reached (`systemctl status` of a stopped
-  service exits 3); ssh's own failure (exit 255, no route, refused, a login that failed) records nothing, and a copy
-  is recorded only when it worked. In host mode, every command is work on that machine. `ssh pve` and
-  `ssh root@<its HostName>` are one machine when `~/.ssh/config` says so (Kyro reads its Host, HostName, User, Port
-  and Include lines only, never a key).
+  scp, rsync, sftp, or pct and qm inside them, with up to 5 of the commands run there each turn. A password in a
+  command is saved as `[hidden]`: the ones Kyro knows of (what you typed as a secret, `sshpass -p`, `curl -u`,
+  `PGPASSWORD=`, a login in an address, a known token) and the ones a program takes by a flag of its own (`mysql -pX`,
+  `--password=X` and its kin, `redis-cli -a X`, `docker login -p X`, `mongosh -p X`, `ldapsearch -w X`,
+  `smbclient -U user%X`, `htpasswd -b`, an `Authorization:` or token header, `echo X | sudo -S`); a command that
+  still looks like it holds one is left out, and `user:password@host` keeps only the user. A git remote
+  (`ssh -T git@github.com`, user `git` anywhere) is not a machine. A remote command that failed still means the
+  machine was reached (`systemctl status` of a stopped service exits 3); ssh's own failure (exit 255, no route,
+  refused, a login that failed) records nothing, and a copy is recorded only when it worked. In host mode, every
+  command is work on that machine. `ssh pve` and `ssh root@<its HostName>` are one machine when `~/.ssh/config` says
+  so (Kyro reads its Host, HostName, User, Port and Include lines only, never a key).
 - **Reminders**, at most one extra step a turn: when you ask Kyro to remember something and nothing was saved, and
   when it worked on a machine no note is about.
 - **Never saved:** a password, key or token (or its `$KYRO_SECRET_n`): save how to get in instead ("key login as
