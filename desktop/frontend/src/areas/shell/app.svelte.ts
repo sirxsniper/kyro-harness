@@ -181,17 +181,17 @@ export class App {
     this.ui.rightTab = boot.prefs.rightTab ?? "work";
     this.applyLook();
     for (const info of boot.sessions ?? []) {
-      if (!this.sessions.get(info.id)) this.sessions.list.push(new Session(this.backend, info));
+      if (this.sessions.get(info.id)) continue;
+      const s = new Session(this.backend, info);
+      this.sessions.list.push(s);
+      // The session runs already (a reloaded page, another window, "Open in
+      // its own window"): its transcript and state come as a snapshot.
+      void s.send({ type: "desktop.resync" }).catch(() => {});
     }
     // A window opened on a session's work ("Open in its own window": ?view=work&session=s2).
     const route = new URLSearchParams(location.search);
     const routed = route.get("view") === "work" ? route.get("session") : null;
     if (routed && this.sessions.get(routed)) {
-      // this window starts after the session did: its transcript comes as a snapshot
-      void this.sessions
-        .get(routed)!
-        .send({ type: "desktop.resync" })
-        .catch(() => {});
       this.show(routed);
       this.openView("work");
     } else if (boot.open?.session) this.show(boot.open.session);
