@@ -104,7 +104,9 @@ On macOS and Linux, Kyro makes its sign-in files and `keys.json` readable only b
 
 The portable app keeps all of it in the `Kyro Desktop Data` folder beside itself, its keys and MCP sign-ins too (in `keys.json` there), never in Windows Credential Manager. Anyone who can open that folder can read them, so put the portable app in a folder only you can open.
 
-Kyro Desktop looks in Kyro Code's folder only to offer, and on your yes run, the import of your Kyro Code settings, and never changes it.
+Kyro Desktop looks in Kyro Code's folder only to offer, and on your yes run, the import of your Kyro Code settings, and to use the memory it shares with Kyro Code (below); it changes nothing else there.
+
+**Memory** ([memory.md](memory.md)) is in `memory` in that folder: the notes you and the model saved, and the machines Kyro reached over ssh, scp, rsync or pct with up to 5 of the commands run there each turn. Passwords, keys and tokens are never saved in a note, and are hidden in the recorded commands. Kyro reads `~/.ssh/config` only for its Host, HostName, User, Port and Include lines, never a key or `known_hosts`. Memory goes to the model only as the notes a message names, a command reaches or the model searches for, never as a whole. The installed Kyro Desktop uses Kyro Code's memory (`~/.kyro/memory`) unless you turn that off in its settings, and on its first start copies its own notes there, leaving the originals; the portable app keeps its own. `kyro memory off`, or `kyro memory auto off` for the recording alone, stops it; `kyro memory forget` deletes a note or a machine.
 
 ## Removing the apps and your data
 

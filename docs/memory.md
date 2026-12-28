@@ -1,0 +1,93 @@
+# Memory between conversations
+
+Kyro keeps what a later conversation will need: notes about you and your machines for every project, notes for
+this project, and a record of the machines it worked on over ssh, scp or pct with what it ran there. None of it is
+in the system prompt, so the start of every request stays the same bytes from chat to chat (the model's server keeps
+it): memory is read only when it is needed.
+
+## When memory is read
+
+- **Your message names something memory knows.** An IP address, a container (`CT 132`, `LXC 132`, `vm 105`),
+  `user@host` of a known machine, a name a machine is known by (an address, a name saved in a note, an alias from
+  `~/.ssh/config`: "connect to pve again"), or a note's subject. Kyro adds the matching notes, newest first (at most
+  4 notes and 2 machines), to that message:
+
+  ```
+  [Kyro] From memory (the message names 192.0.2.50, CT 132); search memory for more:
+  - [u-20261228-121530] host · ct132 charades: The charades page runs in LXC CT 132 ...
+  - machine 192.0.2.4 CT 132 (root) · last used 28 Dec 12:05 in charades: systemctl reload nginx
+  ```
+
+  Each is shown once a conversation. Everyday words never count: "deploy the page" or "write fizzbuzz.py" reads
+  nothing. A name that is a common word (`web`, `db`, `nas`) counts only as `user@web` or next to ssh, host, server,
+  machine, box, connect, log in, LXC, CT or VM.
+- **A command reaches a machine memory knows.** Its result gets what memory knows of it, once a conversation.
+- **Host mode** (`/host`, `--host`) on a machine memory knows: what it knows joins the note that says host mode is on.
+- **The model searches.** The `memory` tool's `search` finds notes and machines by words, an address or a container;
+  `scope: all` searches every project. `session_search` finds what was said and the commands run in earlier sessions.
+
+## What is saved
+
+- **The model saves facts** with the `memory` tool: one fact a note, with a subject, so the same subject updates its
+  note (the text it replaced is kept, so it can be undone). A note of nearly the same words is updated; a similar one
+  is named so the model can update or forget it. Kinds `user` and `host` are yours (every project); the others are
+  this project's.
+- **Kyro records machines itself** (automatic saving): after each command, the machines it reached over ssh, mosh,
+  scp, rsync, sftp, or pct and qm inside them, with up to 5 of the commands run there each turn; passwords and keys
+  are hidden. A remote command that failed still means the machine was reached (`systemctl status` of a stopped
+  service exits 3); ssh's own failure (exit 255, no route, refused, a login that failed) records nothing, and a copy
+  is recorded only when it worked. In host mode, every command is work on that machine. `ssh pve` and
+  `ssh root@<its HostName>` are one machine when `~/.ssh/config` says so (Kyro reads its Host, HostName, User, Port
+  and Include lines only, never a key).
+- **Reminders**, at most one extra step a turn: when you ask Kyro to remember something and nothing was saved, and
+  when it worked on a machine no note is about.
+- **Never saved:** a password, key or token (or its `$KYRO_SECRET_n`): save how to get in instead ("key login as
+  root"). A note holds at most 600 characters; each scope at most 1,000 notes.
+- **How to work** ("always use pnpm") is not a memory note: memory is not read in every conversation, so such a rule
+  goes in KYRO.md (`~/.kyro/KYRO.md` for every project), and Kyro asks you before it changes that file.
+
+## Where it lives
+
+`~/.kyro/memory` (or `$KYRO_HOME/memory`):
+
+```
+user/<id>.md            yours: every project, both apps
+<project-slug>/<id>.md  one project's (a Kyro worktree uses its project's)
+<project-slug>/.project the project's folder
+hosts/<name>.json       the machines, written by Kyro
+```
+
+A note is a text file with a few lines of front matter (kind, subject, hosts, tags, where it came from, when it was
+changed, what it said before). Notes saved by Kyro v0.1.80 and older are plain text and are read as they are. Kyro
+Desktop uses Kyro Code's memory (Settings, Memory; the installed app, not the portable one), and on its first start
+copies in the notes it kept on its own.
+
+## Seeing and changing it
+
+- `/memory` in Kyro Code, and Settings › Memory in Kyro Desktop: your notes, this project's, the machines; search,
+  add, change, undo, delete; memory and automatic saving on or off.
+- On the command line:
+
+  ```
+  kyro memory list [--all]        your notes and this project's (--all: every project's)
+  kyro memory show <id>           one note whole, with what it said before its last change
+  kyro memory search <words>      notes and machines
+  kyro memory hosts               the machines and what was done there
+  kyro memory edit <id> [text]    change a note (no text: in your editor)
+  kyro memory undo <id>           back to what it said before its last change
+  kyro memory forget <id|machine> delete a note or a machine's record
+  kyro memory on|off              memory on or off
+  kyro memory auto on|off         automatic saving on or off
+  kyro memory export [file]       every note as JSON lines
+  ```
+
+  Notes are named `u-<id>` (yours) and `p-<id>` (this project's).
+
+## Turning it off
+
+- `kyro memory off` (the setting `"memory": "off"`): Kyro neither finds nor saves memory; the notes stay.
+  `kyro --no-memory` does the same for one session.
+- `kyro memory auto off` (`"memory_auto": "off"`): no machines recorded and no reminders; memory is saved only when
+  you ask, and found as before.
+
+Either way the start of the prompt does not change: the first message of a conversation says so instead.
