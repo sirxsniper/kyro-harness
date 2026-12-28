@@ -43,3 +43,25 @@ func TestMemoryGuardLoginInAddress(t *testing.T) {
 		t.Fatalf("a password in hosts: %v", err)
 	}
 }
+
+// A password told with words between it and "is" is a password memory
+// never keeps; a note that says what to pass to a program is no password.
+func TestMemoryGuardPasswordInWords(t *testing.T) {
+	for _, text := range []string{
+		"The root password of CT 132 is Hunter2-xyz9.",
+		"my root password there is Hunter2-xyz9",
+	} {
+		if MemoryGuard(text) == nil {
+			t.Errorf("kept %q", text)
+		}
+	}
+	for _, text := range []string{
+		"To deploy the charades page, pass --prod to deploy/deploy.sh and pass --no-cache to the build.",
+		"Pass `--original` to validate.py for a deck made from a template.",
+		"The password reset page of the shop is broken since the update.",
+	} {
+		if err := MemoryGuard(text); err != nil {
+			t.Errorf("refused %q: %v", text, err)
+		}
+	}
+}

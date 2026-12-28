@@ -58,6 +58,40 @@ func TestSecretsLeftOut(t *testing.T) {
 	}
 }
 
+// Scripts that only talk of passing arguments or read a key from the
+// environment are no secrets: Anthropic's docx, pptx and xlsx skills lost
+// scripts/office/soffice.py, validate.py and comment.py ("they must pass
+// -env:UserInstallation too", "pass --author to check"), and pi's
+// brave-search lost search.js (process.env.BRAVE_API_KEY), which broke them.
+func TestScriptsThatPassArgumentsKept(t *testing.T) {
+	env := newEnv(t)
+	src := filepath.Join(t.TempDir(), "office")
+	scripts := map[string]string{
+		"scripts/office/soffice.py":  `"""Callers that build their own argv must pass -env:UserInstallation too.` + "\n" + `"""` + "\nimport os\n",
+		"scripts/office/validate.py": `print("they were not checked against the original (pass --author to check).")` + "\n",
+		"scripts/comment.py":         "# if you pass already-escaped text (e.g. &amp;) use --raw\ntry:\n    run()\nexcept OSError:\n    pass\nreturn_code = 1\n",
+		"search.js":                  "const apiKey = process.env.BRAVE_API_KEY;\nif (!apiKey) process.exit(1);\n",
+		"setup.sh":                   `export BRAVE_API_KEY="your-api-key-here"` + "\n",
+	}
+	files := map[string]string{"SKILL.md": skillMD("office", "Office files.", "Run python scripts/office/validate.py out.docx.")}
+	for k, v := range scripts {
+		files[k] = v
+	}
+	writeAll(t, src, files)
+	res, err := env.add(Request{Source: src, Yes: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range scripts {
+		if !exists(filepath.Join(res.Dir, "skills", "office", filepath.FromSlash(name))) {
+			t.Errorf("%s was left out", name)
+		}
+	}
+	if strings.Contains(env.said(), "Left out") {
+		t.Errorf("said:\n%s", env.said())
+	}
+}
+
 // Documentation that shows an example key is kept, with a line.
 func TestMarkdownWithKeyKept(t *testing.T) {
 	env := newEnv(t)
