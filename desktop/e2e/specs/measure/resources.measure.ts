@@ -19,13 +19,18 @@
 //   KD_MEASURE_QUICK=1       shorter samples, no wait for idle sessions to end
 //   KD_PACKAGE_DIR=<dir>     where the installer and the portable exe are, for their sizes
 //   KD_MEASURE_BASELINE=<f>  an earlier run's JSON: the table shows its figures beside these
+//   KD_MEASURE_MEDIA=1       also idle with a conversation open that holds what Kyro Cloud makes (a picture,
+//                            an animation and two songs: a reopened conversation's log and files), last
 
 import { test } from "@playwright/test";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { App } from "../../lib/app.ts";
+import { wav } from "../cloud/cloud-lib.ts";
 import { appDir, appExe, desktopDir, runDir, scratch, sleep, until } from "../../lib/env.ts";
 import { FakeModel } from "../../lib/fake.ts";
 import { appEnv, makeHome } from "../../lib/home.ts";
@@ -164,8 +169,37 @@ test("Kyro Desktop's resources against its budget", async ({}, testInfo) => {
       add("Unseen idle sessions ended after 1 minute", before - after, "sessions", null, "<=", after < before ? "ended" : "none ended (idleSessionMinutes not working yet)");
       rows[rows.length - 1].pass = after < before;
     }
+
+    // 6b. Idle with a conversation open that holds what Kyro Cloud makes:
+    // a picture, an animation and two songs (a reopened conversation: its
+    // log's media events and their files). The animation shows as its
+    // still and the songs are played from the window's cache, never held
+    // in memory: nothing should move or grow.
+    if (process.env.KD_MEASURE_MEDIA === "1") {
+      await app.quit().catch(() => undefined); // its home goes with the run folder
+      app = undefined;
+      app = await withMedia(fake);
+      await app.front();
+      await sleep(4000);
+      const media = await measure(app, idleSeconds);
+      details.idleMedia = media;
+      const shown = await app.page.evaluate(() => ({
+        pictures: [...document.querySelectorAll("[data-kind=history] img")].filter((i) => (i as HTMLImageElement).naturalWidth > 0).length,
+        players: document.querySelectorAll("[data-kind=history] audio").length,
+        moving: document.getAnimations().filter((a) => a.playState === "running").length,
+      }));
+      details.idleMediaShown = shown;
+      const what = `${shown.pictures} pictures and ${shown.players} players shown, ${shown.moving} animations running`;
+      add("Idle CPU, a conversation with a picture, an animation and two songs", media.total.cpuPct, "% of a core", 0.5, "<", what);
+      add("Private memory, that conversation open: total", media.total.privMB, "MB", 320, "<=",
+        `window ${media.byRole.window.privMB.toFixed(0)} MB, core ${media.byRole.core.privMB.toFixed(0)} MB, WebView2 ${media.byRole.webview.privMB.toFixed(0)} MB`);
+      add("  its session core", media.byRole.core.privMB, "MB", 80);
+      add("  its WebView2", media.byRole.webview.privMB, "MB", 200);
+      await app.screenshot("measure-media");
+    }
   } finally {
-    await app?.quit();
+    // The figures are taken: a file WebView2 still holds a moment longer leaves the folder for the script to remove.
+    await app?.quit().catch((e) => console.log(`the run's home is left: ${e instanceof Error ? e.message : e}`));
     await fake.stop();
   }
 
@@ -204,6 +238,74 @@ test("Kyro Desktop's resources against its budget", async ({}, testInfo) => {
   console.log("written: " + out);
   await testInfo.attach("measure.txt", { body: table, contentType: "text/plain" });
 });
+
+/**
+ * The app started again on a conversation that holds what Kyro Cloud makes:
+ * a turn of the session's own is written to its log, then the app quits,
+ * the log gets four calls (a picture, an animation, two songs of 90 s, about
+ * the size of real ones) with their media events and the files in the
+ * home's media folder, and the app, started again in the same home, reopens
+ * it (On start: reopen; else opened by its path, or chosen in the sessions
+ * rail, as a user would). It returns once the core has copied the files into
+ * the window's cache and the history is in view. A home of its own.
+ */
+async function withMedia(fake: FakeModel): Promise<App> {
+  const app = await App.launch({ fake, name: "measure-media", files: { "README.md": "# Measured\n" } });
+  const id = (await app.sessions())[0].id;
+  await app.sendMessage("hello, a conversation to hold pictures and songs");
+  await until("its reply", async () => (await app.transcript(id)).items.some((it) => it.kind === "turn_end"), 30_000, 200);
+  const conv = String((await app.sessions()).find((s) => s.id === id)?.conversation || (await app.transcript(id)).state.desktop?.conversation || "");
+  if (!conv.endsWith(".jsonl") || !existsSync(conv)) throw new Error(`no conversation to hold the media (${conv})`);
+  const home = app.home;
+  await app.quit({ keep: true });
+  const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures");
+  const media = join(home.dir, "media", "measured");
+  mkdirSync(media, { recursive: true });
+  const put = (name: string, data: Buffer) => {
+    writeFileSync(join(media, name), data);
+    return { path: join(media, name), sha256: createHash("sha256").update(data).digest("hex"), bytes: data.length };
+  };
+  const pic = put("2026-12-28-153012-lighthouse-at-dusk.png", readFileSync(join(fixtures, "picture.png")));
+  const gif = put("2026-12-28-153200-lighthouse-keeper.gif", readFileSync(join(fixtures, "moving.gif")));
+  const still = put("2026-12-28-153200-lighthouse-keeper.poster.png", readFileSync(join(fixtures, "still.png")));
+  const song1 = put("2026-12-28-153512-harbour-lights.wav", wav(90, 16000, 330));
+  const song2 = put("2026-12-28-154012-fox-steps.wav", wav(90, 16000, 440));
+  const t = new Date().toISOString();
+  const call = (cid: string, name: string) => ({ id: cid, type: "function", function: { name, arguments: "{}" } });
+  const lines: unknown[] = [
+    { t, kind: "message", msg: { role: "user", content: "Make a picture of a lighthouse at dusk, animate its keeper, and two songs about the harbour." } },
+    { t, kind: "message", msg: { role: "assistant", content: "", tool_calls: [call("m1", "make_picture"), call("m2", "retouch_picture"), call("m3", "make_song"), call("m4", "make_song")] } },
+    { t, kind: "media", data: { id: "m1", tool: "make_picture", items: [{ kind: "image", mime: "image/png", w: 512, h: 320, ...pic }] } },
+    { t, kind: "media", data: { id: "m2", tool: "retouch_picture", items: [{ kind: "image", mime: "image/gif", w: 160, h: 160, ...gif, poster_sha256: still.sha256 }] } },
+    { t, kind: "media", data: { id: "m3", tool: "make_song", items: [{ kind: "audio", mime: "audio/wav", seconds: 90, title: "Harbour Lights", style: "acoustic, calm", lyrics: "[Verse]\nLights on the water", ...song1 }] } },
+    { t, kind: "media", data: { id: "m4", tool: "make_song", items: [{ kind: "audio", mime: "audio/wav", seconds: 90, title: "Fox Steps", style: "folk", lyrics: "[Verse]\nSoft steps in the snow", ...song2 }] } },
+    ...["m1", "m2", "m3", "m4"].map((cid) => ({ t, kind: "message", msg: { role: "tool", tool_call_id: cid, content: "Made it with Kyro Cloud." } })),
+    { t, kind: "message", msg: { role: "assistant", content: "Here they are: the lighthouse, its keeper winking, and two songs." } },
+  ];
+  appendFileSync(conv, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+
+  const again = await App.launch({ fake, home, name: "measure-media", folder: false });
+  const same = (a: string) => a.replace(/\//g, "\\").toLowerCase() === conv.replace(/\//g, "\\").toLowerCase();
+  // The window's start reopens the project's newest conversation (On start: reopen); otherwise it is asked for by its path.
+  const s = await until("the window's start", async () => (await again.sessions()).find((x) => x.state === "ready"), 30_000, 200).catch(() => undefined);
+  if (!s || !same(s.conversation)) {
+    const opened = await again.call("OpenSession", { folder: home.project, conversation: conv });
+    await until("the reopened session", async () => (await again.sessions()).find((x) => x.id === opened.id && x.state === "ready"), 60_000, 200);
+    // the new conversation the start opened is closed: one session core is measured
+    if (s && s.id !== opened.id) await again.call("CloseSession", s.id, true).catch(() => undefined);
+  }
+  const hist = again.page.locator("[data-kind=history]").last();
+  // Before the window has read the project's list it shows a new conversation: then it is chosen in the sessions rail.
+  if (!(await hist.waitFor({ state: "visible", timeout: 10_000 }).then(() => true, () => false))) {
+    await again.page.getByRole("navigation", { name: "Projects and sessions" }).getByRole("button", { name: /^hello, a conversation to hold/ }).first().click();
+  }
+  await hist.waitFor({ state: "visible", timeout: 60_000 });
+  // The core copies the files into the window's cache (their SHA-256 checked as it copies): measured once it is done.
+  const cache = join(home.dir, "cache", "blobs");
+  await until("the files in the window's cache", async () => [pic, gif, still, song1, song2].every((f) => existsSync(join(cache, f.sha256))), 60_000, 250);
+  await hist.scrollIntoViewIfNeeded();
+  return again;
+}
 
 /** The start's times, from the process's launch: the page's first paint and the first session ready. */
 async function startTimes(app: App): Promise<{ paint: number; ready: number; cdp: number }> {

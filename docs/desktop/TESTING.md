@@ -383,11 +383,28 @@ sample's detail) goes to `-Json` (default `%TEMP%\kd-measure-<time>.json`).
 5. Two more sessions in two more projects: how long each takes to be ready
    after `OpenSession`, and the private memory each adds.
 6. `idleSessionMinutes` set to 1: whether the unseen idle sessions end.
+6b. With `-Media` (`KD_MEASURE_MEDIA=1`), last, in a home of its own: idle
+   with the window in front and a conversation open that holds what Kyro
+   Cloud makes. A turn of the session's own is written to its log, the app
+   quits, the log gets a picture, an animation (GIF and still) and two
+   90 s songs (WAV, about 2.9 MB each) as `media` events with their files
+   in the home's media folder, and the app is started again on it (reopened
+   at start, else `OpenSession` with its path, else chosen in the sessions
+   rail). It is measured once the core has copied the files into the
+   window's cache: idle CPU (< 0.5 % of a core), private memory in all
+   (<= 320 MB), of the core (<= 80 MB) and of WebView2 (<= 200 MB), with a
+   note of the pictures and players shown and the animations running.
+   Nothing should move (the animation is its still; the GIF plays only in
+   the viewer) or grow (a song is a file-backed blob, never held in memory;
+   a reopened conversation's players, `preload="none"`, read their file
+   only when played).
 7. Sizes: both programs, the installer and portable exe (`-PackageDir`),
    the frontend's gzip size.
 
 `-Quick` samples 10 s instead of 60 and skips step 6 (about 1 minute in
-all); `-IdleSeconds n` sets the samples' length.
+all, 2 with `-Media`); `-IdleSeconds n` sets the samples' length. The
+Kyro Cloud check of SPEC 7.3 is `pwsh desktop/scripts/measure.ps1 -Quick
+-Media`, its figures set beside an earlier run's with `-Baseline`.
 
 ## Packages (`desktop/scripts/package.ps1`)
 

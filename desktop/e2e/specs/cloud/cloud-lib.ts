@@ -21,11 +21,11 @@ export async function shot(page: Page, dir: string, name: string): Promise<void>
   await page.screenshot({ path: join(dir, name + ".png"), timeout: 20_000 });
 }
 
-/** A WAV of seconds of a 440 Hz tone, 16-bit mono at 8 kHz (the mock's song). */
-export function wav(seconds = 2, rate = 8000): Buffer {
+/** A WAV of seconds of a tone (440 Hz), 16-bit mono at 8 kHz: the mock's song, and the resource probe's. */
+export function wav(seconds = 2, rate = 8000, freq = 440): Buffer {
   const n = Math.round(seconds * rate);
   const data = Buffer.alloc(n * 2);
-  for (let i = 0; i < n; i++) data.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / rate)), i * 2);
+  for (let i = 0; i < n; i++) data.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * freq * i) / rate)), i * 2);
   const h = Buffer.alloc(44);
   h.write("RIFF", 0);
   h.writeUInt32LE(36 + data.length, 4);
@@ -65,13 +65,13 @@ export async function checkPicture(row: Locator, min: number): Promise<string> {
   return p.src.slice("/kd/blob/".length, "/kd/blob/".length + 64);
 }
 
-/** A song's player: loaded (its length between lo and hi seconds), and it plays muted for 1 s. */
+/** A song's player: loaded (its length between lo and hi seconds), and it plays muted for 1 s. A history's player
+ * (preload none) reads its file only when played: it is played first, then its length read. */
 export async function checkSong(audio: Locator, lo: number, hi: number): Promise<void> {
   await audio.scrollIntoViewIfNeeded();
-  await expect.poll(async () => audio.evaluate((a: HTMLAudioElement) => a.readyState), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
-  const d = await audio.evaluate((a: HTMLAudioElement) => a.duration);
-  expect(d).toBeGreaterThanOrEqual(lo);
-  expect(d).toBeLessThanOrEqual(hi);
+  if ((await audio.getAttribute("preload")) !== "none") {
+    await expect.poll(async () => audio.evaluate((a: HTMLAudioElement) => a.readyState), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+  }
   await audio.evaluate(async (a: HTMLAudioElement) => {
     a.muted = true;
     a.currentTime = 0;
@@ -79,6 +79,10 @@ export async function checkSong(audio: Locator, lo: number, hi: number): Promise
     await new Promise((r) => setTimeout(r, 1000));
     a.pause();
   });
+  expect(await audio.evaluate((a: HTMLAudioElement) => a.readyState)).toBeGreaterThanOrEqual(1);
+  const d = await audio.evaluate((a: HTMLAudioElement) => a.duration);
+  expect(d).toBeGreaterThanOrEqual(lo);
+  expect(d).toBeLessThanOrEqual(hi);
   expect(await audio.evaluate((a: HTMLAudioElement) => a.currentTime)).toBeGreaterThan(0.3);
 }
 

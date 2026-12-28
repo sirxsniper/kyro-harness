@@ -35,7 +35,8 @@
     durationMs?: number;
     missing?: boolean;
     notLoaded?: boolean;
-    /** A history's: smaller, the lyrics behind their button. */
+    /** A history's: smaller, and its player reads the file only when played (a reopened conversation with many
+     * songs starts no media pipeline for each; its length comes from the log). */
     compact?: boolean;
   } = $props();
   const app = getApp();
@@ -90,7 +91,7 @@
     {#if failed === "unplayable"}
       <p class="line">Kyro Desktop cannot play this file. {#if path}<button type="button" class="link" onclick={() => app.openPath(path!, "default")}>Open file</button>{/if}</p>
     {:else}
-      <audio controls preload="metadata" src={blobUrl(clip.blob, mime)} data-kind="song-audio" aria-label="Play {heading}" onerror={onError}></audio>
+      <audio controls preload={compact ? "none" : "metadata"} src={blobUrl(clip.blob, mime)} data-kind="song-audio" aria-label="Play {heading}" onerror={onError}></audio>
     {/if}
     <div class="acts">
       <Button variant="ghost" size="sm" icon="export" onclick={saveCopy} aria-label="Save a copy of {heading}">Save a copy…</Button>
