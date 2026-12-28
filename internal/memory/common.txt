@@ -81,6 +81,6 @@ login logs loop mac mail map master menu merge meta metric migration mobile mock
 nginx node notes object output package panel parser patch path pipeline platform plugin pod pool port portal post
 preview print printer prod profile prompt proxy queue react readme redis release remote render repo request reset
 root route router runner runtime sandbox scan schema scope screen script sdk search secret secure server session
-settings setup shell slot socket spec sql src stack staging stats status storage stream string sudo sync tag temp
+settings setup shell slot socket spec sql src stack staging stats status storage stream string sudo suite sync tag temp
 template tenant terminal tests text theme thread token tool tools trace trigger ui update upload url user users util
 utils vault version video vm volume vpn web webhook wifi wiki windows workflow xml yaml zone

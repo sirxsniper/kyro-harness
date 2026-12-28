@@ -287,6 +287,37 @@ func TestUpdateMovesScope(t *testing.T) {
 	}
 }
 
+// Moving a note whose id ends in -n to a scope that holds that id gives
+// it the next free id from its base, one memory reads.
+func TestUpdateMovesSuffixedID(t *testing.T) {
+	s := testStore(t)
+	const x = "20261228-120000"
+	for _, n := range []Note{
+		{ID: x, Scope: User, Kind: "user", Text: "Yours, first."},
+		{ID: x + "-2", Scope: User, Kind: "user", Text: "Yours, second."},
+		{ID: x, Scope: Project, Project: proj, Kind: "project", Text: "This project's, first."},
+		{ID: x + "-2", Scope: Project, Project: proj, Kind: "project", Text: "This project's, second."},
+	} {
+		dir, _ := dirOf(n.Scope, n.Project)
+		os.MkdirAll(filepath.Join(s.Root(), dir), 0o700)
+		os.WriteFile(filepath.Join(s.Root(), dir, n.ID+".md"), formatNote(n), 0o600)
+	}
+	to := Project
+	moved, _, err := s.Update(User, proj, x+"-2", Patch{Scope: &to})
+	if err != nil || moved.ID != x+"-3" {
+		t.Fatalf("moved: %+v %v", moved, err)
+	}
+	if n := s.Notes(Project, proj); len(n) != 3 || len(s.Notes(User, "")) != 1 {
+		t.Fatalf("%d of the project's, %d yours", len(n), len(s.Notes(User, "")))
+	}
+	if r := s.Search(Query{Text: "Yours, second", Project: proj}); len(r) == 0 || r[0].Note == nil || r[0].Note.ID != x+"-3" {
+		t.Fatalf("search: %+v", r)
+	}
+	if _, err := s.Forget(Project, proj, x+"-3"); err != nil {
+		t.Fatalf("forget: %v", err)
+	}
+}
+
 func TestSearchRanking(t *testing.T) {
 	s := testStore(t)
 	ct := mustSave(t, s, Note{Kind: "host", Subject: "ct132 charades", Text: "The charades page runs in LXC CT 132 (192.0.2.50) on Proxmox 192.0.2.4.", Hosts: []string{"192.0.2.4", "ct132", "charades"}}).Note
@@ -372,7 +403,12 @@ func TestRecallStrongKeysOnly(t *testing.T) {
 	mustSave(t, s, Note{Kind: "host", Subject: "ct132 charades", Text: "The charades page runs in LXC CT 132 (192.0.2.50).", Hosts: []string{"192.0.2.50", "ct132"}})
 	mustSave(t, s, Note{Kind: "project", Subject: "release checklist", Text: "Tag, build, upload the binaries, then the notes.", Project: proj})
 	mustSave(t, s, Note{Kind: "project", Subject: "deploy", Text: "Deploys need the VPN.", Project: proj})
-	for _, msg := range []string{"write hello.py", "deploy the page", "fix the server build", "make the web page faster", "update version 1.2.3.4.5"} {
+	// Subjects of everyday words only: no key.
+	mustSave(t, s, Note{Kind: "project", Subject: "the page", Text: "The page is built with make.", Project: proj})
+	mustSave(t, s, Note{Kind: "user", Subject: "dev server", Text: "Start it with npm run dev on port 5173."})
+	mustSave(t, s, Note{Kind: "project", Subject: "test suite", Text: "The tests run with go test.", Project: proj})
+	for _, msg := range []string{"write hello.py", "deploy the page", "fix the server build", "make the web page faster", "update version 1.2.3.4.5",
+		"start the dev server", "run the test suite"} {
 		if r := s.Recall(msg, proj, map[string]bool{}); len(r) != 0 {
 			t.Errorf("%q recalled %+v", msg, r)
 		}

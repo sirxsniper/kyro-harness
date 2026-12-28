@@ -100,13 +100,9 @@ func mergeNotes(from, to string) (int, error) {
 		}
 		// The id is when the note was first saved: kept, unless a note of
 		// another text has it there.
-		base := id
-		if i := strings.LastIndex(id, "-"); i > len("20060102-150405")-1 {
-			base = id[:i]
-		}
 		free := id
 		if _, err := os.Stat(filepath.Join(to, id+".md")); err == nil {
-			free = freeID(to, base)
+			free = freeID(to, baseID(id))
 		}
 		if err := writeFile(filepath.Join(to, free+".md"), b); err != nil {
 			return copied, err

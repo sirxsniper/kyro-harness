@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Recall: what the user's message names strongly, found without the
@@ -141,16 +142,23 @@ func wordChar(c byte) bool {
 }
 
 // strongSubject reports a subject that brings its note up when a message
-// says it: two words or more, or one of 4 characters or more that is not
-// a common word ("deploy", "server", "nginx" are not).
+// says it: one word of 4 characters or more that is not a common word
+// ("deploy", "server", "nginx" are not), or two words or more of which one
+// is neither a common word nor a stop word ("the page" and "dev server"
+// are not, "charades page" and "ct 132" are).
 func strongSubject(s string) bool {
 	if s == "" {
 		return false
 	}
-	if strings.Contains(s, " ") {
-		return true
+	if !strings.Contains(s, " ") {
+		return utf8.RuneCountInString(s) >= 4 && !Common(s)
 	}
-	return len([]rune(s)) >= 4 && !Common(s)
+	for _, w := range tokens(s) {
+		if !Common(w) && !stop[w] && (utf8.RuneCountInString(w) >= 3 || strings.ContainsAny(w, "0123456789")) {
+			return true
+		}
+	}
+	return false
 }
 
 // The most a recall brings: notes, machines, bytes of lines.
@@ -240,8 +248,8 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 				why = append(why, k.said)
 			}
 		}
-		if sub := e.meta.subject; strongSubject(sub) {
-			if i := phrase(low, sub); i >= 0 {
+		if sub := e.meta.subject; sub != "" {
+			if i := phrase(low, sub); i >= 0 && strongSubject(sub) {
 				said := n.Subject
 				if len(low) == len(text) {
 					said = text[i : i+len(sub)] // as the message says it

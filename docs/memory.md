@@ -9,8 +9,9 @@ it): memory is read only when it is needed.
 
 - **Your message names something memory knows.** An IP address, a container (`CT 132`, `LXC 132`, `vm 105`),
   `user@host` of a known machine, a name a machine is known by (an address, a name saved in a note, an alias from
-  `~/.ssh/config`: "connect to pve again"), or a note's subject. Kyro adds the matching notes, newest first (at most
-  4 notes and 2 machines), to that message:
+  `~/.ssh/config`: "connect to pve again"), or a note's subject (one rare word, or a phrase with at least one word
+  that is not an everyday one: "charades page" counts, "the page" and "dev server" do not). Kyro adds the matching
+  notes, newest first (at most 4 notes and 2 machines), to that message:
 
   ```
   [Kyro] From memory (the message names 192.0.2.50, CT 132); search memory for more:

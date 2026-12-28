@@ -618,15 +618,28 @@ func (s *Store) addLocked(dir string, notes []*entry, n Note) (Note, error) {
 	return n, nil
 }
 
-// freeID is id, or id-2, id-3… when a note of that id is in dir already.
+// freeID is id, or when a note of that id is in dir already the next free
+// one from its base (the id without its -n): base-2, base-3…, so the name
+// is always one reID reads (never 20261228-120000-2-2).
 func freeID(dir, id string) string {
-	try := id
+	if _, err := os.Stat(filepath.Join(dir, id+".md")); os.IsNotExist(err) {
+		return id
+	}
+	base := baseID(id)
 	for i := 2; ; i++ {
+		try := fmt.Sprintf("%s-%d", base, i)
 		if _, err := os.Stat(filepath.Join(dir, try+".md")); os.IsNotExist(err) {
 			return try
 		}
-		try = fmt.Sprintf("%s-%d", id, i)
 	}
+}
+
+// baseID is an id without its -n: when the note was first saved.
+func baseID(id string) string {
+	if len(id) > len(idLayout) && id[len(idLayout)] == '-' {
+		return id[:len(idLayout)]
+	}
+	return id
 }
 
 // writeNoteLocked writes a note's file and keeps it in the index. Call
