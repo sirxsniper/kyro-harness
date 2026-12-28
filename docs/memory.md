@@ -97,4 +97,6 @@ copies in the notes it kept on its own.
   you ask, and found as before.
 
 Either way the start of the prompt does not change: the first message of a conversation says so instead. A Kyro
-reads these switches when it starts: sessions already running keep theirs until you restart them.
+takes these switches as settings.json has them at each new conversation: a change made with `kyro memory` in another
+terminal or in Kyro Desktop reaches a session already running at its next `/new` (or a reopened conversation), with no
+change to the start of the prompt. A switch turned in the session's own `/memory` or `/settings` applies there at once.

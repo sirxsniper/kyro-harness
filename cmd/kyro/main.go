@@ -708,6 +708,16 @@ func start(f *startFlags) (err error) {
 		on = s.MemoryOn() && !f.noMemory
 		return on, on && s.MemoryAutoOn()
 	}
+	// takeMemorySwitches reads the memory switches as settings.json has them
+	// now, at each new conversation (/new, a reopened one, rpc's new): kyro
+	// memory on|off and kyro memory auto on|off in another terminal, or
+	// Kyro Desktop's switches, reach a running session there. Memory is in
+	// no prompt, so this changes none.
+	takeMemorySwitches := func() {
+		if fresh, err := config.Load(); err == nil {
+			s.TakeMemorySettings(fresh)
+		}
+	}
 	memCount := func() int { // yours and this project's, for the screen
 		if u, p, _ := memStore.Count(memProject); u+p > 0 {
 			return u + p
@@ -1043,7 +1053,14 @@ func start(f *startFlags) (err error) {
 
 	if *rpcMode {
 		cfg.Vision, cfg.Subagent, _, _ = helperModels(s, subs, main)
-		return runRPC(cfg, customAgents, resumed, func() (*session.Log, error) { return session.New(sessDir) }, os.Stdin, os.Stdout)
+		return runRPC(cfg, customAgents, resumed, func() (*session.Log, error) {
+			takeMemorySwitches() // a new conversation: the memory switches as they are now
+			l, err := session.New(sessDir)
+			if err == nil {
+				cur = l // closed at the end, as the screen's /new is (the one before it is closed by SetLog)
+			}
+			return l, err
+		}, os.Stdin, os.Stdout)
 	}
 	if headless && !rcHeadless {
 		cfg.Vision, cfg.Subagent, _, _ = helperModels(s, subs, main)
@@ -1170,6 +1187,7 @@ func start(f *startFlags) (err error) {
 		Web:         webClient,
 		SessionsDir: sessDir,
 		NewSession: func() error {
+			takeMemorySwitches() // a new conversation: the memory switches as they are now
 			l, err := session.New(sessDir)
 			if err != nil {
 				return err
@@ -1182,6 +1200,7 @@ func start(f *startFlags) (err error) {
 			return nil
 		},
 		Resume: func(path string) (string, error) {
+			takeMemorySwitches() // the reopened conversation goes on with the switches as they are now
 			msgs, err := session.Load(path)
 			if err != nil {
 				return "", err

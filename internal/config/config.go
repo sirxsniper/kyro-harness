@@ -615,12 +615,31 @@ func (s *Settings) TakeExtensions(fresh *Settings) {
 // TakeSkillSettings sets the skill and plugin choices from a fresh Load: what
 // another process (kyro skill off in another terminal, Kyro Desktop, a hand
 // edit) changed in settings.json, which the next new conversation's list of
-// skills follows. As with TakeExtensions, they count as read from the file.
+// skills follows; and the memory switches (kyro memory on|off, kyro memory
+// auto on|off), which the next new conversation follows. As with
+// TakeExtensions, they count as read from the file.
 func (s *Settings) TakeSkillSettings(fresh *Settings) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	s.SkillsDisabled, s.PluginsDisabled, s.PluginPrograms, s.OtherSkills = fresh.SkillsDisabled, fresh.PluginsDisabled, fresh.PluginPrograms, fresh.OtherSkills
-	s.syncedFrom(fresh, SkillSettingKeys...)
+	s.Memory, s.MemoryAuto = fresh.Memory, fresh.MemoryAuto
+	s.syncedFrom(fresh, append(append([]string(nil), SkillSettingKeys...), MemorySettingKeys...)...)
+}
+
+// MemorySettingKeys are the memory switches: whether memory is on, and
+// whether Kyro saves to it by itself. They are not in a prompt (memory never
+// is), so they are no part of the skills' fingerprint; a running session
+// takes them as they are in settings.json at each new conversation.
+var MemorySettingKeys = []string{"memory", "memory_auto"}
+
+// TakeMemorySettings sets the memory switches from a fresh Load, as they are
+// in settings.json now (another process may have changed them), counted as
+// read from the file.
+func (s *Settings) TakeMemorySettings(fresh *Settings) {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	s.Memory, s.MemoryAuto = fresh.Memory, fresh.MemoryAuto
+	s.syncedFrom(fresh, MemorySettingKeys...)
 }
 
 // syncedFrom marks keys as fresh has them as read from the file. Call with
