@@ -321,8 +321,10 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   decoded, the animation's still with its badge and its GIF in the viewer,
   the song loaded, played muted and seeked, the lyrics, Save a copy… with
   the song's and the GIF's SHA-256, a reopened history with earlier media
-  and a song gone, the Settings card in all eight states of
-  `desktop.cloud`, and a phone-narrow window with no sideways scroll.
+  and a song gone (a history's player, `preload="none"`, played first),
+  the Settings card in all eight states of `desktop.cloud`, the model
+  picker's "Kyro Cloud" group with Sparky while on and none while off, and
+  a phone-narrow window with no sideways scroll.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
 
 ### Adding specs

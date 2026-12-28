@@ -305,7 +305,7 @@ test.describe("Kyro Cloud in the real window", () => {
         const hist = page.locator("[data-kind=history]").last();
         // The window's start reopens the newest conversation once it has read the project's list; before that it
         // opens a new one: then the conversation is chosen in the sessions rail, as a user would.
-        if (!(await hist.isVisible({ timeout: 8_000 }).catch(() => false))) {
+        if (!(await hist.waitFor({ state: "visible", timeout: 8_000 }).then(() => true, () => false))) {
           await page.getByRole("navigation", { name: "Projects and sessions" }).getByRole("button", { name: /^Draw a lighthouse \[call:make_picture\]/ }).first().click();
         }
         await expect(hist).toBeVisible({ timeout: 30_000 });

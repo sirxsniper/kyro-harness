@@ -6,7 +6,8 @@
 // animation as its still that plays in the viewer, a song that loads,
 // plays and seeks, Save a copy… with the right file, a reopened
 // conversation's history with what its calls made, the Settings card in
-// every state, and a phone-narrow window with no sideways scroll; light and
+// every state, the model picker's "Kyro Cloud" group (Sparky while on, gone
+// once off), and a phone-narrow window with no sideways scroll; light and
 // dark screenshots go to $KD_CLOUD_SHOTS.
 
 import { readFileSync } from "node:fs";
@@ -15,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../lib/fixtures.ts";
 import { checkLyrics, checkSeek, checkSong, doneRows, noSideScroll, pictureSize, shot, shotsDir, wav } from "./cloud-lib.ts";
+import { escape } from "../session-lib.ts";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures");
 const sha = {
@@ -144,6 +146,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(hist).toContainText("The song file is no longer at");
     await checkSong(hist.locator("audio[data-kind=song-audio]").first(), 1.5, 3);
     await hist.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500); // the "lines below" pill's fade settles
     await shot(page, dir, `mock-cloud-history-${theme}`);
     expect(errors).toEqual([]);
   });
@@ -174,6 +177,7 @@ test("the Settings card in every Kyro Cloud state, and a phone-narrow window", a
       if (st === "on") await expect(card.getByRole("button", { name: "Show folder" })).toBeVisible();
       if (st === "signed_out") await expect(card.getByRole("button", { name: "Sign in" })).toBeVisible();
       if (st === "off" || st === "on" || st === "signed_out") {
+        await expect(models.locator(".card.servers .item.srv").first()).toBeVisible(); // the list read, not its placeholder
         await card.scrollIntoViewIfNeeded();
         await shot(page, dir, `mock-cloud-settings-${st}`);
       }
@@ -181,8 +185,25 @@ test("the Settings card in every Kyro Cloud state, and a phone-narrow window", a
     await page.keyboard.press("Escape");
     await expect(models).toBeHidden();
   }
-  // the model picker lists Sparky under Kyro Cloud while it is on
-  await send(page, "cloud state on");
+  // the model picker lists Sparky under Kyro Cloud while it is on, and loses the group once it is off
+  for (const st of ["on", "off"] as const) {
+    await send(page, "cloud state " + st);
+    await page.getByRole("contentinfo", { name: "Status" }).getByRole("button").filter({ hasText: /Flash-Next|Sparky/ }).first().click();
+    const fly = page.getByRole("dialog", { name: "Choose a model" });
+    await expect(fly).toBeVisible();
+    await expect(fly.locator(".head", { hasText: /^Kyro Cloud$/ })).toHaveCount(st === "on" ? 1 : 0);
+    if (st === "on") {
+      await expect(fly.getByRole("button", { name: /Sparky/ })).toBeVisible();
+      await shot(page, dir, "mock-cloud-flyout");
+    }
+    // the flyout opened over the Options popover: Esc closes the flyout, then the popover (as app-cloud's closeFlyout,
+    // hidden by hand when this page's Esc does not reach it)
+    const opts = page.getByRole("dialog", { name: "Options for this session" });
+    await escape(page, 2);
+    if (await opts.isVisible()) await opts.evaluate((el) => (el as HTMLElement).hidePopover?.());
+    await expect(opts).toBeHidden();
+    await expect(fly).toBeHidden();
+  }
   // a phone-narrow window: no sideways scroll, the song card fits
   await send(page, "cloud");
   await expect(page.locator("[data-kind=song]").first()).toBeVisible({ timeout: 20_000 });
