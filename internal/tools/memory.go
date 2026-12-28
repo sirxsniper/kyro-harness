@@ -42,11 +42,15 @@ var reBareLogin = regexp.MustCompile(`(?:^|[\s"'(<\[=,;])([A-Za-z_][A-Za-z0-9._-
 var notLogin = map[string]bool{"mailto": true, "sip": true, "sips": true, "xmpp": true, "im": true, "tel": true, "news": true}
 
 // loginInText reports a user:password@host whose password is written out
-// (not a variable, nor one already hidden).
+// (not a variable, nor one already hidden). An image pinned by its digest,
+// name:tag@sha256:..., is no login.
 func loginInText(text string) bool {
-	for _, m := range reBareLogin.FindAllStringSubmatch(text, -1) {
-		pw := m[2]
-		if notLogin[strings.ToLower(m[1])] || strings.HasPrefix(pw, "$") || pw == "[hidden]" || strings.Trim(pw, "*•x.") == "" {
+	for _, ix := range reBareLogin.FindAllStringSubmatchIndex(text, -1) {
+		user, pw, host := text[ix[2]:ix[3]], text[ix[4]:ix[5]], text[ix[6]:ix[7]]
+		if notLogin[strings.ToLower(user)] || strings.HasPrefix(pw, "$") || pw == "[hidden]" || strings.Trim(pw, "*•x.") == "" {
+			continue
+		}
+		if digest := strings.ToLower(host); (digest == "sha256" || digest == "sha384" || digest == "sha512") && strings.HasPrefix(text[ix[7]:], ":") {
 			continue
 		}
 		return true

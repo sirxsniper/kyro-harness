@@ -11,8 +11,8 @@ import (
 // A login written as ssh takes it, user:password@host, is a password memory
 // never keeps: in a note's text and in the machines it names, through the
 // store as every way of saving (the memory tool, /memory, kyro memory, Kyro
-// Desktop) reaches it. A user@host, a variable or a hidden password is no
-// password.
+// Desktop) reaches it. A user@host, a variable, a hidden password or an
+// image pinned by its digest is no password.
 func TestMemoryGuardLoginInAddress(t *testing.T) {
 	for _, text := range []string{
 		"Log in with root:Hunter2xyz@192.0.2.50",
@@ -32,6 +32,7 @@ func TestMemoryGuardLoginInAddress(t *testing.T) {
 		"root:[hidden]@192.0.2.50",
 		"Write to mailto:someone@example.test",
 		"The page runs in CT 132 at 12:30.",
+		"The proxy runs nginx:1.27@sha256:0d17b565c37bcbd895e9d92315a05c1c3c9a29f762b011a10c54a66cd53c9b31",
 	} {
 		if err := MemoryGuard(text); err != nil {
 			t.Errorf("refused %q: %v", text, err)
