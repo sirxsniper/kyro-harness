@@ -48,6 +48,8 @@ export interface ImportOffer {
   mcpServers: number;
   plugins: number;
   memory: number;
+  /** Kyro Desktop uses Kyro Code's memory itself (sharing on, Kyro Code's home here): memory is never copied. */
+  memory_shared?: boolean;
   exaKey: boolean;
   settings: boolean;
 }

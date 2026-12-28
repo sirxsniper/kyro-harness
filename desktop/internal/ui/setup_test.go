@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -77,5 +78,87 @@ func TestDoctorAndPorts(t *testing.T) {
 	}
 	if p, err := d.SetReservedPorts(nil); err != nil || p == nil || len(p) != 0 {
 		t.Fatalf("no ports: %v %v", p, err)
+	}
+}
+
+// Skill and Memory reach the engine with the folder always named (the
+// project, else the app's own home: the core's program has no working
+// folder of its own), and the answers to its questions as it asked them.
+func TestSkillAndMemoryRequests(t *testing.T) {
+	var got map[string]any
+	d := testDesktop(t, func(req map[string]any, out any) error {
+		got = req
+		var ans any
+		switch {
+		case req["op"] == "skill" && req["action"] == "list":
+			ans = map[string]any{"skills": []any{map[string]any{"name": "pdf", "description": "PDF files", "source": "plugin pdf", "bundle": "pdf", "origin": "anthropic", "from": "https://github.com/anthropics/skills/tree/main/skills/pdf", "state": "off", "hidden": false, "dir": `C:\p\pdf`}},
+				"promptBytes": 1200, "promptBudget": 32768}
+		case req["op"] == "skill":
+			ans = map[string]any{"done": false, "lines": []any{}, "ask": map[string]any{"title": "Which of anthropics/skills?", "detail": "", "options": []string{"Install", "No"}, "multi": true, "id": "abc",
+				"items": []any{map[string]any{"label": "pdf", "detail": "PDF files", "on": false}}}}
+		case req["op"] == "memory":
+			ans = map[string]any{"notes": []any{map[string]any{"id": "u-20261228-120000", "scope": "user", "kind": "host", "subject": "ct132", "text": "CT 132 runs the page.", "saved": 1, "updated": 0, "hosts": []string{}, "tags": []string{}, "source": "user", "project": ""}},
+				"settings": map[string]any{"on": true, "auto": true, "where": `C:\home\memory`}, "counts": map[string]any{"yours": 1}}
+		}
+		b, _ := json.Marshal(ans)
+		return json.Unmarshal(b, out)
+	})
+	home := filepath.Clean(d.Paths.Home)
+
+	l, err := d.SkillList(api.SkillListRequest{})
+	if err != nil || len(l.Skills) != 1 || l.Skills[0].State != "off" || l.PromptBudget != 32768 || l.Found == nil || l.Folders == nil || l.Bundles == nil {
+		t.Fatalf("skill list: %+v %v", l, err)
+	}
+	if got["op"] != "skill" || got["action"] != "list" || got["folder"] != home {
+		t.Fatalf("the list's request (the folder: the app's home): %v", got)
+	}
+	r, err := d.Skill(api.SkillRequest{Action: "add", Source: "https://github.com/anthropics/skills", Folder: `C:\work\shop`})
+	if err != nil || r.Ask == nil || !r.Ask.Multi || r.Ask.ID != "abc" || len(r.Ask.Items) != 1 {
+		t.Fatalf("skill add: %+v %v", r, err)
+	}
+	if got["folder"] != `C:\work\shop` || got["picks"] != nil || got["yes"] != nil {
+		t.Fatalf("the first add (nothing answered, picks null): %v", got)
+	}
+	// the pick list answered: picks and the list's id; an empty pick is a pick, not "none yet"
+	if _, err := d.Skill(api.SkillRequest{Action: "add", Source: "x", Yes: true, Picks: []int{0}, PicksFor: "abc", Answers: []int{1}, Asked: []string{"q1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got["picksFor"] != "abc" || len(got["picks"].([]any)) != 1 || got["asked"].([]any)[0] != "q1" || got["answers"].([]any)[0] != float64(1) || got["folder"] != home {
+		t.Fatalf("the answers sent: %v", got)
+	}
+	if _, err := d.Skill(api.SkillRequest{Action: "add", Source: "x", Yes: true, Picks: []int{}}); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := got["picks"].([]any); !ok || len(p) != 0 {
+		t.Fatalf("an empty pick: %v", got["picks"])
+	}
+	for _, bad := range []api.SkillRequest{{Action: "list"}, {Action: "explode"}, {Action: "add"}, {Action: "off"}, {Action: "link"}, {Action: "on", Name: "x", Folder: "relative"}, {Action: "add", Source: "x", Project: true}} {
+		if _, err := d.Skill(bad); err == nil {
+			t.Errorf("refused nothing for %+v", bad)
+		}
+	}
+
+	m, err := d.Memory(api.MemoryRequest{})
+	if err != nil || len(m.Notes) != 1 || m.Hosts == nil || m.Settings.Where == "" || m.Counts.Yours != 1 {
+		t.Fatalf("memory list: %+v %v", m, err)
+	}
+	if got["op"] != "memory" || got["action"] != "list" || got["folder"] != home {
+		t.Fatalf("the memory request: %v", got)
+	}
+	empty, kind := "", "host"
+	if _, err := d.Memory(api.MemoryRequest{Action: "change", ID: "u-1", Subject: &empty, Kind: &kind, Folder: `C:\work\shop`}); err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := got["subject"]; !ok || s != "" || got["kind"] != "host" || got["text"] != nil {
+		t.Fatalf("a change sends what changes, an emptied subject too, and leaves the text out: %v", got)
+	}
+	if _, err := d.Memory(api.MemoryRequest{Action: "set_settings", Value: json.RawMessage(`{"auto":false}`)}); err != nil || got["value"].(map[string]any)["auto"] != false {
+		t.Fatalf("the switches: %v %v", got, err)
+	}
+	bogus := "password"
+	for _, bad := range []api.MemoryRequest{{Action: "forget everything"}, {Action: "delete"}, {Action: "set_settings"}, {Action: "add", Scope: "project", Text: &empty}, {Action: "add", Kind: &bogus}} {
+		if _, err := d.Memory(bad); err == nil {
+			t.Errorf("refused nothing for %+v", bad)
+		}
 	}
 }

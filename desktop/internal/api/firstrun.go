@@ -22,6 +22,10 @@ type ImportOffer struct {
 	MCPServers   int  `json:"mcpServers"`
 	Plugins      int  `json:"plugins"`
 	Memory       int  `json:"memory"` // projects with memory notes
+	// MemoryShared: Kyro Desktop uses Kyro Code's memory itself (sharing
+	// is on and Kyro Code's home is on this computer), so memory is never
+	// copied: Memory still counts Kyro Code's notes folders.
+	MemoryShared bool `json:"memory_shared"`
 	ExaKey       bool `json:"exaKey"` // the web search key
 	// Settings: its other settings (mode, effort, models, rules, …).
 	Settings bool `json:"settings"`

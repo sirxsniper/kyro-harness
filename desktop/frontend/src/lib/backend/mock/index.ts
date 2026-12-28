@@ -16,6 +16,7 @@ import { defaultPrefs } from "../../contract";
 import { MockCore } from "./core";
 import { allScenarios } from "./scenarios";
 import { mockSetup } from "./setup";
+import { mockSkills } from "./skills";
 
 type Listener = (payload: unknown) => void;
 
@@ -146,7 +147,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
           { name: "Kyro", kind: "openai", preset: "kyro", url: "https://kyro.skynest.uk/v1", hasKey: false, signedIn: true, account: "Daniel", exists: false },
           { name: "OpenAI", kind: "openai", preset: "openai", url: "https://api.openai.com/v1", hasKey: true, signedIn: false, exists: false },
         ],
-        instructions: true, skills: 4, commands: 2, agents: 1, guides: 0, mcpServers: 2, plugins: 0, memory: 3, exaKey: true, settings: true,
+        instructions: true, skills: 4, commands: 2, agents: 1, guides: 0, mcpServers: 2, plugins: 0, memory: 3, memory_shared: true, exaKey: true, settings: true,
       };
     },
     async import(choice) {
@@ -284,6 +285,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       return { path: "C:\\mock\\attach\\" + name, name, size: 96210, mime: "image/png", kind: "picture" as const, ref, preview: "/icon.png" };
     },
     ...mockSetup(),
+    ...mockSkills(),
     async attachData(name, mime) {
       return { path: "C:\\mock\\attach\\" + name, name, size: 2048, mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const), ref: { blob: "0".repeat(64), name, size: 2048, content_type: mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const) } };
     },
