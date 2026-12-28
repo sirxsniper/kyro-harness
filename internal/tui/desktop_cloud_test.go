@@ -3,6 +3,7 @@ package tui
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -269,5 +270,94 @@ func TestHistoryMediaPastTheMostAreNotLoaded(t *testing.T) {
 	}
 	if len(media) != historyMediaMax+3 || off != 3 || media[0].(map[string]any)["not_loaded"] != true {
 		t.Fatalf("%d media, %d not loaded", len(media), off)
+	}
+}
+
+// A reopened conversation's made pictures keep when they were made (the
+// log's time) and the turn they were made in, in the Pictures tab and in
+// the history (the viewer's When and From): never "just now" and
+// "earlier" for a picture of a turn shown. One a compaction took is
+// earlier.
+func TestHistoryPicturesKeepTheirTurnAndTime(t *testing.T) {
+	m, v := deskModel(t)
+	dir := t.TempDir()
+	log, err := session.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := log.Path
+	log.Close()
+	fox := madeFile(t, dir, "fox.png", "image", "image/png", []byte("\x89PNG fox"))
+	early := madeFile(t, dir, "early.png", "image", "image/png", []byte("\x89PNG early"))
+	made := time.Now().Add(-72 * time.Hour).UTC().Truncate(time.Millisecond)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		id string
+		md tools.Media
+	}{{"gone1", early}, {"c1", fox}} {
+		b, _ := json.Marshal(map[string]any{"t": made, "kind": "media", "data": map[string]any{"id": x.id, "tool": "make_picture",
+			"items": []any{map[string]any{"kind": "image", "mime": "image/png", "path": x.md.Path, "sha256": x.md.SHA, "bytes": x.md.Bytes}}}})
+		f.Write(append(b, '\n'))
+	}
+	f.Close()
+	msgs := []provider.Message{
+		{Role: "user", Content: "hello"},
+		{Role: "assistant", Content: "Hi."},
+		{Role: "user", Content: "draw a fox"},
+		{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "c1", Type: "function", Function: provider.FuncCall{Name: "make_picture", Arguments: "{}"}}}},
+		{Role: "tool", ToolCallID: "c1", Content: "made"},
+	}
+	l2, err := session.Append(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.a.SetLog(l2)
+	m.a.LoadMessages(msgs)
+	m.rcReset("resume")
+	evs := v.Take()
+	h := itemOf(t, evs, "history")
+	row := h["turns"].([]any)[1].(map[string]any)["media"].([]any)[0].(map[string]any)
+	if row["turn"] != float64(2) || row["tool"] != "make_picture" || row["at"] != float64(made.UnixMilli()) {
+		t.Fatalf("the fox in history = %v", row)
+	}
+	m.rcState(false)
+	rows, _ := asJSON(deskPartOf(t, v))["pictures"].([]any)
+	got := map[string]map[string]any{}
+	for _, r := range rows {
+		got[r.(map[string]any)["sha"].(string)] = r.(map[string]any)
+	}
+	if r := got[fox.SHA]; r == nil || r["turn"] != float64(2) || r["at"] != float64(made.UnixMilli()) || r["kind"] != "made" {
+		t.Fatalf("the fox in the Pictures tab = %v (made %d)", r, made.UnixMilli())
+	}
+	if r := got[early.SHA]; r == nil || r["turn"] != float64(0) || r["at"] != float64(made.UnixMilli()) {
+		t.Fatalf("the compacted call's picture = %v", r)
+	}
+	l2.Close()
+}
+
+// desktop.cloud_folder makes Kyro Cloud's folder when it is not there
+// yet, so Settings' Show folder opens it before the first picture or song;
+// with Kyro Cloud not on it is refused and nothing is made.
+func TestDesktopCloudFolderIsMadeForShowFolder(t *testing.T) {
+	m, v := deskModel(t)
+	dir := filepath.Join(t.TempDir(), "media", "proj")
+	m.cloudTook(cloud.Status{State: "signed_out", Console: "kyro", Folder: dir}, false)
+	ack := deskRun(t, m, v, remote.Command{Type: "desktop.cloud_folder", ID: "d1"})
+	if ack["status"] != remote.Refused {
+		t.Fatalf("signed out: %v", ack)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatal("the folder was made with Kyro Cloud not on")
+	}
+	m.cloudTook(cloud.Status{State: "on", Console: "kyro", Pictures: true, Folder: dir}, false)
+	ack = deskRun(t, m, v, remote.Command{Type: "desktop.cloud_folder", ID: "d2"})
+	if ack["status"] == remote.Refused || asJSON(ack["result"])["folder"] != dir {
+		t.Fatalf("on: %v", ack)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Fatalf("the folder is not there: %v", err)
 	}
 }

@@ -440,6 +440,8 @@ func (m *model) deskCommand(c rcCmdMsg, res *rcResult) tea.Cmd {
 		return m.deskConfig(c, res)
 	case "desktop.changes":
 		return m.deskChanges(c, res)
+	case "desktop.cloud_folder":
+		return m.deskCloudFolder(res) // Kyro Cloud (desktop_cloud.go)
 	}
 	return res.refuse("Kyro does not know that command.")
 }

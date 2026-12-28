@@ -550,26 +550,33 @@ const historyMediaMax = 200
 
 // historyMedia is what the calls of a reopened conversation made (its
 // log's "media" events), by call id in log order, as the history item
-// shows them. No file is read: each is file-backed by the SHA-256 the log
-// says (the window's core copies it, checking the hash). A file gone, or
-// of another size than when it was made (changed since), is missing; past
-// the newest historyMediaMax, not loaded. The pictures go to the Pictures
-// tab again.
-func (m *model) historyMedia() (map[string][]any, []string) {
+// shows them, with the pictures for the Pictures tab by call id (rcHistory
+// lists them with their turn). No file is read: each is file-backed by the
+// SHA-256 the log says (the window's core copies it, checking the hash). A
+// file gone, or of another size than when it was made (changed since), is
+// missing; past the newest historyMediaMax, not loaded. Each says when it
+// was made and by which tool (the viewer's When and From).
+func (m *model) historyMedia() (map[string][]any, []string, map[string][]madePic) {
 	log := m.a.LogPath()
 	if log == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	items := session.Media(log)
 	if len(items) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	by := map[string][]any{}
 	var order []string
-	var made []madePic
+	made := map[string][]madePic{}
 	for i, md := range items {
 		name := filepath.Base(md.Path)
 		row := map[string]any{"name": name, "path": md.Path, "mime": md.MIME}
+		if md.Tool != "" {
+			row["tool"] = md.Tool
+		}
+		if !md.At.IsZero() {
+			row["at"] = md.At.UnixMilli()
+		}
 		if md.Title != "" {
 			row["title"] = md.Title
 		}
@@ -596,7 +603,7 @@ func (m *model) historyMedia() (map[string][]any, []string) {
 		case md.Kind == "audio":
 			row["clip"] = remote.FileBlob(md.Path, md.SHA, name, md.MIME)
 		default:
-			pm := madePic{path: md.Path, mime: md.MIME, tool: md.Tool}
+			pm := madePic{path: md.Path, mime: md.MIME, tool: md.Tool, at: md.At}
 			if md.PosterSHA != "" {
 				still := posterOf(md.Path)
 				if still == "" {
@@ -611,17 +618,14 @@ func (m *model) historyMedia() (map[string][]any, []string) {
 			}
 			pm.still.Alt = cmpOrStr(md.Title, name)
 			row["picture"] = pm.still
-			made = append(made, pm)
+			made[md.ID] = append(made[md.ID], pm)
 		}
 		if _, ok := by[md.ID]; !ok {
 			order = append(order, md.ID)
 		}
 		by[md.ID] = append(by[md.ID], row)
 	}
-	if len(made) > 0 {
-		m.deskMade("", made)
-	}
-	return by, order
+	return by, order, made
 }
 
 // sameFile reports a file that is there with the size it was made with
@@ -1030,8 +1034,9 @@ func (m *model) rcHistory() remote.Fields {
 	if len(msgs) == 0 {
 		return nil
 	}
-	byCall, order := m.historyMedia()
+	byCall, order, pics := m.historyMedia()
 	used := map[string]bool{}
+	turnOf := map[string]int{} // the turn (from 1) each call's files are shown under
 	var turns []any
 	var cur map[string]any
 	var replies, media []any
@@ -1065,6 +1070,10 @@ func (m *model) rcHistory() remote.Fields {
 			for _, tc := range msg.ToolCalls {
 				if made, ok := byCall[tc.ID]; ok && !used[tc.ID] {
 					used[tc.ID] = true
+					turnOf[tc.ID] = len(turns) + 1
+					for _, r := range made {
+						r.(map[string]any)["turn"] = len(turns) + 1 // the viewer's From
+					}
 					media = append(media, made...)
 				}
 			}
@@ -1089,6 +1098,18 @@ func (m *model) rcHistory() remote.Fields {
 	h := remote.Fields{"turns": turns, "earlier": earlier}
 	if all := append(gone, before...); len(all) > 0 {
 		h["earlier_media"] = all
+	}
+	// The pictures in the Pictures tab again, each with the turn it was
+	// made in (none for a call a compaction took: "earlier") and when.
+	var made []madePic
+	for _, id := range order {
+		for _, pm := range pics[id] {
+			pm.turn = turnOf[id]
+			made = append(made, pm)
+		}
+	}
+	if len(made) > 0 {
+		m.deskMade("", made)
 	}
 	return h
 }

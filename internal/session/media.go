@@ -1,6 +1,9 @@
 package session
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // MediaItem is one file a tool made for the user (a Kyro Cloud picture,
 // animation or song), as the session log's "media" event records it: by
@@ -26,6 +29,8 @@ type MediaItem struct {
 	W, H    int
 	Seconds float64
 	Bytes   int64
+	// At is when it was made: when its event was written.
+	At time.Time
 }
 
 // Media is every file the log's "media" events record, in log order: a
@@ -62,8 +67,42 @@ func Media(path string) []MediaItem {
 			}
 			out = append(out, MediaItem{ID: ev.ID, Tool: ev.Tool, Kind: it.Kind, MIME: it.MIME, Path: it.Path, SHA: it.SHA,
 				PosterSHA: it.Poster, Title: it.Title, Style: it.Style, Lyrics: it.Lyrics, Also: it.Also,
-				W: it.W, H: it.H, Seconds: it.Seconds, Bytes: it.Bytes})
+				W: it.W, H: it.H, Seconds: it.Seconds, Bytes: it.Bytes, At: e.T})
 		}
 	}
 	return out
+}
+
+// CopyMedia writes into l the "media" events of the session log at from
+// that a conversation going on from it in a log of its own keeps (a fork,
+// a copy), as they were written (their time too), so its history shows
+// what its calls made: those of the calls kept holds, and those of calls
+// no longer in from's conversation (a compaction took their turns, which
+// come before any fork). Those of calls from's conversation has and kept
+// does not (the turns after a fork's cut) are left out.
+func CopyMedia(l *Log, from string, kept map[string]bool) {
+	if l == nil || from == "" || from == l.Path {
+		return
+	}
+	evs := Events(from, "media")
+	if len(evs) == 0 {
+		return
+	}
+	had := map[string]bool{} // the calls of from's conversation now
+	if msgs, err := load(from, true); err == nil {
+		for _, m := range msgs {
+			for _, tc := range m.ToolCalls {
+				had[tc.ID] = true
+			}
+		}
+	}
+	for _, e := range evs {
+		var ev struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(e.Data, &ev) != nil || ev.ID == "" || !kept[ev.ID] && had[ev.ID] {
+			continue
+		}
+		l.write(record{T: e.T, Kind: "media", Data: e.Data})
+	}
 }

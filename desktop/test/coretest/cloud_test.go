@@ -151,3 +151,91 @@ func TestAReopenedConversationShowsWhatKyroCloudMade(t *testing.T) {
 		return ok && n == 3
 	})
 }
+
+// A forked conversation keeps what its Kyro Cloud calls made: /fork ("All
+// of it") of a reopened conversation writes the kept calls' media events
+// into the new log, so the forked history shows the picture right after
+// the fork and again when it is reopened; the original keeps it too.
+func TestAForkedConversationKeepsWhatKyroCloudMade(t *testing.T) {
+	sc := oneModel()
+	sc.Default = &fm.Turn{Reply: []fm.Step{{Text: "noted: {{user}}"}}}
+	s, _, h := ready(t, sc, HomeOptions{}, StartOptions{})
+	s.Idle()
+	s.Message("remember the lighthouse")
+	s.WaitItem("the reply", Kind("assistant_message", "lighthouse"))
+	s.Idle()
+	var part struct {
+		Conversation string `json:"conversation"`
+	}
+	if !s.State("desktop", &part) || !strings.HasSuffix(part.Conversation, ".jsonl") {
+		t.Fatalf("no conversation in the desktop part: %+v", part)
+	}
+	conv := part.Conversation
+	s.Quit()
+
+	media := filepath.Join(h.Dir, "media", "proj")
+	os.MkdirAll(media, 0o700)
+	pic := madeFile(t, media, "fox.png", "image", "image/png", append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte("p"), 400)...), map[string]any{"w": 1024, "h": 1024})
+	sha := pic["sha256"].(string)
+	at := time.Now().UTC().Format(time.RFC3339Nano)
+	msg := func(m map[string]any) map[string]any { return map[string]any{"t": at, "kind": "message", "msg": m} }
+	f, err := os.OpenFile(conv, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []map[string]any{
+		msg(map[string]any{"role": "user", "content": "draw a fox"}),
+		msg(map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "make_picture", "arguments": "{}"}}}}),
+		{"t": at, "kind": "media", "data": map[string]any{"id": "c1", "tool": "make_picture", "items": []any{pic}}},
+		msg(map[string]any{"role": "tool", "tool_call_id": "c1", "content": "made"}),
+		msg(map[string]any{"role": "assistant", "content": "Here it is."}),
+	} {
+		b, _ := json.Marshal(l)
+		f.Write(append(b, '\n'))
+	}
+	f.Close()
+
+	holds := func(it Item) bool {
+		b, _ := json.Marshal(it.Fields)
+		return it.Kind == "history" && strings.Contains(string(b), sha)
+	}
+	s2 := Start(t, h, StartOptions{Args: []string{"-c"}}).Ready()
+	s2.WaitItem("the history with the picture", holds)
+	s2.Idle()
+	s2.Run("fork", "")
+	p := s2.Prompt("picker")
+	pick := ""
+	for _, o := range p.Options() {
+		if strings.HasPrefix(o.Label, "All of it") {
+			pick = o.ID
+		}
+	}
+	if pick == "" {
+		t.Fatalf("the fork picker: %+v", p.Options())
+	}
+	s2.Answer(p, pick, nil)
+	s2.Wait("the forked conversation", 20*time.Second, func(s *Session) bool {
+		raw := s.state["desktop"]
+		return raw != nil && json.Unmarshal(raw, &part) == nil && part.Conversation != "" && part.Conversation != conv
+	})
+	forked := part.Conversation
+	s2.Wait("the forked history with the picture", 20*time.Second, func(s *Session) bool {
+		for i := len(s.items) - 1; i >= 0; i-- {
+			if s.items[i].Kind == "history" {
+				return holds(s.items[i])
+			}
+		}
+		return false
+	})
+	s2.Quit()
+	b, _ := os.ReadFile(forked)
+	if n := bytes.Count(b, []byte(`"kind":"media"`)); n != 1 {
+		t.Fatalf("the forked log holds %d media events", n)
+	}
+	s3 := Start(t, h, StartOptions{Args: []string{"-c"}}).Ready()
+	s3.WaitItem("the reopened fork's history with the picture", holds)
+	s3.Quit()
+	if b, _ := os.ReadFile(conv); !bytes.Contains(b, []byte(sha)) {
+		t.Fatal("the original lost its media event")
+	}
+}
