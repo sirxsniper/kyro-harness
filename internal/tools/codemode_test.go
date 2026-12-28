@@ -73,7 +73,7 @@ func TestCodeModeResult(t *testing.T) {
 func TestCodeModeOnlyReadTools(t *testing.T) {
 	f := &fakeNested{}
 	env := scriptEnv(t, f)
-	for _, name := range []string{"write_file", "edit", "run_shell_command", "agent", "codemode", "verify", "try_checks", "save_memory"} {
+	for _, name := range []string{"write_file", "edit", "run_shell_command", "agent", "codemode", "verify", "try_checks", "memory"} {
 		res := CodeMode{}.Run(context.Background(), env, map[string]any{"code": "tools." + name + "({})"})
 		if !res.IsError || !strings.Contains(res.Content, name+" cannot be called from a script") {
 			t.Errorf("%s: %s", name, res.Content)

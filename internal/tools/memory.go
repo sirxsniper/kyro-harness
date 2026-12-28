@@ -2,19 +2,346 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/memory"
 )
 
-// Memory is what Kyro keeps about a project and its user between sessions:
-// one note per file in the project's memory folder, named by when it was
-// first saved, which is also its id. The model saves, changes and forgets
-// notes with save_memory; the user sees and edits them with /memory.
+// Memory is what Kyro keeps between conversations (internal/memory): notes
+// for every project (the user's) and for this one, and the machines worked
+// on with what was done there. The model searches and keeps notes with the
+// memory tool; the user sees and edits them with /memory and kyro memory.
+
+func init() { MemoryGuard = memoryGuard }
+
+// memoryGuard refuses text that holds a password, key or token, or the
+// placeholder of one ($KYRO_SECRET_n): memory never keeps those.
+func memoryGuard(text string) error {
+	if reSecretName.MatchString(text) || len(SecretSpans(text)) > 0 {
+		return errors.New("a password, key or token")
+	}
+	return nil
+}
+
+// The memory tool's words for what goes wrong (M1-M5).
+const (
+	memSecret   = "This looks like it holds a password, key or token, and memory never keeps those. Save how to get in instead (for example: key login as root)."
+	memTooLong  = "A memory note holds one fact in at most 600 characters: split this into notes of their own."
+	memFull     = "Memory for %s holds 1,000 notes, the most it keeps: forget or merge some in /memory first."
+	memNoID     = "No memory note ID: search memory to find its id."
+	memNotHere  = "memory is not available here"
+	memOff      = "Memory is off (the user turned it off in settings): do not search or save memory."
+	memSubagent = "Only the main conversation saves memory: put the fact in your report."
+)
+
+// MemoryTool is the memory tool: search, save, update, forget.
+type MemoryTool struct{}
+
+func (MemoryTool) Name() string { return "memory" }
+func (MemoryTool) Description() string {
+	return "Kyro's memory between conversations: notes (the user's, for every project, and this project's) and the machines worked on with what was done there. search finds notes and machines; save keeps one fact for later; update or forget a note by its id."
+}
+func (MemoryTool) Schema() map[string]any {
+	return schema([]string{"action"}, map[string]any{
+		"action":  map[string]any{"type": "string", "enum": []string{"search", "save", "update", "forget"}},
+		"query":   prop("string", "search: words, a host, an IP or a container (CT 132)."),
+		"text":    prop("string", "save, update: the fact, in one or two sentences."),
+		"subject": prop("string", "save: a short name for what it is about; the same subject updates its note."),
+		"kind":    map[string]any{"type": "string", "enum": memory.Kinds},
+		"hosts":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Machines it is about: addresses, containers (CT 132) and the names the user calls them."},
+		"scope":   map[string]any{"type": "string", "enum": []string{"user", "project", "all"}, "description": "user: every project; project: this one; all: search every project."},
+		"id":      prop("string", "update, forget: the note's id (u-… or p-…)."),
+	})
+}
+
+// memoryAction is what a call asks for, reading the calls Kyro's older
+// save_memory took (fact, id, delete) and the aliases' (memory_search with
+// a query, remember with a text).
+func memoryAction(args map[string]any) string {
+	if a := strings.ToLower(strings.TrimSpace(str(args, "action"))); a != "" {
+		if a == "delete" || a == "remove" {
+			return "forget"
+		}
+		if a == "add" || a == "remember" {
+			return "save"
+		}
+		return a
+	}
+	id, text, query := strings.TrimSpace(str(args, "id")), memText(args), strings.TrimSpace(str(args, "query"))
+	switch {
+	case id != "" && boolean(args, "delete"):
+		return "forget"
+	case id != "" && text != "":
+		return "update"
+	case text != "":
+		return "save"
+	case query != "":
+		return "search"
+	case id != "":
+		return "forget"
+	}
+	return ""
+}
+
+// memText is the fact a call gives: text, or save_memory's fact.
+func memText(args map[string]any) string {
+	if t := strings.TrimSpace(str(args, "text")); t != "" {
+		return t
+	}
+	return strings.TrimSpace(str(args, "fact"))
+}
+
+// memList reads a list argument: a JSON list, a list sent as text ("a,
+// b" or `["a","b"]`, as calls written as text give it).
+func memList(args map[string]any, key string) []string {
+	switch v := args[key].(type) {
+	case []any:
+		var out []string
+		for _, x := range v {
+			if s := strings.TrimSpace(fmt.Sprint(x)); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []string:
+		return v
+	case string:
+		v = strings.TrimSpace(v)
+		var list []string
+		if strings.HasPrefix(v, "[") && json.Unmarshal([]byte(v), &list) == nil {
+			return list
+		}
+		var out []string
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// scopeName is a scope as the user reads it.
+func scopeName(s memory.Scope) string {
+	if s == memory.User {
+		return "yours (every project)"
+	}
+	return "this project"
+}
+
+func (MemoryTool) Run(ctx context.Context, env *Env, args map[string]any) Result {
+	if env.Memory == nil {
+		return errResult(memNotHere)
+	}
+	if env.MemoryMode != nil {
+		if on, _ := env.MemoryMode(); !on {
+			return errResult(memOff)
+		}
+	}
+	action := memoryAction(args)
+	if action != "search" && action != "" && env.Sub != "" {
+		return errResult(memSubagent)
+	}
+	switch action {
+	case "search":
+		return memSearch(env, args)
+	case "save":
+		return memSave(env, args)
+	case "update":
+		return memUpdate(env, args)
+	case "forget":
+		return memForget(env, args)
+	case "":
+		return errResult("give action: search, save, update or forget")
+	}
+	return errResult("memory has no action %q: search, save, update or forget", action)
+}
+
+// memError is a store's error in the tool's words.
+func memError(err error, scope memory.Scope) Result {
+	switch {
+	case errors.Is(err, memory.ErrSecret):
+		return errResult(memSecret)
+	case errors.Is(err, memory.ErrTooLong):
+		return errResult(memTooLong)
+	case errors.Is(err, memory.ErrFull):
+		return errResult(memFull, scopeName(scope))
+	case errors.Is(err, memory.ErrNotFound):
+		return errResult("%v: search memory to find its id.", err)
+	}
+	return errResult("%v", err)
+}
+
+// memProject sets the project's folder (for its .project file) and gives
+// its slug.
+func memProject(env *Env) string {
+	if env.MemProject != "" && env.Root != "" {
+		env.Memory.SetFolder(env.MemProject, config.ProjectFolder(env.Root))
+	}
+	return env.MemProject
+}
+
+// memSession is the session's id (its log's name) for a note's record.
+func memSession(env *Env) string {
+	return strings.TrimSuffix(filepath.Base(env.SessionPath), ".jsonl")
+}
+
+func memSave(env *Env, args map[string]any) Result {
+	text := memText(args)
+	if text == "" {
+		return errResult("give text: the fact to keep, in one or two sentences")
+	}
+	scope := memory.Scope(strings.ToLower(strings.TrimSpace(str(args, "scope"))))
+	if scope == memory.All {
+		return errResult("save as yours (scope user) or this project's (scope project); all is for search")
+	}
+	kind := strings.ToLower(strings.TrimSpace(str(args, "kind")))
+	n := memory.Note{Text: text, Subject: str(args, "subject"), Kind: kind, Hosts: memList(args, "hosts"), Scope: scope,
+		Project: memProject(env), Source: "model", Session: memSession(env)}
+	if n.Scope == "" && (kind == "user" || kind == "host") {
+		n.Scope = memory.User
+	} else if n.Scope == "" {
+		n.Scope = memory.Project
+	}
+	res, err := env.Memory.Save(n)
+	if err != nil {
+		return memError(err, n.Scope)
+	}
+	ref := memory.Ref(res.Note, env.MemProject)
+	var out string
+	if res.Action == "updated" {
+		out = fmt.Sprintf("Updated %s (it said: «%s»).", ref, res.Before)
+		if res.Different {
+			out += " That replaced a different fact; if it still holds, add it back with update or save it under its own subject."
+		}
+		return Result{Content: out, Display: "updated · " + firstLine(text, 70)}
+	}
+	out = fmt.Sprintf("Saved %s (%s).", ref, scopeName(res.Note.Scope))
+	if res.Similar != nil {
+		out += fmt.Sprintf(" Similar note %s: «%s». If it is now out of date, update or forget it.", memory.Ref(*res.Similar, env.MemProject), res.Similar.Text)
+	}
+	return Result{Content: out, Display: "saved · " + firstLine(text, 70)}
+}
+
+// memRef reads a call's id: the note's scope, project and id; a result
+// when it cannot be changed from here.
+func memRef(env *Env, args map[string]any) (memory.Scope, string, string, *Result) {
+	ref := strings.TrimSpace(str(args, "id"))
+	if ref == "" {
+		r := errResult(memNoID)
+		return "", "", "", &r
+	}
+	scope, project, id, ok := memory.ParseRef(ref, env.MemProject)
+	if !ok {
+		r := errResult("No memory note %q: search memory to find its id (u-… or p-…).", ref)
+		return "", "", "", &r
+	}
+	if scope == memory.Project && project != env.MemProject {
+		r := errResult("%s is another project's note: change it from that project.", ref)
+		return "", "", "", &r
+	}
+	return scope, project, id, nil
+}
+
+func memUpdate(env *Env, args map[string]any) Result {
+	scope, project, id, bad := memRef(env, args)
+	if bad != nil {
+		return *bad
+	}
+	var p memory.Patch
+	if t := memText(args); t != "" {
+		p.Text = &t
+	}
+	if v, ok := args["subject"].(string); ok {
+		p.Subject = &v
+	}
+	if k := strings.TrimSpace(str(args, "kind")); k != "" {
+		p.Kind = &k
+	}
+	if _, ok := args["hosts"]; ok {
+		h := memList(args, "hosts")
+		p.Hosts = &h
+	}
+	if s := memory.Scope(strings.ToLower(strings.TrimSpace(str(args, "scope")))); s == memory.User || s == memory.Project {
+		p.Scope = &s
+	}
+	if p == (memory.Patch{}) {
+		return errResult("give text (the new fact), subject, kind, hosts or scope to change")
+	}
+	memProject(env)
+	n, old, err := env.Memory.Update(scope, project, id, p)
+	if err != nil {
+		return memError(err, scope)
+	}
+	out := fmt.Sprintf("Updated %s (it said: «%s»).", memory.Ref(n, env.MemProject), old)
+	if p.Text != nil && memory.Overlap(n.Text, old) < 0.3 {
+		out += " That replaced a different fact; if it still holds, add it back with update or save it under its own subject."
+	}
+	return Result{Content: out, Display: "updated · " + firstLine(n.Text, 70)}
+}
+
+func memForget(env *Env, args map[string]any) Result {
+	scope, project, id, bad := memRef(env, args)
+	if bad != nil {
+		return *bad
+	}
+	n, err := env.Memory.Forget(scope, project, id)
+	if err != nil {
+		return memError(err, scope)
+	}
+	return Result{Content: fmt.Sprintf("Forgot %s («%s»).", memory.Ref(n, env.MemProject), n.Text), Display: "forgot · " + firstLine(n.Text, 70)}
+}
+
+func memSearch(env *Env, args map[string]any) Result {
+	query := strings.TrimSpace(str(args, "query"))
+	if query == "" {
+		query = memText(args)
+	}
+	scope := memory.Scope(strings.ToLower(strings.TrimSpace(str(args, "scope"))))
+	kind := strings.ToLower(strings.TrimSpace(str(args, "kind")))
+	hits := env.Memory.Search(memory.Query{Text: query, Project: env.MemProject, Kind: kind, Scope: scope, Limit: 10})
+	where := "yours and this project's; scope all searches every project"
+	switch scope {
+	case memory.User:
+		where = "yours"
+	case memory.Project:
+		where = "this project's"
+	case memory.All:
+		where = "yours and every project's"
+	}
+	if len(hits) == 0 {
+		if query == "" {
+			return Result{Content: "Memory holds no notes and no machines (" + where + ").", Display: "searched · 0 found"}
+		}
+		return Result{Content: fmt.Sprintf("Nothing in memory matches «%s» (%s).", query, where), Display: "searched · 0 found"}
+	}
+	notes, hosts := 0, 0
+	var lines []string
+	for _, h := range hits {
+		if h.Note != nil {
+			notes++
+		} else {
+			hosts++
+		}
+		lines = append(lines, memory.SearchLine(h))
+	}
+	head := fmt.Sprintf("%s, %s (%s):", countText(notes, "note", "notes"), countText(hosts, "machine", "machines"), where)
+	return Result{Content: head + "\n" + strings.Join(lines, "\n"), Display: fmt.Sprintf("searched · %d found", len(hits))}
+}
+
+// ---- the project's notes as Kyro v0.1.80 kept them ---------------------------
+//
+// /memory and Kyro Desktop's memory list still work with these until they
+// use memory.Store themselves: thin wrappers over the store for one
+// project's folder (dir is <memory root>/<project slug>).
 
 // MemoryNote is one saved note.
 type MemoryNote struct {
@@ -23,33 +350,28 @@ type MemoryNote struct {
 	Saved time.Time
 }
 
-var reMemoryID = regexp.MustCompile(`^\d{8}-\d{6}(-\d+)?$`)
+// memoryDir is the store and the project of a project's memory folder.
+func memoryDir(dir string) (*memory.Store, string) {
+	dir = filepath.Clean(dir)
+	return memory.Open(filepath.Dir(dir), memory.Options{Guard: memoryGuard, SSHConfig: "-"}), filepath.Base(dir)
+}
 
 // MemoryNotes lists the notes in dir, oldest first.
 func MemoryNotes(dir string) []MemoryNote {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if dir == "" {
 		return nil
 	}
+	s, p := memoryDir(dir)
 	var out []MemoryNote
-	for _, e := range entries {
-		id := strings.TrimSuffix(e.Name(), ".md")
-		if e.IsDir() || id == e.Name() || !reMemoryID.MatchString(id) {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		t, _ := time.ParseInLocation("20060102-150405", id[:15], time.Local)
-		out = append(out, MemoryNote{ID: id, Text: strings.TrimSpace(string(b)), Saved: t})
+	for _, n := range s.Notes(memory.Project, p) {
+		out = append(out, MemoryNote{ID: n.ID, Text: n.Text, Saved: n.Saved})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
 // LoadMemory returns the newest notes that fit in maxChars, oldest first,
-// each as "[id] text" so the model can change or forget one by its id.
+// each as "[id] text".
 func LoadMemory(dir string, maxChars int) []string {
 	notes := MemoryNotes(dir)
 	var out []string
@@ -66,34 +388,28 @@ func LoadMemory(dir string, maxChars int) []string {
 
 // SaveMemoryNote saves a new note and returns its id.
 func SaveMemoryNote(dir, text string) (string, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
+	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("a memory needs some text")
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+	s, p := memoryDir(dir)
+	n, err := s.Add(memory.Note{Scope: memory.Project, Project: p, Text: text, Source: "user"})
+	if err != nil {
+		return "", memWrapErr(err, "")
 	}
-	id := time.Now().Format("20060102-150405")
-	for n := 2; ; n++ { // two saved in the same second get ids of their own
-		if _, err := os.Stat(filepath.Join(dir, id+".md")); os.IsNotExist(err) {
-			break
-		}
-		id = time.Now().Format("20060102-150405") + fmt.Sprintf("-%d", n)
-	}
-	return id, os.WriteFile(filepath.Join(dir, id+".md"), []byte(text+"\n"), 0o600)
+	return n.ID, nil
 }
 
-// memoryPath is the file of an existing note, or an error naming the id.
-func memoryPath(dir, id string) (string, error) {
-	id = strings.Trim(strings.TrimSpace(id), "[]")
-	p := filepath.Join(dir, id+".md")
-	if !reMemoryID.MatchString(id) {
-		return "", fmt.Errorf("no memory %q: give the id shown in brackets under Memory", id)
+// memWrapErr is a store's error as the wrappers said them.
+func memWrapErr(err error, id string) error {
+	switch {
+	case errors.Is(err, memory.ErrNotFound):
+		return fmt.Errorf("no memory %q", strings.Trim(strings.TrimSpace(id), "[]"))
+	case errors.Is(err, memory.ErrSecret):
+		return errors.New(memSecret)
+	case errors.Is(err, memory.ErrTooLong):
+		return errors.New(memTooLong)
 	}
-	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("no memory %q", id)
-	}
-	return p, nil
+	return err
 }
 
 // UpdateMemoryNote replaces a note's text and returns what it said before.
@@ -102,63 +418,20 @@ func UpdateMemoryNote(dir, id, text string) (string, error) {
 	if text == "" {
 		return "", fmt.Errorf("a memory needs some text; to forget it, delete it")
 	}
-	p, err := memoryPath(dir, id)
+	s, p := memoryDir(dir)
+	_, old, err := s.Update(memory.Project, p, id, memory.Patch{Text: &text})
 	if err != nil {
-		return "", err
+		return "", memWrapErr(err, id)
 	}
-	old, _ := os.ReadFile(p)
-	return strings.TrimSpace(string(old)), os.WriteFile(p, []byte(text+"\n"), 0o600)
+	return old, nil
 }
 
 // DeleteMemoryNote forgets a note and returns what it said.
 func DeleteMemoryNote(dir, id string) (string, error) {
-	p, err := memoryPath(dir, id)
+	s, p := memoryDir(dir)
+	n, err := s.Forget(memory.Project, p, id)
 	if err != nil {
-		return "", err
+		return "", memWrapErr(err, id)
 	}
-	old, _ := os.ReadFile(p)
-	return strings.TrimSpace(string(old)), os.Remove(p)
-}
-
-// ---- save_memory --------------------------------------------------------------
-
-type SaveMemory struct{}
-
-func (SaveMemory) Name() string { return "save_memory" }
-func (SaveMemory) Description() string {
-	return "Remember one fact about this project or the user for later sessions (a preference, a decision, a command that works) in one or two sentences. To change or forget a memory listed under Memory, give its id with the new fact or with delete: true."
-}
-func (SaveMemory) Schema() map[string]any {
-	return schema(nil, map[string]any{
-		"fact":   map[string]any{"type": "string"},
-		"id":     map[string]any{"type": "string"},
-		"delete": map[string]any{"type": "boolean"},
-	})
-}
-
-func (SaveMemory) Run(ctx context.Context, env *Env, args map[string]any) Result {
-	if env.MemDir == "" {
-		return errResult("memory is not available")
-	}
-	fact, id := strings.TrimSpace(str(args, "fact")), strings.TrimSpace(str(args, "id"))
-	switch {
-	case id != "" && boolean(args, "delete"):
-		old, err := DeleteMemoryNote(env.MemDir, id)
-		if err != nil {
-			return errResult("%v", err)
-		}
-		return Result{Content: "Forgot memory " + id + ".", Display: "deleted · " + firstLine(old, 70)}
-	case id != "":
-		if _, err := UpdateMemoryNote(env.MemDir, id, fact); err != nil {
-			return errResult("%v", err)
-		}
-		return Result{Content: "Memory " + id + " changed.", Display: "updated · " + firstLine(fact, 70)}
-	case fact == "":
-		return errResult("give the fact to remember (or an id, to change or forget a memory)")
-	}
-	newID, err := SaveMemoryNote(env.MemDir, fact)
-	if err != nil {
-		return errResult("cannot save: %v", err)
-	}
-	return Result{Content: "Saved to memory as " + newID + ".", Display: "saved · " + firstLine(fact, 70)}
+	return n.Text, nil
 }
