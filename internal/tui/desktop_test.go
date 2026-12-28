@@ -12,6 +12,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	memstore "github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -25,7 +26,8 @@ func deskModel(t *testing.T) (*model, *remote.View) {
 	b := NewBridge()
 	cl := provider.New("http://127.0.0.1:1", "")
 	a := agent.New(agent.Config{Root: t.TempDir(), Main: agent.Model{Provider: "local", Client: cl, Info: provider.ModelInfo{ID: "m", Context: 131072}}}, b)
-	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}, MemDir: t.TempDir(), Version: "v0.1.80", Desktop: true})
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}, MemDir: t.TempDir(), Version: "v0.1.80", Desktop: true,
+		Memory: memstore.Open(t.TempDir(), memstore.Options{SSHConfig: "-"}), MemProject: testSlug})
 	m.bridge = b
 	m.desk = &deskState{alert: func(string, string) {}, width: 120}
 	v := m.mirror().Watch()

@@ -194,6 +194,9 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 	case agent.EvToolEnd:
 		m.activeTool = nil
+		if e.Tool == "memory" && e.Sub == "" && m.o.Memory != nil {
+			m.o.MemoryCount = m.memoryCount() // a note the model saved or forgot counts at once
+		}
 		if e.Sub == "" {
 			m.mainTool = ""
 			m.argsTool = nil

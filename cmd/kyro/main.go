@@ -1115,7 +1115,7 @@ func start(f *startFlags) (err error) {
 		ResumeNote: resumeNote, ResumeSuggest: resumeSuggest,
 		FullWindow: s.Screen != "classic",
 		Agent:      a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
-		NotesName: notesName, MemoryCount: memCount(), MemDir: memDir, Memory: memStore, MemProject: memProject, Importer: importer, MCPCount: 1, Ext: ex, FirstMessage: f.first,
+		NotesName: notesName, MemoryCount: memCount(), MemDir: memDir, Memory: memStore, MemProject: memProject, NoMemory: f.noMemory, Importer: importer, MCPCount: 1, Ext: ex, FirstMessage: f.first,
 		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil, StartNotice: startNotice, WorktreeNote: worktreeWords,
 		OpenResume: *resume && f.resumeName == "", UpdateCheck: updateCheck(newUpdater(s)), AgentsFlag: *agents >= 0,
 		Registry: reg,

@@ -449,7 +449,7 @@ var toolLabel = map[string]string{
 	"read_file": "Read", "write_file": "Write", "edit": "Edit", "glob": "Find", "grep_search": "Search", "repo_map": "Map",
 	"run_shell_command": "Shell", "todo_write": "Tasks", "workflow": "Workflow", "ask_user": "Ask", "approve_plan": "Approve",
 	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot", "browser": "Browser",
-	"verify": "Checks", "try_checks": "Try", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
+	"verify": "Checks", "try_checks": "Try", "memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
 	"session_search": "Recall", "codemode": "Script",
 	"make_picture": "Picture", "retouch_picture": "Retouch", "make_song": "Song", // Kyro Cloud's
 }
@@ -489,7 +489,7 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 		return "↻", cWarn
 	case "ask_user", "approve_plan":
 		return "?", cWarn
-	case "save_memory":
+	case "memory":
 		return "✦", cLight
 	case "lsp":
 		return "⊙", cLight
@@ -701,7 +701,7 @@ func toolSummaryLine(e agent.Event, width int) string {
 		// a person's words: "exit 0" there is not an exit code, and their
 		// `code` reads as code
 		s = codeSpans(s)
-	case "web_search", "web_fetch", "save_memory":
+	case "web_search", "web_fetch", "memory":
 		// words from a page: "exit 0" there is not an exit code
 	default:
 		d = colourCounts(d)

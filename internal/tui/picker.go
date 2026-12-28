@@ -55,6 +55,9 @@ type picker struct {
 	colDrop         []int
 	// curMark follows the label of the item in use ("" for "  ● current").
 	curMark string
+	// onClose is called when the list is closed with esc, nothing picked
+	// (nil: nothing to do).
+	onClose func() tea.Cmd
 	// stack puts a detail that does not fit beside the columns on a row of
 	// its own under its item.
 	stack bool
@@ -184,6 +187,9 @@ func (m *model) keyPicker(msg tea.KeyMsg) tea.Cmd {
 		m.rcAnsweredPick(p, nil, "")
 		m.pick = nil
 		m.fromSettings = false // left without a pick: nothing goes back to /settings
+		if p.onClose != nil {
+			return p.onClose()
+		}
 	case "enter":
 		m.pick = nil
 		if len(p.items) > 0 && p.onPick != nil {
@@ -227,7 +233,11 @@ func (m *model) viewPicker() string {
 	// joins, so every key and what Esc does stay whole.
 	keys := []string{"↑↓ choose", "enter select"}
 	for _, k := range p.keys {
-		keys = append(keys, k.key+" "+k.label)
+		name := k.key
+		if name == " " {
+			name = "space"
+		}
+		keys = append(keys, name+" "+k.label)
 	}
 	keyRows := wrapKeys(dropHints(append(keys, "esc close"), w-4), w-4)
 	room := m.height - 14 - (len(keyRows) - 1)
