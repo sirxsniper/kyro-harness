@@ -34,6 +34,9 @@ type CustomAgent struct {
 	Tools                           map[string]bool // nil: the subagents' usual read-only tools
 	MaxSteps                        int
 	Model                           string // the model it runs on ("": the subagent model)
+	// Warning says what of the file Kyro did not take ("" when nothing),
+	// such as another app's model name.
+	Warning string
 }
 
 // Edits reports whether the agent may change files.
@@ -95,7 +98,13 @@ func parseAgent(path string) (CustomAgent, error) {
 			case "tools":
 				c.Tools = agentTools(v)
 			case "model":
-				c.Model = v
+				if otherAppModel(v) {
+					// Claude Code's and pi's model words name no model here: the
+					// agent runs on the subagent model.
+					c.Warning = fmt.Sprintf("model %q is another app's name for a model, so it runs on the subagent model", v)
+				} else {
+					c.Model = v
+				}
 			case "max_steps", "steps":
 				if n, err := strconv.Atoi(v); err == nil && n > 0 {
 					c.MaxSteps = min(n, 200)
@@ -116,6 +125,16 @@ func parseAgent(path string) (CustomAgent, error) {
 		return c, fmt.Errorf("it needs a body: the agent's role and how it works")
 	}
 	return c, nil
+}
+
+// otherAppModel reports a model word of another app's agent files
+// (Claude Code's sonnet, opus, haiku, inherit), which names no Kyro model.
+func otherAppModel(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "sonnet", "opus", "haiku", "inherit", "default", "fast", "claude":
+		return true
+	}
+	return false
 }
 
 // agentTools reads a tools list ("read, grep, edit" or "[read, edit]"):
