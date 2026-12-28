@@ -106,9 +106,11 @@ rows add more:
 - **+ Add from a link** (or `/skills add <link>`, `--project` for this project): a GitHub or GitLab link to a repo, a
   folder or a `SKILL.md`, `owner/repo`, an install command from a README, a `.zip` or `.skill`, `npm:<package>`, a
   folder, or `claude:`/`pi:`/`dsh:` and a name. Kyro shows what it adds above one question; a collection first asks
-  which, as a list where space or enter ticks a row.
-- **Import from this PC**: the skills of Claude Code, pi, DeepSeek Harness, `~/.agents` and Codex here; enter copies
-  one in, or uses that app's folders in place.
+  which: all of them, a list where space or enter ticks a row, or Only some with their names typed. A choice can be
+  typed too (its words or its number); anything else is asked again.
+- **Import from this PC**: the skills of Claude Code, pi, DeepSeek Harness, `~/.agents`, Codex and the other Kyro app
+  here (Kyro Desktop's in Kyro Code, Kyro Code's in Kyro Desktop, but not the plugins Kyro Desktop shares and loads
+  already); enter copies one in, or uses that app's folders in place.
 - **Other tools' folders**: the folders used in place (`other_skills`); add one by its path, or stop using one.
 
 Or say it in the chat: "add this skill https://github.com/anthropics/skills/tree/main/skills/pdf". The model installs

@@ -74,9 +74,12 @@ A ⚑ before the call's icon marks the row, so risky calls stand out down the le
   and ask once: `Install` / `No`, or `Install, programs off` / `Install with them on` / `No` when it has hooks or
   servers. In Bypass, a link you wrote yourself that brings one skill or bundle with no hooks or servers installs with
   no question; everything else is asked in every mode. A link the model found itself (a web search, a page, a file) is
-  asked about in every mode, Bypass included, and the question's first line says the model found it. Esc, a typed
-  answer or no one to answer is No, and nothing is written. Subagents and read-only turns (`/plan`, `/ask`) cannot
-  install.
+  asked about in every mode, Bypass included, and the question's first line says the model found it. Esc or no one to
+  answer is No, and nothing is written; a typed answer that is one of the choices is that choice, and one that is none
+  is asked again on the screen (No in the chat's question). Kyro Desktop's window answers in a request of its own,
+  which fetches again: an answer counts only for the question it was given for, with what it showed and what was
+  fetched, so a source that changed in between is shown and asked about again. Subagents and read-only turns
+  (`/plan`, `/ask`) cannot install.
 - **An import's programs are off until you say yes.** Its hooks and MCP servers do not run, at install or after,
   until `Install with them on`, `/settings` → Plugins `p`, or `kyro skill programs on <bundle>` (each shows the
   commands first). An update that changes what runs turns them off again.
