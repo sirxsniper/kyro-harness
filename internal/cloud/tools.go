@@ -330,7 +330,14 @@ func (t songTool) Run(ctx context.Context, env *tools.Env, args map[string]any) 
 	b.WriteString(" Personal use only.")
 	return tools.Result{Content: b.String(), Display: "song · " + filepath.Base(song.Path) + " · " + Length(song.Seconds), Link: song.Path,
 		Media: []tools.Media{{Kind: "audio", MIME: song.MIME, Path: song.Path, SHA: song.SHA, Seconds: song.Seconds, Bytes: song.Bytes,
-			Title: song.Title, Style: song.Style, Lyrics: song.Lyrics}}}
+			Title: song.Title, Style: song.Style, Lyrics: song.Lyrics, Also: nonEmpty(song.TextPath)}}}
+}
+
+func nonEmpty(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return []string{s}
 }
 
 // ---- arguments ----

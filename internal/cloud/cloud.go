@@ -388,6 +388,9 @@ func Probe(ctx context.Context, hc *http.Client, base, console string) (Caps, St
 	return Caps{}, State{Code: CodeUnreachable, Line: unreachableLine(console)}
 }
 
+// OnLine is what a sign-in says when Kyro Cloud is on for the account.
+const OnLine = "Kyro Cloud is on for this account: Sparky is in /model, and Kyro can make pictures and songs."
+
 // offLine is the console's words for a member switched off.
 const offLine = "Kyro Cloud is switched off for your account. Ask the console's owner to switch it on."
 

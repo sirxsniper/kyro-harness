@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/bg"
+	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
@@ -197,16 +198,13 @@ func runLogin(args []string) error {
 	return nil
 }
 
-// cloudOnLine is what a sign-in says when Kyro Cloud is on for the account.
-const cloudOnLine = "Kyro Cloud is on for this account: Sparky is in /model, and Kyro can make pictures and songs."
-
 // cloudSignedIn asks the console about Kyro Cloud after a sign-in (and
 // keeps its answer for the next start): the line to say when it is on.
 func cloudSignedIn(s *config.Settings) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if c := cloudService(ctx, s, ""); c.st.On || c.st.Code == "tools_off" {
-		return cloudOnLine
+		return cloud.OnLine
 	}
 	return ""
 }

@@ -214,7 +214,10 @@ func TestSavedCloudModelIsKept(t *testing.T) {
 		t.Fatalf("signed out: %v", err)
 	}
 	f.signIn(t, "kyro")
-	f.models = func(w http.ResponseWriter) { w.WriteHeader(404); fmt.Fprint(w, `{"error":{"code":"not_found","message":"no route"}}`) }
+	f.models = func(w http.ResponseWriter) {
+		w.WriteHeader(404)
+		fmt.Fprint(w, `{"error":{"code":"not_found","message":"no route"}}`)
+	}
 	if _, err := startModel(s, ""); err == nil || err.Error() != "Kyro Cloud is not on kyro (it may be running an older version). Pick another model with /model." {
 		t.Fatalf("older console: %v", err)
 	}

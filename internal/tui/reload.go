@@ -67,7 +67,7 @@ func (m *model) cmdReload() tea.Cmd {
 	for _, p := range keyProblems {
 		cmds = append(cmds, m.say(p, "warn"))
 	}
-	return tea.Sequence(append(cmds, m.extWatch())...)
+	return tea.Batch(tea.Sequence(append(cmds, m.extWatch())...), m.cloudRefresh(false)) // Kyro Cloud asked again
 }
 
 // reloadText says what changed, then what is loaded.

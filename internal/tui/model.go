@@ -345,6 +345,9 @@ type model struct {
 	desk  *deskState  // the session of Kyro Desktop's, while it runs (desktop.go)
 	upd   updateState // a newer Kyro, as the last check found (updates.go)
 	intro *introState // the start banner's opening in the inline screen, while it plays (intro.go)
+
+	// cloudSt is Kyro Cloud as the console last said (cloud.go).
+	cloudSt cloud.Status
 }
 
 // placeholder is what the empty input box says when there is no suggestion.
@@ -465,6 +468,7 @@ func newModel(o Options) *model {
 	ta.KeyMap.InsertNewline = newlineBinding(userKeys)
 	ta.Focus()
 	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}, keys: km, userKeys: userKeys, full: o.FullWindow, sessStart: time.Now()}
+	m.cloudSt = o.Cloud
 	m.bp.seen = o.Agent.UnaskedCalls() // a reopened session's unasked calls: counted, never a pulse
 	m.histPath = historyPath(o.SessionsDir)
 	m.history = loadHistory(m.histPath)
@@ -496,9 +500,9 @@ func (m *model) Init() tea.Cmd {
 	// The logo's opening starts with the first frame drawn (the first
 	// size), not here: on Windows that can come hundreds of ms later.
 	if t := strings.TrimSpace(m.o.FirstMessage); t != "" {
-		return tea.Batch(textarea.Blink, func() tea.Msg { return firstMsg{text: t} })
+		return tea.Batch(textarea.Blink, func() tea.Msg { return firstMsg{text: t} }, m.cloudRefresh(false))
 	}
-	return textarea.Blink
+	return tea.Batch(textarea.Blink, m.cloudRefresh(false)) // Kyro Cloud asked again; the start had the state last answered
 }
 
 // firstMsg is the message written after kyro on the command line.
