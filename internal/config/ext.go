@@ -2,7 +2,10 @@ package config
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -32,6 +35,10 @@ type Hook struct {
 	// and folder (the hook gets the folder as $KYRO_PLUGIN_DIR). Never saved.
 	Plugin string `json:"-"`
 	Dir    string `json:"-"`
+	// Format is "claude" for a hook from an imported Claude Code plugin,
+	// which is run with Claude's stdin fields and reads its JSON answer
+	// ("" for Kyro's own). Never saved.
+	Format string `json:"-"`
 }
 
 // Hooks are the commands run around tool calls and turns.
@@ -165,4 +172,103 @@ func (s *Settings) SetPluginEnabled(name string, on bool) bool {
 	}
 	s.PluginsDisabled = keep
 	return true
+}
+
+// SkillDisabled reports whether the skill called name is turned off.
+func (s *Settings) SkillDisabled(name string) bool { return hasName(s.SkillsDisabled, name) }
+
+// SetSkillEnabled turns a skill on or off (skills_disabled, any case, kept
+// sorted with each name once); it reports whether anything changed.
+func (s *Settings) SetSkillEnabled(name string, on bool) bool {
+	var changed bool
+	s.SkillsDisabled, changed = setName(s.SkillsDisabled, name, !on)
+	return changed
+}
+
+// ProgramsOn reports whether the imported plugin called name may run its
+// hooks and MCP servers (plugin_programs_on).
+func (s *Settings) ProgramsOn(name string) bool { return s != nil && hasName(s.PluginPrograms, name) }
+
+// SetProgramsOn lets an imported plugin's hooks and MCP servers run, or
+// stops them; it reports whether anything changed.
+func (s *Settings) SetProgramsOn(name string, on bool) bool {
+	var changed bool
+	s.PluginPrograms, changed = setName(s.PluginPrograms, name, on)
+	return changed
+}
+
+// hasName reports whether list holds name, in any case.
+func hasName(list []string, name string) bool {
+	name = strings.TrimSpace(name)
+	for _, n := range list {
+		if strings.EqualFold(strings.TrimSpace(n), name) {
+			return true
+		}
+	}
+	return false
+}
+
+// setName puts name in list (in) or takes it out, and gives the list sorted
+// by name in any case with each name once, and whether that changed it.
+func setName(list []string, name string, in bool) ([]string, bool) {
+	name = strings.TrimSpace(name)
+	if in == hasName(list, name) {
+		return list, false
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range list {
+		n = strings.TrimSpace(n)
+		k := strings.ToLower(n)
+		if n == "" || seen[k] || strings.EqualFold(n, name) {
+			continue
+		}
+		seen[k] = true
+		out = append(out, n)
+	}
+	if in && name != "" {
+		out = append(out, name)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })
+	if len(out) == 0 {
+		out = nil
+	}
+	return out, !slices.Equal(out, list)
+}
+
+// ImportsDir is where this app puts skills and plugins imported for the
+// user: its plugins folder, or Kyro Code's when Kyro Desktop shares with it.
+func ImportsDir(s *Settings) string {
+	if d := SharedPluginsDir(s); d != "" {
+		return d
+	}
+	return PluginsDir()
+}
+
+// SharedPluginsDir is Kyro Code's plugins folder when this app is Kyro
+// Desktop and shares with it (its imported bundles load from there too);
+// "" for Kyro Code and when it does not share.
+func SharedPluginsDir(s *Settings) string {
+	if d := sharedHome(s); d != "" {
+		return filepath.Join(d, "plugins")
+	}
+	return ""
+}
+
+// PluginDataDir is a plugin's own folder for data it keeps between runs
+// (${KYRO_PLUGIN_DATA}, ${CLAUDE_PLUGIN_DATA}): <home>/plugins-data/<name>,
+// made on first use.
+func PluginDataDir(bundle string) string {
+	name := strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == ':' || r < ' ' {
+			return '_'
+		}
+		return r
+	}, strings.TrimSpace(bundle))
+	if name == "" || name == "." || name == ".." {
+		name = "_"
+	}
+	d := Path("plugins-data", name)
+	os.MkdirAll(d, 0o700)
+	return d
 }
