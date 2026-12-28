@@ -181,6 +181,23 @@ func TestRecordsNonZeroExit(t *testing.T) {
 	}
 }
 
+// What a machine's record keeps of a command has its secrets hidden: a
+// password in the command is kept as [hidden].
+func TestActivityScrubbed(t *testing.T) {
+	mt := newMemTest(t)
+	mt.a.memoryTurnNote("restore the database")
+	ok := tools.Result{Content: "exit_code: 0\nstdout:\nok\n", Exit: 0, Ran: true}
+	mt.a.memoryAfterTool("run_shell_command", map[string]any{"command": `ssh root@192.0.2.4 "PGPASSWORD=Tr0ub4dor3xyzQ psql -c 'select 1'"`}, ok)
+	mt.a.memoryTurnDone()
+	h, found := mt.store.Host("192.0.2.4")
+	if !found {
+		t.Fatal(mt.store.Hosts())
+	}
+	if c := strings.Join(h.Activity[0].Commands, " "); strings.Contains(c, "Tr0ub4dor3xyzQ") || !strings.Contains(c, tools.Hidden) {
+		t.Fatalf("kept: %q", c)
+	}
+}
+
 // In host mode the machine is recorded when it is turned on, and every
 // command run there is work on it; a bare pct is a container on it.
 func TestHostModeRecorded(t *testing.T) {

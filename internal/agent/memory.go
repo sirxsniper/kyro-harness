@@ -346,7 +346,7 @@ func localName() string {
 // none; at most one step more a turn).
 func (a *Agent) memoryEndNote() string {
 	on, auto := a.memoryMode()
-	if !on || !auto {
+	if !on || !auto || a.cfg.Answer != nil { // a reply that must be JSON alone gets no step more
 		return ""
 	}
 	m := &a.mem
