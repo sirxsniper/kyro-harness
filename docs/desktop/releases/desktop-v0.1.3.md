@@ -5,12 +5,13 @@ Kyro Desktop 0.1.3 adds skills from a link with a switch for each one, memory be
 Settings has a new **Skills** section, after Extensions. It works with no project open.
 
 - **Add from a link.** Paste a GitHub or GitLab link (a repository, a folder or one SKILL.md), a Claude Code plugin or marketplace, a pi package, a DeepSeek Harness skill, a `.zip` or `.skill` file, a folder, or `claude:`, `pi:` or `dsh:` and a skill's name. Tick **This project only** to keep it in the project. Kyro shows what the link adds and asks once: where it is from (with its commit), each skill and its line, the scripts it carries, and whether anything in it would run.
-- **A collection** (a repository of many skills) opens a list to tick the ones you want, each with its line, and **All**. Nothing ticked installs nothing.
+- **A collection** (a repository of many skills) opens a list to tick the ones you want, each with its line (and its scripts, the keys it names), and **All**. The list says where they are from (with its commit) and is the question itself: **Install** adds the ticked skills at once, as they only add instructions; a plugin among them that runs programs asks again with what it runs. Nothing ticked installs nothing.
 - **Nothing in an import runs when it is installed.** Hooks and MCP servers that come with a plugin stay off. The bundle's row says "Programs off · Turn on…", and turning them on shows each command first.
-- **Found on this computer** lists the skills of Claude Code, pi, DeepSeek Harness, Codex, the shared `.agents` folder and Kyro Code. **Import…** copies the ones you pick; **Use in place** reads that app's folder as it is, so the skills change when that app changes them.
-- **Your skills** are grouped by where each comes from (installed from links, yours, this project's, plugins, other apps' folders, built into Kyro), each with its own switch. An import's bundle has a switch for the whole bundle, **Update** (it shows what changed upstream and asks), **Go back one version**, and **Remove**. "Check for updates" looks at every import at once.
-- The section says how much of the prompt the list of skills takes ("Skills in the prompt: 12 KB of 32 KB"). A skill past that budget is listed by its name only; turning skills off makes room.
-- A change applies to new conversations. An open session that is not working loads it at once.
+- **Found on this computer** lists the skills of Claude Code, pi, DeepSeek Harness, Codex, the shared `.agents` folder and Kyro Code. **Import…** copies the ones you tick in its list (each with its line: the list is the one question); **Use in place** reads that app's folder as it is, so the skills change when that app changes them. A skill of Kyro Code's own is copied into Kyro Desktop's own folder.
+- **Your skills** are grouped by where each comes from (installed from links, yours, this project's, plugins, other apps' folders, built into Kyro), each with its own switch. An import's bundle has a switch for the whole bundle, **Update** (it shows what changed upstream and asks), **Go back one version**, and **Remove**, whose confirm says the folder it deletes; one shared with Kyro Code goes from Kyro Code too, and the confirm says so. "Check for updates" looks at every import at once: one list of those with updates, what each changes above it, and **Update**. A plugin added in Extensions is removed as Extensions does; its hooks and servers run while it is on.
+- The section says how much of the prompt the list of skills takes ("Skills in the prompt: 12.4 KB of 32 KB"). A skill past that budget is listed by its name only; turning skills off makes room.
+- A change applies to new conversations. An open session that is not working loads it at once; one that is working loads it once its turn is over.
+- Each app's yes to an import's hooks and MCP servers is its own, for what they run then: Kyro Desktop's switch never changes Kyro Code's, and an update in either app that changes what runs needs a new yes in both.
 - In a conversation, "add this skill <link>" works too: the same one question shows in the window. A link the model found by itself is always shown to you first, in every mode.
 - Skills are guidance: the model reads one when a task needs it, and nothing in a skill runs by itself.
 - **Other apps' skill folders** (read in place) moved here from Extensions. Extensions keeps MCP servers, plugins, hooks, your agents and your commands, with a row that leads to Skills.
@@ -55,7 +56,7 @@ The portable app does not update itself. Download the new `KyroDesktop-x64.exe` 
 1. Open https://kyro.skynest.uk/kyro-desktop and download `KyroDesktop-Setup-x64.exe`.
 2. Run it. It needs no administrator rights: it installs for you only, into `%LOCALAPPDATA%\Programs\Kyro Desktop`. Its first box lists what it adds before it changes anything, and has a **Check for updates** tick.
 3. Windows SmartScreen may warn the first time, because the program is not signed: choose "More info", then "Run anyway".
-4. Open Kyro Desktop. The first run helps you connect a model: sign in to the Kyro console, pick a cloud provider, enter the address of your own server, or import your Kyro Code settings (your Kyro Code folder is only read, never changed). When Kyro Desktop shares Kyro Code's memory, the import says "Memory: shared with Kyro Code" and copies none.
+4. Open Kyro Desktop. The first run helps you connect a model: sign in to the Kyro console, pick a cloud provider, enter the address of your own server, or import your Kyro Code settings (your Kyro Code folder is only read, never changed). When Kyro Desktop shares Kyro Code's memory, the import says "Memory: shared with Kyro Code" and copies none; the skills Kyro Code added from links are shared too ("Skills added from links: shared with Kyro Code"), never copied.
 
 To remove it, use Settings › Apps › Installed apps › Kyro Desktop › Uninstall. For a silent install, run `KyroDesktop-Setup-x64.exe /S` (`/desktop` adds a desktop shortcut, `/noupdates` turns the update check off). `KyroDesktop-x64.exe` is the portable app: one file, no install, everything in a `Kyro Desktop Data` folder beside it.
 
@@ -68,7 +69,6 @@ To remove it, use Settings › Apps › Installed apps › Kyro Desktop › Unin
 - Windows 10 and 11 on x64 only for now. Linux comes later; there is no macOS build.
 - It needs the Microsoft Edge WebView2 Runtime. Windows 11 always has it; on Windows 10 the installer tells you if it is missing.
 - The programs are not signed, so SmartScreen warns on the first run.
-- **Import…** of several skills from another app asks once for each skill.
 - Kyro fetches a link again for each answer you give, so a large repository takes a moment between the questions. If it changed in between, Kyro shows the question again and says so.
 - Turning Share with Kyro Code on or off applies to the sessions opened from then on: an open session keeps the memory it started with until it ends.
 - Kyro Cloud: pictures up to 4 megapixels (2048×2048), a larger one is scaled down; stickers and video animations are not included; a song waits its turn on the console's shared queue.

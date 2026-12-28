@@ -1,16 +1,22 @@
 // Settings › Skills in the real window (SPEC 10.4), against local git
 // repositories made in the run folder (makeSkillRepo: never ~, never the
 // network) and the fake model server: a collection pasted, its pick list
-// (ask.multi) with two ticked, installed with its source and commit shown;
-// a skill switched off (aria-checked false, skills_disabled in the
-// settings, the next new conversation's request without it in # Skills)
-// and on again; a commit pushed to the repository, Update showing the
-// change and its yes; the bundle removed with the inline confirm; a Claude
-// plugin with a hook and an MCP server, asked about with its programs
-// offered off, installed off, "Turn on…" naming the hook command; a link
-// Kyro cannot read (E1); and "Found on this computer" listing a fake Kyro
-// Code home's skills. The core's own code answers every request
-// (--desktop-tool skill), each answer carrying its question's id.
+// (ask.multi) with two ticked (where they are from above the rows; the
+// pick is the question), installed with its source and commit shown (a
+// pasted git repository records the commit it is at); a skill switched off
+// (aria-checked false, skills_disabled in the settings, the next new
+// conversation's request without it in # Skills) and on again; a commit
+// pushed to the repository, Update showing the change and its yes; the
+// bundle removed with the inline confirm, which names the fake Kyro Code
+// home's folder it is in (the e2e homes share: KYRO_HOME is set) and says
+// Kyro Code loses it too, and it is gone from there; a Claude plugin with
+// a hook and an MCP server, asked about with its programs offered off,
+// installed off, "Turn on…" naming the hook command, Kyro Code's
+// plugin.json not rewritten by the switch; a link Kyro cannot read (E1);
+// and "Found on this computer" listing a fake Kyro Code home's skills,
+// imported into Kyro Desktop's own folder. The core's own code answers
+// every request (--desktop-tool skill), each answer carrying its
+// question's id.
 //
 // Not run where the owner works: it opens the window (SPEC 10.4, e2e.ps1
 // -Grep "settings-app-skills").
@@ -60,6 +66,8 @@ test("skills from a local repository: the pick list, a switch, an update, remove
   const pick = page.getByRole("dialog", { name: /^Which of/ });
   await expect(pick).toBeVisible({ timeout: 60_000 });
   await expect(pick).toContainText("Alpha checks the E2E import.");
+  await expect(pick).toContainText("The skills you tick are installed at once");
+  await expect(pick).toContainText(/From .*kd-skills \([0-9a-f]{7}/);
   await pick.getByText("kd-alpha", { exact: true }).click();
   await pick.getByText("kd-gamma", { exact: true }).click();
   await shot(app, "skills-pick");
@@ -72,7 +80,8 @@ test("skills from a local repository: the pick list, a switch, an update, remove
   await expect(sw(yours, "kd-beta")).toHaveCount(0);
   const bundle = yours.locator(".item.bundle").filter({ has: page.locator(".item-name", { hasText: /kd-skills/ }) });
   await expect(bundle).toContainText(/kd-skills/);
-  await expect(bundle).toContainText(/[0-9a-f]{7}/);
+  // a pasted git repository records the commit it is at
+  await expect(bundle).toContainText(/ · [0-9a-f]{7} · skills from a collection · shared with Kyro Code/);
   await shot(app, "skills-installed");
 
   // off: the settings say so, and the next new conversation's # Skills leaves it out
@@ -97,15 +106,23 @@ test("skills from a local repository: the pick list, a switch, an update, remove
   const upd = page.getByRole("dialog", { name: /^Update/ });
   await expect(upd).toBeVisible({ timeout: 60_000 });
   await expect(upd).toContainText("kd-gamma");
+  await expect(upd).toContainText(/[0-9a-f]{7} → [0-9a-f]{7}/);
   await shot(app, "skills-update");
   await upd.getByRole("button", { name: /^Update/ }).first().click();
   await expect(group(sec, page, "Your skills")).toContainText("Gamma checks the update, now changed.", { timeout: 60_000 });
 
-  // remove: the inline confirm is the question
+  // remove: the inline confirm is the question; it names Kyro Code's folder (the e2e homes share) and says Kyro Code
+  // loses it too, and it is gone from there
+  const shared = join(app.home.user, ".kyro", "plugins", "kd-skills");
+  expect(existsSync(shared)).toBe(true);
   await bundle.getByRole("button", { name: /^More for kd-skills/ }).click();
   await page.getByRole("menuitem", { name: /Remove/ }).click();
+  await expect(bundle.getByRole("note")).toContainText("kd-skills is deleted.", { timeout: 30_000 });
+  await expect(bundle.getByRole("note")).toContainText("Kyro Code loses it too");
+  await shot(app, "skills-remove");
   await bundle.getByRole("group", { name: /^Remove/ }).getByRole("button", { name: "Remove it" }).click();
   await expect(sw(yours, "kd-alpha")).toHaveCount(0, { timeout: 60_000 });
+  expect(existsSync(shared)).toBe(false);
 
   // a Claude plugin with programs: installed with them off, "Turn on…" names the hook command
   await field.fill(plugin);
@@ -121,9 +138,13 @@ test("skills from a local repository: the pick list, a switch, an update, remove
   const prog = page.getByRole("dialog", { name: /hooks and MCP servers run\?/ });
   await expect(prog).toContainText("echo kd-guard-hook-ran");
   await shot(app, "skills-programs");
+  const theirs = join(app.home.user, ".kyro", "plugins", "kd-guard", "plugin.json");
+  const before = readFileSync(theirs, "utf8");
   await prog.getByRole("button", { name: "Turn them on" }).click();
   await expect(guard).toContainText("Programs on", { timeout: 30_000 });
   expect(readJSON(settingsFile(app))?.plugin_programs_on ?? []).toContain("kd-guard");
+  // Kyro Desktop's own yes: Kyro Code's plugin.json (its servers' on and off) is not rewritten
+  expect(readFileSync(theirs, "utf8")).toBe(before);
 
   // a link Kyro cannot read
   await field.fill("not a link at all");
@@ -150,7 +171,10 @@ test("Found on this computer lists a fake Kyro Code home's skills, and Import co
   await expect(q).toBeVisible({ timeout: 60_000 });
   await q.getByRole("button", { name: "Install", exact: true }).click();
   await expect(sw(group(sec, page, "Your skills"), "kd-code-skill")).toBeVisible({ timeout: 60_000 });
-  // the fake Kyro Code home is only read: its skill stays where it was
+  // the fake Kyro Code home is only read: its skill stays where it was, and the copy is Kyro Desktop's own (never one
+  // in Kyro Code's plugins beside the skill it has)
   expect(existsSync(join(app.home.user, ".kyro", "skills", "kd-code-skill", "SKILL.md"))).toBe(true);
   expect(readFileSync(join(app.home.user, ".kyro", "skills", "kd-code-skill", "SKILL.md"), "utf8")).toContain("A skill of Kyro Code's own.");
+  expect(existsSync(join(app.home.user, ".kyro", "plugins"))).toBe(false);
+  expect(existsSync(join(app.home.dir, "plugins", "kyro-kd-code-skill", "skills", "kd-code-skill", "SKILL.md"))).toBe(true);
 });

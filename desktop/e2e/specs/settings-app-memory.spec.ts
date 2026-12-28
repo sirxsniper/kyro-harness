@@ -6,7 +6,9 @@
 // switches write memory and memory_auto; a fake-model script that calls the
 // memory tool shows "saved" in the conversation and the note appears in the
 // section when the window has the focus again; Share with Kyro Code with
-// KYRO_HOME set (the e2e homes set it) shows Kyro Code's folder. The core's
+// KYRO_HOME set (the e2e homes set it) shows Kyro Code's folder. A second
+// test closes every session first: both sections list with none, and Show
+// folder asks the core for memory's folder (made when missing). The core's
 // own code answers every request (--desktop-tool memory).
 //
 // Not run where the owner works: it opens the window (SPEC 10.4, e2e.ps1
@@ -19,6 +21,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../lib/fixtures.ts";
 import { until } from "../lib/env.ts";
 import { idle, openSettings, readJSON, settingsFile, shot, waitSettings } from "./settings-lib.ts";
+import { catchCalls, caught } from "./session-lib.ts";
 
 const group = (sec: Locator, page: Page, name: string) => sec.locator(".group").filter({ has: page.getByRole("heading", { name, exact: true }) });
 
@@ -150,4 +153,32 @@ test("memory seeded in its folder: listed, searched, changed, moved, deleted; th
   await expect(group(sec2, page, "Notes").locator(".item.note").filter({ hasText: "kd nas" })).toBeVisible({ timeout: 20_000 });
   await shot(app, "memory-after-model");
   expect(readJSON(settingsFile(app))?.share_with_kyro_code).not.toBe(false);
+});
+
+test("Settings › Memory and Skills list with no session open, and Show folder makes memory's folder first", async ({ launch }) => {
+  const app = await launch({ script: { models: [{ id: "fake-model", context: 131072, loaded: true }], default: { reply: [{ text: "Fake reply to: {{user}}" }] } } });
+  const page = app.page;
+  const root = await memoryRoot(page);
+  note(join(root, "user"), "20261228-121500", { kind: "host", subject: "ct132 charades", hosts: "192.0.2.4, ct132", source: "model" }, "The charades page runs in LXC CT 132 on 192.0.2.4.");
+  // every session closed: the sections ask the core's program, which needs none
+  await page.evaluate(async () => {
+    type B = { sessions: () => Promise<{ id: string }[]>; closeSession: (id: string, force: boolean) => Promise<unknown> };
+    const b = (window as unknown as { kdApp: { backend: B } }).kdApp.backend;
+    for (const s of await b.sessions()) await b.closeSession(s.id, true);
+  });
+  await until("no session", async () => (await app.sessions()).length === 0);
+  const sec = await openSettings(app, "memory", "Memory");
+  await expect(group(sec, page, "Notes").locator(".item.note").filter({ hasText: "ct132 charades" })).toBeVisible({ timeout: 30_000 });
+  const sk = await openSettings(app, "skills", "Skills");
+  await expect(group(sk, page, "Your skills").getByRole("switch").first()).toBeVisible({ timeout: 30_000 });
+  await shot(app, "no-session");
+  // Show folder: the core's own path to memory's folder (engine_file memory, which makes it when missing), never a
+  // path that may not be there; caught here, so no Explorer window opens
+  const mem = await openSettings(app, "memory");
+  await catchCalls(app, { OpenEngineFile: root, OpenPath: null });
+  await group(mem, page, "Switches").getByRole("button", { name: "Show folder" }).click();
+  await expect.poll(async () => (await caught(app, "OpenEngineFile")).length).toBe(1);
+  expect((await caught(app, "OpenEngineFile"))[0].args[0]).toMatchObject({ which: "memory" });
+  expect(await caught(app, "OpenPath")).toHaveLength(0);
+  await expect(group(mem, page, "Switches").locator(".saved.error")).toHaveCount(0);
 });

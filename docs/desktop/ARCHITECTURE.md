@@ -214,16 +214,29 @@ program has no working folder of its own.
 - **Imports.** A skill from a link is a bundle in the plugins folder
   `config.ImportsDir`: Kyro Code's (`~/.kyro/plugins`) when Kyro Desktop
   shares with it, its own otherwise. Kyro Desktop's switches
-  (`skills_disabled`, `plugins_disabled`, `plugin_programs_on`) stay its
-  own; a shared skill Kyro Code has off says so ("off in Kyro Code", read
-  from Kyro Code's settings, never written). A change applies to new
-  conversations; an idle open session reloads it at once.
+  (`skills_disabled`, `plugins_disabled`, `plugin_programs_on` with
+  `plugin_programs_runs`, what each yes was for) stay its own: its programs
+  switch never rewrites a shared bundle's `plugin.json` (Kyro Code's), and
+  an update by either app that changes what runs takes both apps' yes away
+  (the record's `runs`). A shared skill Kyro Code has off says so ("off in
+  Kyro Code", read from Kyro Code's settings, never written). A bundle row's
+  requests name its copy (`scope`: user, Kyro Desktop's own folder; shared,
+  Kyro Code's; project), so Remove, Update and Go back act on the row the
+  user chose, and Remove's inline confirm shows the engine's own question
+  (the folder deleted, and for a shared one that Kyro Code loses it too). A
+  skill of Kyro Code's own imported from Found goes into Kyro Desktop's own
+  folder. A change applies to new conversations; an idle open session
+  reloads it at once, a working one once its turn is over.
 - **Questions.** `skill add`, `update`, `remove`, `rollback`,
   `programs_on` and `link` ask before they write. Each question has an id
   (what it shows and what its yes would do); the window answers by sending
   the request again with the ids answered in order (`asked`) and a pick
   list's (`picksFor`), so a source that changed between the question and
-  the yes is asked again, never installed unseen (CONTRACT.md 4b).
+  the yes is asked again (CONTRACT.md 4b). A pick list says what it is for
+  by its yes (Install, Update) and carries the engine's head above its rows
+  (where they are from with the commit; an update's changes): a pick of
+  skills that only add instructions is the install question itself, one
+  with programs is asked again with what they run.
 - **Memory.** One store (`config.MemoryRoot`): `user/` (yours, every
   project, both apps), `<project-slug>/` (a project's), `hosts/` (the
   machines Kyro worked on, with what it ran). Kyro Desktop uses Kyro Code's
@@ -235,7 +248,8 @@ program has no working folder of its own.
   tool), so the section's changes need no reload; each session's core takes
   its memory folder once, as it starts.
 - **First run.** The import offer says `memory_shared` when it is the same
-  memory: nothing to copy, and the form says so.
+  memory, and counts Kyro Code's imports apart (`plugins_shared`): neither
+  is copied, and the form says so.
 
 ## 7. Threading
 

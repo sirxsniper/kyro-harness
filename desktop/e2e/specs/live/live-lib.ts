@@ -14,6 +14,7 @@
 //   KD_LIVE_SHOTS     where the screenshots go
 //   KD_LIVE_OUT       where live-results-<model>.json goes (the run folder)
 
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
@@ -92,6 +93,12 @@ export interface LiveRequest {
   lastRole?: string;
   /** The newest user message's text and pictures. */
   user?: string;
+  /** The system message's text (the start of the prompt: # Skills, # Memory …), and the hash of it with the tools:
+   * the prefix a server caches, the same while nothing in the start changed. */
+  system?: string;
+  prefix?: string;
+  /** Every user message's text, oldest first (what a recall note added rides there, never in system). */
+  users?: string[];
   images: number;
   status?: number;
   outcome: "open" | "done" | "aborted" | "error";
@@ -243,6 +250,12 @@ function readRequest(rec: LiveRequest, b: any): void {
     rec.user = t.text.slice(0, 4000);
     rec.images = t.images;
   }
+  const sys = msgs.find((m) => m?.role === "system");
+  rec.system = sys ? textOf(sys.content).text : "";
+  rec.prefix = createHash("sha256")
+    .update(rec.system + "\u0000" + JSON.stringify(b.tools ?? []))
+    .digest("hex");
+  rec.users = msgs.filter((m) => m?.role === "user").map((m) => textOf(m.content).text.slice(0, 8000));
 }
 
 function readWhole(rec: LiveRequest, text: string): void {

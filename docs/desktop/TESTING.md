@@ -364,8 +364,13 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   upstream, Update showing the change, its yes; the bundle removed through
   the inline confirm; a Claude plugin with a hook and an MCP server asked
   about with its programs offered off, installed off, "Turn on…" naming the
-  hook command; a link Kyro cannot read (E1); Found on this computer with a
-  fake Kyro Code home (`launch({kyroCode})`) listing and importing its skill.
+  hook command, Kyro Code's plugin.json left as it was; a link Kyro cannot
+  read (E1); Found on this computer with a fake Kyro Code home
+  (`launch({kyroCode})`) listing and importing its skill into Kyro
+  Desktop's own folder. The pick list says where the skills are from with
+  the repository's commit, the row shows it, and Remove's confirm names
+  the fake Kyro Code home's folder and says Kyro Code loses it too (the e2e
+  homes share: `KYRO_HOME` is set), the folder gone after.
 - `specs/settings-app-memory.spec.ts`, Settings › Memory in the real
   window: notes seeded in the memory folder (yours, the project's, a
   machine's record on a TEST-NET address; the folder read from the
@@ -374,25 +379,38 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   machine; a note changed, moved to yours and deleted, each in its file;
   the switches writing `memory` and `memory_auto`; a fake-model script
   calling the `memory` tool ("saved ·" in the conversation, the note in the
-  section on the window's next focus); Share with Kyro Code on.
+  section on the window's next focus); Share with Kyro Code on. A second
+  test closes every session first: Memory and Skills list with none, and
+  Show folder asks the core for memory's folder (`openEngineFile` memory,
+  caught: no Explorer window).
 - `specs/mock-skills.spec.ts` and `specs/mock-memory.spec.ts`, the two
   sections against the mock in Edge (`settings-mock-lib.ts`), dark and
   light at 1440 px and at 390 px (nothing scrolls sideways: the page, the
   settings' scroller, every card in its section, the offenders named):
-  Skills' lists, a switch off and on, a link added through its one
-  question, a collection's pick list (Install off while nothing is ticked,
-  Cancel installs nothing), a source that changed after its answer (asked
-  again with the engine's warning, then installed), a link Kyro cannot read,
-  a plugin's programs turned on through their question, a bundle turned off
-  (its skills with it), a bundle removed with the inline confirm only, Use
-  in place; Memory's switches and folder, its notes, a search for "CT 132"
-  (note and machine), the chips and the kind filter, a note changed and its
-  change undone, moved to yours, deleted, one added and a password refused
-  in the form, a note saved elsewhere shown on the window's focus, what was
-  done on a machine and one forgotten, the switches; each section's empty,
-  loading and error looks ("skills state …", "memory state …"), the link
-  rows from Extensions and Instructions, and Search settings finding the
-  new rows. `KD_SHOTS=<folder>` saves every state's screenshot.
+  Skills' lists (the core's format words), a switch off and on, a link
+  added through its one question, a collection's pick list (where the
+  skills are from and what each carries above and in the rows; Install off
+  while nothing is ticked, Cancel installs nothing), a source that changed
+  after its answer (asked again with the engine's warning, then
+  installed), a link Kyro cannot read, a plugin's programs turned on
+  through their question, a bundle turned off (its skills with it), Check
+  for updates (one list, its button Update, what each changes; nothing new
+  the second time), a bundle shared with Kyro Code removed with the inline
+  confirm (the folder deleted, Kyro Code loses it too), a plugin added in
+  Extensions removed as Extensions does, Import… from Claude Code (its own
+  pick list with each skill's line is the one question), Use in place;
+  Memory's switches and Show folder (`openEngineFile` memory), its notes, a
+  search for "CT 132" (note and machine, the machine's line not repeating
+  its label), the chips and the kind filter, a note changed and its change
+  undone (Undo then goes back to it, as the core's store does), moved to
+  yours, deleted, one added and a password refused in the form (the
+  refusal gone once the text changes), a note saved elsewhere shown on the
+  window's focus, what was done on a machine and one forgotten, the
+  switches; both sections listing with every session closed; each
+  section's empty, loading and error looks ("skills state …", "memory state
+  …": the error said once), the link rows from Extensions and
+  Instructions, and Search settings finding the new rows.
+  `KD_SHOTS=<folder>` saves every state's screenshot.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
 
 ### Adding specs
@@ -593,6 +611,9 @@ it); timeouts are generous (a tool task may take minutes).
 | L9 | With `-Vision`: a PNG attached with the Attach button; the model says what is in it (a red disc); the request carried the picture to that model |
 | L10 | While a real reply streams: the app's CPU and private memory by process (window, core, WebView2), then idle after the turn; the model's tok/s (the app's and the proxy's); set against the budget in the notes (the resource probe is its gate); after the turn no endless animation runs and the CPU is near nothing |
 | L11 | A second session in a second project (Ctrl Shift O) opened while the first works: both finish; the rail switches between them, each with its own conversation |
+| L12 | Settings › Skills' Add from a link with `https://github.com/anthropics/skills/tree/main/skills/pdf` (network): its one question (Skill pdf, its commit), Install, the switch on; the next new conversation lists pdf in `# Skills` (the proxy keeps each request's system message) and a task that names it loads it (a skill call) |
+| L13 | The same skill turned off there: the next new conversation's request lacks it in `# Skills`, and its start is otherwise the same |
+| L14 | Memory across two sessions in two projects through a fake `ssh`/`pct` first on the core's PATH (`launch({env})`; TEST-NET addresses only; a pre-flight stops the run unless `ssh -V` says KCS-FAKE-SSH): the first records the machine 192.0.2.4 CT 132 and its note; the second project's session finds them without asking (in a user message or a memory search, never in the system message) and uses them; an unrelated new conversation there reads nothing and its first request's prefix (system and tools) equals the one before |
 
 `specs/live/live-cloud.spec.ts` is Kyro Cloud live: the real window
 against production (`KD_LIVE_CONSOLE=https://kyro.skynest.uk`), a

@@ -10,14 +10,25 @@
 // Assertions check behaviour (a file written and run, a card answered,
 // a stream stopped), never a model's exact words. Each scenario leaves its
 // screenshots (KD_LIVE_SHOTS) and a record in live-results-<model>.json.
+//
+// L12-L14 (SPEC 10.4) are skills and memory from the window: L12 the pdf
+// skill added from its link in Settings › Skills (network) and used in the
+// next new conversation; L13 it turned off there, the next new
+// conversation's request without it and nothing else in the start
+// changed; L14 memory across two sessions in two projects through fake ssh
+// and pct (TEST-NET addresses only; the app keeps the user's profile, as
+// WebView2 needs it, so the core may read ~/.ssh/config for host names,
+// never a key, and the fake ssh comes first on its PATH: a pre-flight stops
+// the run if not).
 
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, type App } from "../../lib/fixtures.ts";
-import { sleep, until } from "../../lib/env.ts";
+import { runDir, sleep, until } from "../../lib/env.ts";
 import { addProject } from "../../lib/home.ts";
 import { catchCalls, waitCaught } from "../session-lib.ts";
+import { openSettings } from "../settings-lib.ts";
 import {
   darkPrefs,
   describeChat,
@@ -37,6 +48,7 @@ import {
   turn,
   turnsEnded,
   type Asked,
+  type LiveRequest,
 } from "./live-lib.ts";
 
 test.skip(!live.model, "the live suite runs only with KD_LIVE_MODEL set (scripts/live.ps1 -Model <id>)");
@@ -731,4 +743,140 @@ test("L11: two sessions in two projects, the second opened while the first works
   await expect(log(page)).toContainText(/Paris/i);
   await expect(log(page)).not.toContainText("fox in a forest");
   await snap(app, "11-second-session");
+});
+
+// ---------------------------------------------------------------------------
+// Skills and memory from the window (SPEC 10.4 L12-L14)
+
+const pdfLink = "https://github.com/anthropics/skills/tree/main/skills/pdf";
+const skillsGroup = (sec: Locator, page: Page, name: string) => sec.locator(".group").filter({ has: page.getByRole("heading", { name, exact: true }) });
+
+/** The skills the start of a request lists (its # Skills section's names). */
+function listedSkills(system = ""): string[] {
+  const i = system.indexOf("# Skills");
+  if (i < 0) return [];
+  const rest = system.slice(i + "# Skills".length);
+  const end = rest.search(/\n# /);
+  return [...(end < 0 ? rest : rest.slice(0, end)).matchAll(/^\s*[-*]\s*`?([a-z0-9][a-z0-9-]*)`?\s*[:—-]/gim)].map((m) => m[1]);
+}
+
+/** The first request of the conversation that sent text (its newest user message). */
+function requestOf(text: RegExp): LiveRequest | undefined {
+  return proxy!.chats().find((r) => text.test(r.user ?? ""));
+}
+
+/** Adds the pdf skill from the window's Add from a link: its one question answered Install. */
+async function addPdfFromWindow(app: App): Promise<void> {
+  const page = app.page;
+  const sec = await openSettings(app, "skills", "Skills");
+  const add = skillsGroup(sec, page, "Add from a link");
+  await add.getByLabel("Link, folder, or claude:/pi:/dsh: and a name").fill(pdfLink);
+  await add.getByRole("button", { name: "Add", exact: true }).click();
+  const q = page.getByRole("dialog", { name: "Install it?" });
+  await expect(q).toBeVisible({ timeout: 3 * 60_000 });
+  await expect(q).toContainText("Skill pdf");
+  await expect(q).toContainText(/\(main, [0-9a-f]{7}/);
+  await snap(app, "12-question");
+  await q.getByRole("button", { name: "Install", exact: true }).click();
+  await expect(skillsGroup(sec, page, "Your skills").getByRole("switch", { name: "pdf", exact: true })).toHaveAttribute("aria-checked", "true", { timeout: 3 * 60_000 });
+  await snap(app, "12-installed");
+  await page.keyboard.press("Escape");
+}
+
+test("L12: a skill added from a link in Settings › Skills, listed in the next new conversation and used in it", async ({ launch }) => {
+  const app = await launch(onLive(proxy!, { files: { "README.md": "# Papers\n" } }));
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  await addPdfFromWindow(app);
+  await app.command(id, { type: "run_command", name: "new" });
+  await turn(app, id, "Use your pdf skill: in three sentences, how would you merge two PDF files into one? Do not run anything and do not write files.", { ms: 8 * 60_000 });
+  const r = requestOf(/merge two PDF files/);
+  expect(listedSkills(r?.system), "pdf in the new conversation's # Skills").toContain("pdf");
+  // the model read it when the task named it: a skill tool call that loaded pdf
+  const calls = (await app.transcript(id)).items.filter((i) => i.kind === "tool_call" && i.fields.name === "skill");
+  expect(calls.length, "the pdf skill loaded").toBeGreaterThan(0);
+  await expect(log(page)).toContainText(/pdf/i);
+  await snap(app, "12-used");
+});
+
+test("L13: the skill turned off in Settings › Skills: the next new conversation's request leaves it out, nothing else changed", async ({ launch }) => {
+  const app = await launch(onLive(proxy!, { files: { "README.md": "# Papers\n" } }));
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  await addPdfFromWindow(app);
+  await app.command(id, { type: "run_command", name: "new" });
+  await turn(app, id, "Say hello in one word. Do not use any tools.", { ms: 5 * 60_000 });
+  const on = requestOf(/Say hello in one word/);
+  expect(listedSkills(on?.system)).toContain("pdf");
+  const sec = await openSettings(app, "skills", "Skills");
+  const pdf = skillsGroup(sec, page, "Your skills").getByRole("switch", { name: "pdf", exact: true });
+  await pdf.click();
+  await expect(pdf).toHaveAttribute("aria-checked", "false");
+  await snap(app, "13-off");
+  await page.keyboard.press("Escape");
+  await app.command(id, { type: "run_command", name: "new" });
+  await turn(app, id, "Say goodbye in one word. Do not use any tools.", { ms: 5 * 60_000 });
+  const off = requestOf(/Say goodbye in one word/);
+  expect(listedSkills(off?.system), "pdf left out").not.toContain("pdf");
+  // only # Skills changed in the start of the prompt
+  const cut = (s = "") => s.replace(/# Skills[\s\S]*?(?=\n# |$)/, "# Skills");
+  expect(cut(off?.system)).toBe(cut(on?.system));
+});
+
+/** A folder of fake ssh and pct (sh for Git Bash, .cmd for PowerShell and cmd): each logs its arguments and prints a
+ * plausible answer, touching no machine; every address in L14 is TEST-NET (RFC 5737) anyway. */
+function fakeShell(dir: string, logFile: string): string {
+  const bin = join(dir, "fakebin");
+  mkdirSync(bin, { recursive: true });
+  const sh = (name: string) =>
+    `#!/bin/sh\necho "${name} $*" >> "${logFile.replace(/\\/g, "/")}"\ncase "$*" in\n  -V*) echo KCS-FAKE-SSH; exit 0;;\n  *"systemctl status"*) echo "nginx.service - active (running)"; exit 0;;\nesac\necho ok\n`;
+  const cmd = (name: string) =>
+    `@echo off\r\necho ${name} %*>>"${logFile}"\r\nif "%~1"=="-V" (echo KCS-FAKE-SSH& exit /b 0)\r\necho %* | findstr /C:"systemctl status" >nul && (echo nginx.service - active ^(running^)& exit /b 0)\r\necho ok\r\n`;
+  for (const n of ["ssh", "pct"]) {
+    writeFileSync(join(bin, n), sh(n));
+    writeFileSync(join(bin, n + ".cmd"), cmd(n));
+  }
+  return bin;
+}
+
+test("L14: memory across two sessions in two projects: the machine and the note found in the second, an unrelated chat reads nothing and keeps its prefix", async ({ launch }, info) => {
+  const shellLog = join(runDir(), `l14-ssh-${Date.now()}.log`);
+  const bin = fakeShell(runDir(), shellLog);
+  const app = await launch(onLive(proxy!, { files: { "README.md": "# Charades\n" }, env: { PATH: bin + ";" + (process.env.PATH ?? "") } }));
+  const page = app.page;
+  const a = (await app.sessions())[0].id;
+  // pre-flight: the session's shell finds the fake ssh first, or the run stops here
+  await turn(app, a, "Run the command `ssh -V` and show me its output. Nothing else.", { ms: 5 * 60_000 });
+  const pre = JSON.stringify((await app.transcript(a)).items.filter((i) => i.kind === "tool_call"));
+  expect(pre, "the fake ssh answered (KCS-FAKE-SSH): never a real one").toContain("KCS-FAKE-SSH");
+
+  await turn(app, a, "The charades page runs in LXC CT 132 at 192.0.2.50 on the Proxmox host 192.0.2.4. Check nginx is running there: ssh root@192.0.2.4 'pct exec 132 -- systemctl status nginx'.", { ms: 8 * 60_000 });
+  expect(readFileSync(shellLog, "utf8")).toMatch(/ssh .*192\.0\.2\.4/);
+  const hosts = await page.evaluate(async () => (await (window as any).kdApp.backend.memory({ action: "hosts" })).hosts as { key: string; activity: unknown[] }[]);
+  expect(hosts.map((h) => h.key)).toContain("192.0.2.4#ct132");
+  await snap(app, "14-first");
+
+  // the second project, a session of its own: the machine and the note come back without asking
+  const second = addProject(app.home, "other", { "README.md": "# Other\n" });
+  await catchCalls(app, { PickFolder: second });
+  await page.keyboard.press("Control+Shift+O");
+  const b = await until("the second session", async () => (await app.sessions()).find((s) => s.id !== a && s.state === "ready")?.id, 30_000, 200);
+  const before = readFileSync(shellLog, "utf8").length;
+  await turn(app, b, "Check the charades page's nginx again.", { ms: 8 * 60_000 });
+  const again = requestOf(/charades page's nginx again/);
+  expect(again?.system ?? "", "memory is never in the start of the prompt").not.toMatch(/192\.0\.2\.4|CT 132/);
+  const told = (proxy!.chats().filter((r) => r.n >= (again?.n ?? 0)).flatMap((r) => r.users ?? []).join("\n") + JSON.stringify((await app.transcript(b)).items.filter((i) => i.kind === "tool_call")));
+  expect(told, "recalled: a note in a user message, or a memory search").toMatch(/192\.0\.2\.4/);
+  expect(readFileSync(shellLog, "utf8").slice(before)).toMatch(/192\.0\.2\.4.*132|132.*192\.0\.2\.4/s);
+  await snap(app, "14-second");
+
+  // an unrelated chat in the same project: no memory read, the same start (system and tools) as the one before
+  await app.command(b, { type: "run_command", name: "new" });
+  await turn(app, b, "Write fizzbuzz.py printing 1 to 15 and run it.", { ms: 8 * 60_000 });
+  const fizz = requestOf(/fizzbuzz\.py printing 1 to 15/);
+  expect(fizz?.prefix, "the prefix the server cached").toBe(again?.prefix);
+  const fizzCalls = (await app.transcript(b)).items.filter((i) => i.kind === "tool_call" && i.fields.name === "memory");
+  note(info, `memory calls in the unrelated chat: ${fizzCalls.length}`);
+  expect(fizzCalls).toHaveLength(0);
+  expect((fizz?.users ?? []).join("\n")).not.toMatch(/192\.0\.2\.4|CT 132/);
 });
