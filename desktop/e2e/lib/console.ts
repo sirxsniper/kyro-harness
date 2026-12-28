@@ -138,6 +138,11 @@ export class LocalConsole {
     return JSON.parse(await this.ask("fake"));
   }
 
+  /** The files remote control uploaded to the console, by remote. */
+  async remoteBlobs(): Promise<{ remote: string; blob: string; content_type: string; size: number }[]> {
+    return JSON.parse(await this.ask("blobs"));
+  }
+
   async fakeReset(): Promise<void> {
     await this.ask("fake reset");
   }

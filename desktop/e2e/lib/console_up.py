@@ -8,7 +8,7 @@ throwaway folder, never to stdout. It prints "ready" once it listens.
 
 Kyro Cloud: with KD_FAKE_CLOUD=1 the checkout's tests/fake_cloud.py stands in for the service (a free port, a throwaway
 key written into the data folder, never printed), its pictures drawn as a scene and its animation a real GIF (the E2E
-fixtures), so a window shows them as they would look; KD_CLOUD_URL and KD_CLOUD_KEY_FILE (the real service) are taken
+fixtures), so a window shows them as they would look, and its chat's tool calls unique ids, as a model's are; KD_CLOUD_URL and KD_CLOUD_KEY_FILE (the real service) are taken
 only with KD_CLOUD_KEY_OK=1, the owner's OK. Without either, the console has no Kyro Cloud set up.
 
 It reads its stdin line by line and answers each command with one line on stdout, "ok ..." or "error ...":
@@ -18,6 +18,7 @@ It reads its stdin line by line and answers each command with one line on stdout
   cloud all on|off                the cloud.enabled setting (Settings' Kyro Cloud switch)
   requests                        the cloud rows the console wrote, counted by api: ok {"cloud_chat": 2, ...}
   leaks                           how many times the fake service's key is in the console's logs, rows and audit: ok 0
+  blobs                           the files remote control uploaded: ok [{"remote", "blob", "content_type", "size"}]
   fake                            the fake service's requests: ok [{"method", "path", "parts"}] (no header, no body)
   fake reset                      forgets them
 
@@ -118,8 +119,28 @@ def scene_png(w: int, h: int, alpha: bool = False, colour=(200, 60, 40)) -> byte
 def fake_cloud():
     """The checkout's fake service with a throwaway key (KD_FAKE_CLOUD=1), its pictures and animation drawn as the
     window should show them."""
+    import itertools
     import fake_cloud as FC
     FC.png = scene_png
+    # Its chat names each turn's tool calls call_1, call_2 …, the same in every turn; a model's call ids are unique in
+    # a conversation (the window keeps a call's row by its id), so each one here gets a number of its own.
+    seq, chunk = itertools.count(1), FC.Handler._chunk
+
+    def unique_ids(self, data: bytes) -> bool:
+        if b'"id": "call_' in data:
+            data = data.replace(b'"id": "call_', b'"id": "call_%d_' % next(seq))
+        return chunk(self, data)
+    FC.Handler._chunk = unique_ids
+    # [call:make_picture images=a.png,b.png]: the pictures to change as the list the tool takes (the fake gives the
+    # one string it was written as, which the tool's arguments refuse).
+    args = FC._call_args
+
+    def call_args(name: str, a: str, text: str) -> dict:
+        out = args(name, a, text)
+        if isinstance(out.get("images"), str):
+            out["images"] = [p for p in out["images"].split(",") if p]
+        return out
+    FC._call_args = call_args
     gif = FIXTURES / "moving.gif"
     if gif.exists():
         FC.GIF_1 = gif.read_bytes()
@@ -181,6 +202,11 @@ def command(c, accts: dict, fake, line: str) -> str:
                 files += p.read_text(encoding="utf-8", errors="replace")
         blob = ring + json.dumps(rows, default=str) + json.dumps(audit, default=str) + json.dumps(lines, default=str) + files
         return f"ok {blob.count(fake.key)}"
+    if w[0] == "blobs":
+        def listed():
+            return [{"remote": r.id, "blob": b.id, "content_type": b.content_type, "size": b.size, "origin": b.origin}
+                    for r in list(app.remotes.by_id.values()) for b in list(r.blobs.values())]
+        return "ok " + json.dumps(c.run(listed))
     if w[0] == "fake":
         if fake is None:
             return "error no fake service"

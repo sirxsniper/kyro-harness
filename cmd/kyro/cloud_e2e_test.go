@@ -350,7 +350,7 @@ func TestCloudE2E(t *testing.T) {
 				if !bytes.HasPrefix(b, []byte("RIFF")) {
 					t.Fatalf("%s is not a WAV", p)
 				}
-				if txt, _ := os.ReadFile(strings.TrimSuffix(p, filepath.Ext(p)) + ".txt"); !bytes.HasPrefix(txt, []byte("Title:")) {
+				if txt, _ := os.ReadFile(strings.TrimSuffix(p, filepath.Ext(p)) + ".txt"); !bytes.HasPrefix(txt, []byte("Title:")) || !bytes.Contains(txt, []byte("Personal use only")) {
 					t.Fatalf("txt: %q", txt)
 				}
 			} else if !bytes.HasPrefix(b, []byte("\x89PNG")) {

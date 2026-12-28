@@ -18,7 +18,7 @@ export function shotsDir(fallback: string): string {
 
 /** A screenshot of the page, named. */
 export async function shot(page: Page, dir: string, name: string): Promise<void> {
-  await page.screenshot({ path: join(dir, name + ".png") });
+  await page.screenshot({ path: join(dir, name + ".png"), timeout: 20_000 });
 }
 
 /** A WAV of seconds of a 440 Hz tone, 16-bit mono at 8 kHz (the mock's song). */
