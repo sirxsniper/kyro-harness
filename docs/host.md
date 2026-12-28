@@ -109,6 +109,17 @@ alone, as a rule starting with `@user@host` in the project's settings: the
 same command on another host, or on this machine, still asks. Rules that
 ask or block hold everywhere.
 
+## Memory
+
+Turning host mode on records the machine in memory, and every command run
+there is recorded as work on it (up to 5 commands a turn, passwords and
+keys hidden), with `pct` and `qm` commands as work on that container or
+VM; `kyro memory hosts` lists them. When memory has notes about the
+machine, or work done there before, they come with the note that host mode
+is on. The same holds for an `ssh`, `scp` or `rsync` the model runs outside
+host mode. Automatic saving off (`kyro memory auto off`) records nothing.
+See [memory.md](memory.md).
+
 ## Needs on the host
 
 A POSIX shell, `base64` (or `openssl`), and the usual tools: `find`, `ls`,
