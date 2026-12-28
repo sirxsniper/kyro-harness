@@ -33,7 +33,15 @@ type Provider struct {
 	// the control's name (Kyro's console: filters, ultracode). A toggle
 	// left out keeps the model's default.
 	Options map[string]bool `json:"options,omitempty"`
+	// Via is the Kyro console this provider signs in through (Kyro Cloud
+	// only; never saved).
+	Via string `json:"-"`
 }
+
+// Virtual gives providers Kyro makes itself and never saves: Kyro Cloud,
+// through each Kyro console that signs in with a Kyro account. Set by
+// cmd/kyro; nil in tests and tools that do not need it.
+var Virtual func(s *Settings) []Provider
 
 // Key is the key sent to p. Its environment variable is read only where a
 // key from the environment may go (provider.EnvKeyAllowed: over https, or
@@ -97,6 +105,7 @@ type Rules struct {
 // Settings is the user's ~/.kyro/settings.json.
 type Settings struct {
 	Providers      []Provider `json:"providers"`
+	KyroCloud      CloudOpts  `json:"kyro_cloud,omitzero"` // {"folder": "", "tools": true}
 	Model          ModelRef   `json:"model"`
 	VisionModel    ModelRef   `json:"vision_model,omitempty"`
 	SubagentModel  ModelRef   `json:"subagent_model,omitempty"`
@@ -219,6 +228,22 @@ type Settings struct {
 	// tell on Save what it changed itself (nil: never loaded or saved).
 	synced map[string]json.RawMessage
 }
+
+// CloudOpts are Kyro Cloud's settings (kyro_cloud): where its pictures and
+// songs go and whether its tools are offered. They apply from the next
+// session.
+type CloudOpts struct {
+	// Folder is an absolute folder for the pictures and songs Kyro Cloud
+	// makes, {project} replaced by the project's slug; "" is
+	// <home>/media/{project}.
+	Folder string `json:"folder,omitempty"`
+	// Tools: false keeps make_picture, retouch_picture and make_song off
+	// even when Kyro Cloud is on (nil: on).
+	Tools *bool `json:"tools,omitempty"`
+}
+
+// ToolsOn reports whether Kyro Cloud's tools may be offered.
+func (k CloudOpts) ToolsOn() bool { return k.Tools == nil || *k.Tools }
 
 // OpenBenchResults reports whether a bench's result and report open in
 // the browser when it has been judged.
@@ -678,9 +703,15 @@ func writeAtomic(path string, data []byte, perm os.FileMode) error {
 	return err
 }
 
-// Provider finds a provider by name.
+// Provider finds a provider by name: a saved one, else one Kyro makes
+// itself (Virtual), so a saved model of Kyro Cloud is usable.
 func (s *Settings) Provider(name string) (Provider, bool) {
 	for _, p := range s.Providers {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	for _, p := range s.virtual() {
 		if p.Name == name {
 			return p, true
 		}
@@ -688,8 +719,38 @@ func (s *Settings) Provider(name string) (Provider, bool) {
 	return Provider{}, false
 }
 
-// UpsertProvider adds or replaces a provider by name.
+// AllProviders is Providers, then the virtual ones whose names no saved
+// one takes.
+func (s *Settings) AllProviders() []Provider {
+	out := append([]Provider(nil), s.Providers...)
+	return append(out, s.virtual()...)
+}
+
+// virtual are the providers Kyro makes itself whose names no saved one
+// takes.
+func (s *Settings) virtual() []Provider {
+	if Virtual == nil || s == nil {
+		return nil
+	}
+	var out []Provider
+	for _, v := range Virtual(s) {
+		taken := false
+		for _, p := range s.Providers {
+			taken = taken || p.Name == v.Name
+		}
+		if !taken {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// UpsertProvider adds or replaces a provider by name. A provider Kyro makes
+// itself (Via set) is never kept.
 func (s *Settings) UpsertProvider(p Provider) {
+	if p.Via != "" {
+		return
+	}
 	provMu.Lock()
 	defer provMu.Unlock()
 	for i := range s.Providers {
