@@ -16,6 +16,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/bench"
 	"github.com/sirxsniper/kyro-harness/internal/bg"
+	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
@@ -134,6 +135,15 @@ type Options struct {
 	// (nil: none), kept up to date with the conversation and remote
 	// control, so kyro ps and kyro --rc see them.
 	Registry *bg.Reg
+
+	// Cloud is Kyro Cloud as the session started (the state last
+	// answered), and CloudRefresh asks the console again and hands the
+	// answer to the agent (its calls at once, its tool list at the next
+	// fresh start), giving the status to show; nil: no Kyro Cloud here.
+	// The screen calls it at its start, after a sign-in or sign-out, on
+	// /reload and after a Kyro Cloud call fails (cloud.go).
+	Cloud        cloud.Status
+	CloudRefresh func(ctx context.Context) cloud.Status
 }
 
 type evMsg agent.Event

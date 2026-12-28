@@ -191,7 +191,24 @@ func runLogin(args []string) error {
 		tui.Say("dim", modelLine)
 	}
 	tui.Say("dim", "The sign-in is kept in "+signin.Path(p.Name)+config.OnlyYou(signin.Path(p.Name))+". kyro logout ends it.")
+	if line := cloudSignedIn(s); line != "" {
+		tui.Say("ok", line)
+	}
 	return nil
+}
+
+// cloudOnLine is what a sign-in says when Kyro Cloud is on for the account.
+const cloudOnLine = "Kyro Cloud is on for this account: Sparky is in /model, and Kyro can make pictures and songs."
+
+// cloudSignedIn asks the console about Kyro Cloud after a sign-in (and
+// keeps its answer for the next start): the line to say when it is on.
+func cloudSignedIn(s *config.Settings) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if c := cloudService(ctx, s, ""); c.st.On || c.st.Code == "tools_off" {
+		return cloudOnLine
+	}
+	return ""
 }
 
 func runLogout(args []string) error {
@@ -233,6 +250,7 @@ func runLogout(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	defer forgetCloud(name) // what Kyro Cloud said for that sign-in
 	if err := signin.For(name).SignOut(ctx); err != nil {
 		var de *signin.DeleteError
 		if errors.As(err, &de) {

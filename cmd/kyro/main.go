@@ -21,6 +21,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/bg"
+	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
@@ -654,6 +655,17 @@ func start(f *startFlags) (err error) {
 	if *modelFlag != "" {
 		ref = parseModelFlag(*modelFlag, s)
 	}
+	// Kyro Cloud: a run without the screen asks the console beside
+	// connecting the model (3 s at most; no answer takes the state last
+	// answered); the screen starts on that state and asks right after.
+	cloudAsked := make(chan cloudStart, 1)
+	if headless {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			cloudAsked <- cloudService(ctx, s, root)
+		}()
+	}
 	// The screen opens at once and connects in the background; headless
 	// runs connect first.
 	needsModel := len(s.Providers) == 0
@@ -963,6 +975,12 @@ func start(f *startFlags) (err error) {
 	}
 
 	webClient := web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})
+	var cloudNow cloudStart
+	if headless {
+		cloudNow = <-cloudAsked
+	} else {
+		cloudNow = cloudCached(s, root)
+	}
 	cfg := agent.Config{
 		Root: root, Main: main, Effort: sessionEffort, ContextLimit: s.ContextLimit,
 		Mode: permMode, Rules: permission.Rules{Allow: rules.Allow, Ask: rules.Ask, Deny: rules.Deny},
@@ -979,6 +997,7 @@ func start(f *startFlags) (err error) {
 		GoalTurns: s.GoalTurns, Options: s.Options, Codemode: s.Codemode, Answer: f.script.answer,
 		Memory: memStore, MemProject: memProject, MemoryMode: memoryMode,
 		SkillsFingerprint: skillsPrint, ReloadSkills: reloadSkills,
+		Cloud: newCloudLive(cloudNow, s), CloudCaps: cloudNow.caps,
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}
@@ -1139,6 +1158,15 @@ func start(f *startFlags) (err error) {
 			return s.Save()
 		},
 		Connections: func(ctx context.Context) []tui.ConnRow { return connections(ctx, s, webClient) },
+		// Kyro Cloud asked again (a sign-in, a sign-out, /reload, a call
+		// that found it off): the calls follow at once, the tool list at
+		// the next fresh start.
+		Cloud: cloudNow.status,
+		CloudRefresh: func(ctx context.Context) cloud.Status {
+			c := cloudService(ctx, s, root)
+			a.SetCloud(c.svc, c.st, c.caps)
+			return c.status
+		},
 		Web:         webClient,
 		SessionsDir: sessDir,
 		NewSession: func() error {
@@ -1235,6 +1263,8 @@ func headlessConnectError(err error) error {
 			return fmt.Errorf("%s Run kyro and pick a model with /model, or pass --model.", nm.Text)
 		}
 		return errors.New("No model is chosen. Run kyro and pick one with /model, or pass --model.")
+	case strings.HasPrefix(provider.SignInLine(err), "Kyro Cloud"):
+		return err // the console's own line: nothing to sign in to
 	case provider.SignInLine(err) != "":
 		return fmt.Errorf("%v Without the screen, kyro login signs in.", err)
 	}
@@ -1306,6 +1336,11 @@ func clientFor(p config.Provider, s *config.Settings) *provider.Client {
 	if usesSignIn(p) {
 		c.HTTP.Transport = signin.For(p.Name).Wrap(c.HTTP.Transport, c.BaseURL)
 	}
+	if isCloud(p) {
+		// Kyro Cloud: its console's sign-in; Sparky runs many at once.
+		c.HTTP.Transport = signin.For(p.Via).Wrap(c.HTTP.Transport, c.BaseURL)
+		c.MarkSideBySide()
+	}
 	return c
 }
 
@@ -1339,6 +1374,9 @@ func connectModel(s *config.Settings, ref config.ModelRef) (agent.Model, error) 
 	if err != nil {
 		if provider.SignInLine(err) != "" {
 			return agent.Model{}, err // it answered: the sign-in is what to fix
+		}
+		if e := cloudModelsError(p, err); isCloud(p) && e != nil {
+			return agent.Model{}, e
 		}
 		return agent.Model{}, fmt.Errorf("%s does not answer (%w).", p.Name, err)
 	}
@@ -1569,6 +1607,9 @@ func pickVision(s *config.Settings, main agent.Model) *agent.Model {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, c := range listModels(ctx, s) {
+		if p, ok := s.Provider(c.Provider); ok && isCloud(p) {
+			continue // Kyro Cloud sees pictures only when chosen for it
+		}
 		if c.Info.Vision && !c.Info.NotLoaded() {
 			if v, err := connectModel(s, config.ModelRef{Provider: c.Provider, Model: c.Info.ID}); err == nil {
 				return &v
@@ -1580,15 +1621,24 @@ func pickVision(s *config.Settings, main agent.Model) *agent.Model {
 
 func listModels(ctx context.Context, s *config.Settings) []tui.ModelChoice {
 	var out []tui.ModelChoice
-	for _, p := range s.Providers {
+	for _, p := range s.AllProviders() {
 		c := clientFor(p, s)
 		ms, err := c.Models(ctx)
 		if err != nil {
-			continue
+			continue // Kyro Cloud signed out or switched off is not listed
 		}
 		console := p.Preset == kyroPreset && p.Kind != provider.KindAnthropic
 		member := c.Role() == provider.RoleMember // the role GET /me last gave, for this console's address
 		for _, m := range ms {
+			if !m.Chat() {
+				continue // a row of pictures or songs
+			}
+			if isCloud(p) {
+				console, member = false, false
+				if !strings.HasPrefix(m.Description, kyroCloudName) {
+					m.Description = strings.TrimSuffix(kyroCloudName+" · "+m.Description, " · ")
+				}
+			}
 			out = append(out, tui.ModelChoice{Provider: p.Name, Info: m, Console: console, Member: member})
 		}
 	}
@@ -1597,7 +1647,11 @@ func listModels(ctx context.Context, s *config.Settings) []tui.ModelChoice {
 
 func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.ConnRow {
 	var rows []tui.ConnRow
-	for _, p := range s.Providers {
+	for _, p := range s.AllProviders() {
+		if isCloud(p) {
+			rows = append(rows, cloudRow(ctx, p, s))
+			continue
+		}
 		c := clientFor(p, s)
 		kind := "OpenAI-compatible"
 		if pre, ok := provider.PresetByID(p.Preset); ok && p.Preset != provider.CustomPreset.ID {
@@ -1626,6 +1680,9 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 			row.Ping = "—"
 			row.Detail = err.Error()
 		}
+		if p.Preset == kyroPreset && !usesSignIn(p) {
+			row.Detail += " · Kyro Cloud: sign in with your Kyro account instead of a key to use it"
+		}
 		rows = append(rows, row)
 	}
 	state, ping, err := w.Status(ctx)
@@ -1642,6 +1699,9 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 // keyState says which key a server uses, masked, or which one is missing;
 // for a Kyro console signed in, who is signed in and when the sign-in ends.
 func keyState(p config.Provider) string {
+	if isCloud(p) {
+		return keyState(config.Provider{Name: p.Via, Preset: kyroPreset}) // its console's sign-in
+	}
 	if usesSignIn(p) {
 		if st := signin.Status(p.Name); st != "" {
 			return st

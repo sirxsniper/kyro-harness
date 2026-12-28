@@ -23,15 +23,20 @@ import (
 // else <home>/media/<project slug>; made when it is not there. Kyro never
 // deletes anything in it: the folder is the user's.
 func Folder(home, root, custom string) (string, error) {
-	slug := config.ProjectSlug(root)
-	dir := filepath.Join(home, "media", slug)
-	if c := strings.TrimSpace(custom); c != "" {
-		dir = filepath.Clean(strings.ReplaceAll(c, "{project}", slug))
-	}
+	dir := FolderPath(home, root, custom)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return dir, err
 	}
 	return dir, nil
+}
+
+// FolderPath is Folder's path, not made.
+func FolderPath(home, root, custom string) string {
+	slug := config.ProjectSlug(root)
+	if c := strings.TrimSpace(custom); c != "" {
+		return filepath.Clean(strings.ReplaceAll(c, "{project}", slug))
+	}
+	return filepath.Join(home, "media", slug)
 }
 
 // slugOf is a name made of the first 6 words of text: lower-case a-z and
