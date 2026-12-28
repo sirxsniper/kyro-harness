@@ -157,7 +157,7 @@ func importWhere(sk ext.Skill, p ext.Plugin) string {
 	if !strings.EqualFold(p.Name, sk.Name) {
 		return p.Name
 	}
-	from := firstNonEmpty(p.Import.Link, p.Import.Source, sk.From)
+	from := firstNonEmpty(p.Import.Source, sk.From, p.Import.Link)
 	from = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(from, "https://"), "github.com/"), ".git")
 	if from == "" {
 		return p.Name
