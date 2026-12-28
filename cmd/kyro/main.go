@@ -25,7 +25,9 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
+	"github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
@@ -96,6 +98,10 @@ func subcommand(name string, args []string) (func() error, bool) {
 		return func() error { return runBench(args) }, true
 	case "plugin", "plugins":
 		return func() error { return runPlugin(args) }, true
+	case "skill", "skills":
+		return func() error { return runSkill(args) }, true
+	case "memory":
+		return func() error { return runMemory(args) }, true
 	case "mcp":
 		return func() error { return runMCP(args) }, true
 	case "bg":
@@ -138,6 +144,8 @@ type startFlags struct {
 	// rc: kyro --rc (--remote-control), a session with remote control on,
 	// in the background unless foreground (--fg).
 	rc, foreground, bypass, newConv bool
+	// noMemory: --no-memory, a session that neither finds nor saves memory.
+	noMemory bool
 	// bgChild is the run id of the background session this process is
 	// (--bg-child, given by the starting process), bgLog its conversation.
 	bgChild, bgLog string
@@ -211,6 +219,7 @@ func parseInto(f *startFlags, args []string) (*startFlags, error) {
 	fs.BoolVar(&f.foreground, "fg", false, "with --rc: stay in the terminal")
 	fs.BoolVar(&f.bypass, "bypass", false, "--mode bypass")
 	fs.BoolVar(&f.newConv, "new", false, "a new conversation")
+	fs.BoolVar(&f.noMemory, "no-memory", false, "this session neither finds nor saves memory")
 	fs.StringVar(&f.bgChild, "bg-child", "", "")
 	fs.StringVar(&f.bgLog, "bg-log", "", "")
 	fs.StringVar(&f.effort, "effort", "", "reasoning level for this session, as the model offers")
@@ -505,6 +514,10 @@ Usage:
   kyro bench              run the eval tasks, measure speed (kyro bench help)
   kyro plugin add <src>   install a plugin from a git URL or a folder (shows what it adds first)
   kyro plugin list        the plugins; also update, remove, enable, disable (kyro plugin help)
+  kyro skill add <link>   install skills from a link, a folder or another app (kyro skill help)
+  kyro skill list         the skills, on or off; also on, off, update, remove, find (kyro skill help)
+  kyro memory list        what Kyro remembers between conversations; also search, hosts, on, off (kyro memory help)
+  kyro --no-memory        start a session that neither finds nor saves memory
   kyro mcp add <name> ... add an MCP server: a command after -- or --url <address>
   kyro mcp list           the MCP servers; also remove, doctor, login, logout (kyro mcp help)
 
@@ -670,24 +683,82 @@ func start(f *startFlags) (err error) {
 	config.MoveProjectData(root) // Windows: from the slug of the case it was first typed in
 	config.EnsureFiles()         // Kyro's own files, made once
 	slug := config.ProjectSlug(root)
-	// A worktree of Kyro's has the memory of its project.
-	memDir := config.Path("memory", config.ProjectSlug(config.ProjectFolder(root)))
-	var memory []string // read again by every load, /reload too
+	// Memory between conversations: <home>/memory (Kyro Desktop: Kyro
+	// Code's when it shares with it), never in the system prompt. This
+	// project's notes are in a folder of its own inside it; a worktree of
+	// Kyro's has the memory of its project.
+	memRoot := config.MemoryRoot(s)
+	memProject := config.ProjectSlug(config.ProjectFolder(root))
+	memDir := filepath.Join(memRoot, memProject)
+	mergeDesktopMemory(memRoot)
+	memStore := memory.Open(memRoot, memory.Options{Guard: func(text string) error { return tools.MemoryGuard(text) }})
+	memoryMode := func() (on, auto bool) {
+		on = s.MemoryOn() && !f.noMemory
+		return on, on && s.MemoryAutoOn()
+	}
+	memCount := func() int { // yours and this project's, for the screen
+		if u, p, _ := memStore.Count(memProject); u+p > 0 {
+			return u + p
+		}
+		return len(tools.MemoryNotes(memDir))
+	}
 	shell := tools.DefaultShell()
 	tools.ProbePlatform(shell) // found while the rest loads; the first prompt waits for it
 	// MCP servers, skills, hooks and plugins: the user's always, the
 	// project's once the folder is trusted. Servers connect in the background.
 	ex := ext.New(root, config.Path("logs", slug), shell)
 	defer ex.Close()
+	importer := newImporter(s)
+	ex.Installer = skillInstaller(importer)
 	// The folder's own files count only once it is trusted.
 	var customAgents []agent.CustomAgent
 	agentsPrompt := func() string { return agent.AgentsPrompt(customAgents) }
+	// loadSkills loads the plugins, skills, commands, guides and custom
+	// agents, as a start, /reload, a trust and a skill turned on or off do:
+	// it starts no MCP server and changes no hook. Loads one at a time.
+	var skillsMu sync.Mutex
+	var curCmds map[string]*commands.Command // the commands as last loaded
+	loadSkills := func() map[string]*commands.Command {
+		skillsMu.Lock()
+		defer skillsMu.Unlock()
+		trusted := config.IsTrusted(root)
+		projSkills, projCommands, projPlugins, projGuides, projAgents := "", "", "", "", ""
+		if trusted {
+			projSkills = filepath.Join(root, ".kyro", "skills")
+			projGuides = filepath.Join(root, ".kyro", "guides")
+			projCommands = filepath.Join(root, ".kyro", "commands")
+			projPlugins = config.ProjectPluginsDir(root)
+			projAgents = filepath.Join(root, ".kyro", "agents")
+		}
+		ex.Plugins.LoadWith(ext.LoadOptions{UserDir: config.PluginsDir(), ProjectDir: projPlugins, Shared: config.SharedPluginsDir(s),
+			Disabled: s.PluginsDisabled, ProgramsOn: s.ProgramsOn})
+		// Skills in the shared .agents/ folder of a trusted project load
+		// too, below Kyro's own.
+		cmdDirs := ex.Plugins.CommandDirs()
+		skillSrcs := ex.Plugins.SkillSources()
+		if trusted {
+			skillSrcs = append([]ext.SkillSource{{Dir: filepath.Join(root, ".agents", "skills"), Source: "project (.agents)"}}, skillSrcs...)
+		}
+		// The other_skills folders come first, so every other place wins
+		// over one of the same name there.
+		skillSrcs = append(ext.OtherSkillSources(s.OtherSkills), skillSrcs...)
+		cmds := commands.Load(config.Path("commands"), projCommands, cmdDirs...)
+		ex.Skills.Load(config.SkillsDir(), projSkills, skillSrcs...)
+		ex.Skills.SetDisabled(s.SkillsDisabled)
+		ex.Guides.Load(config.GuidesDir(), projGuides, ex.Plugins.GuideSources()...)
+		var agentProblems []string
+		customAgents, agentProblems = agent.LoadAgents(append(ex.Plugins.AgentDirs(), config.Path("agents"), projAgents)...)
+		for _, p := range agentProblems {
+			ex.MCP.AddNotice("Agent file not loaded: " + p)
+		}
+		curCmds = cmds
+		return cmds
+	}
+	lastNotes := "" // the instructions' name, as the screen shows it
 	project := func() (notesName, notes, system string, rules config.Rules, cmds map[string]*commands.Command) {
 		var userNotes string
-		memory = tools.LoadMemory(memDir, 6000)
 		var projServers map[string]config.MCPServer
 		var projHooks config.Hooks
-		projSkills, projCommands, projPlugins, projGuides := "", "", "", ""
 		parents := ""
 		if config.IsTrusted(root) {
 			notesName, notes, userNotes = agent.ProjectNotes(root, config.Path("KYRO.md"))
@@ -698,10 +769,6 @@ func start(f *startFlags) (err error) {
 			if perr != nil { // the same files hold the rules: one notice says it
 				ex.MCP.AddNotice(projectFileNotice(perr))
 			}
-			projSkills = filepath.Join(root, ".kyro", "skills")
-			projGuides = filepath.Join(root, ".kyro", "guides")
-			projCommands = filepath.Join(root, ".kyro", "commands")
-			projPlugins = config.ProjectPluginsDir(root)
 		} else if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
 			userNotes = strings.TrimSpace(string(b))
 		}
@@ -711,40 +778,18 @@ func start(f *startFlags) (err error) {
 		// --allow and --deny: more rules, judged as the saved ones are.
 		rules.Allow = append(rules.Allow, f.script.allow...)
 		rules.Deny = append(rules.Deny, f.script.deny...)
-		ex.Plugins.Load(config.PluginsDir(), projPlugins, s.PluginsDisabled)
-		// Skills in the shared .agents/ folder of a trusted project load
-		// too, below Kyro's own.
-		cmdDirs := ex.Plugins.CommandDirs()
-		skillSrcs := ex.Plugins.SkillSources()
-		var otherAgents []string
-		if config.IsTrusted(root) {
-			skillSrcs = append([]ext.SkillSource{{Dir: filepath.Join(root, ".agents", "skills"), Source: "project (.agents)"}}, skillSrcs...)
-		}
-		// The other_skills folders come first, so every other place wins
-		// over one of the same name there.
-		skillSrcs = append(ext.OtherSkillSources(s.OtherSkills), skillSrcs...)
-		cmds = commands.Load(config.Path("commands"), projCommands, cmdDirs...)
-		ex.Skills.Load(config.SkillsDir(), projSkills, skillSrcs...)
-		ex.Guides.Load(config.GuidesDir(), projGuides, ex.Plugins.GuideSources()...)
+		cmds = loadSkills()
 		ex.Hooks.Set(s.Hooks.Append(projHooks).Append(ex.Plugins.Hooks()))
 		ex.MCP.Start(s.MCPServers, "user")
 		ex.MCP.Start(f.script.servers, "--mcp")
 		ex.MCP.Start(projServers, "project")
 		ex.Plugins.StartServers(ex.MCP)
-		projAgents := ""
-		if config.IsTrusted(root) {
-			projAgents = filepath.Join(root, ".kyro", "agents")
-		}
-		var agentProblems []string
-		customAgents, agentProblems = agent.LoadAgents(append(otherAgents, config.Path("agents"), projAgents)...)
-		for _, p := range agentProblems {
-			ex.MCP.AddNotice("Agent file not loaded: " + p)
-		}
-		system = systemFor(root, shell, notesName, notes, parents, userNotes, memory) + ex.Skills.Prompt() + agentsPrompt() + f.script.system()
+		system = systemFor(root, shell, notesName, notes, parents, userNotes) + ex.Skills.Prompt() + agentsPrompt() + f.script.system()
+		lastNotes = notesName
 		return
 	}
 	// The system prompt again, when an instruction file changed: the notes
-	// and memory read afresh, nothing else restarted.
+	// read afresh, nothing else restarted.
 	rebuild := func() string {
 		var nn, nt, un, parents string
 		if config.IsTrusted(root) {
@@ -753,7 +798,42 @@ func start(f *startFlags) (err error) {
 		} else if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
 			un = strings.TrimSpace(string(b))
 		}
-		return systemFor(root, shell, nn, nt, parents, un, tools.LoadMemory(memDir, 6000)) + ex.Skills.Prompt() + agentsPrompt() + f.script.system()
+		return systemFor(root, shell, nn, nt, parents, un) + ex.Skills.Prompt() + agentsPrompt() + f.script.system()
+	}
+	// reloadSkills loads the skills again with the skill settings as
+	// settings.json has them now (another process may have changed them),
+	// for an agent whose skills' fingerprint changed or that was told of a
+	// change here; it gives the system prompt they make.
+	reloadSkills := func(ag *agent.Agent) string {
+		if fresh, err := config.Load(); err == nil {
+			s.TakeSkillSettings(fresh)
+		}
+		loadSkills()
+		if ag != nil {
+			ag.SetAgents(customAgents)
+		}
+		return rebuild()
+	}
+	// skillsPrint is what decides the skills a new conversation lists: the
+	// skill settings, the folders of skills and of plugins, the SKILL.md
+	// files loaded (names and times only).
+	skillsPrint := func() string {
+		skillRoots := []string{config.SkillsDir()}
+		pluginRoots := []string{config.PluginsDir()}
+		if d := config.SharedPluginsDir(s); d != "" {
+			pluginRoots = append(pluginRoots, d)
+		}
+		if config.IsTrusted(root) {
+			skillRoots = append(skillRoots, filepath.Join(root, ".kyro", "skills"), filepath.Join(root, ".agents", "skills"))
+			pluginRoots = append(pluginRoots, config.ProjectPluginsDir(root))
+		}
+		for _, src := range ext.OtherSkillSources(s.OtherSkills) {
+			skillRoots = append(skillRoots, src.Dir)
+		}
+		for _, src := range ex.Plugins.SkillSources() {
+			skillRoots = append(skillRoots, src.Dir)
+		}
+		return ext.SkillsFingerprint(config.SkillSettingsText(), skillRoots, pluginRoots, ex.Skills.List())
 	}
 	notesName, notes, system, rules, cmds := project()
 
@@ -897,6 +977,8 @@ func start(f *startFlags) (err error) {
 		MaxSubagents: s.Subagents(), Ext: ex,
 		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf, PlanReview: s.PlanReview, ReservedPorts: s.ReservedPorts,
 		GoalTurns: s.GoalTurns, Options: s.Options, Codemode: s.Codemode, Answer: f.script.answer,
+		Memory: memStore, MemProject: memProject, MemoryMode: memoryMode,
+		SkillsFingerprint: skillsPrint, ReloadSkills: reloadSkills,
 		// Language servers start on first use, and only in a trusted folder.
 		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
 	}
@@ -997,7 +1079,7 @@ func start(f *startFlags) (err error) {
 		ResumeNote: resumeNote, ResumeSuggest: resumeSuggest,
 		FullWindow: s.Screen != "classic",
 		Agent:      a, Root: root, Settings: s, Commands: cmds, Version: version.Version,
-		NotesName: notesName, MemoryCount: len(memory), MemDir: memDir, MCPCount: 1, Ext: ex, FirstMessage: f.first,
+		NotesName: notesName, MemoryCount: memCount(), MemDir: memDir, Memory: memStore, MemProject: memProject, Importer: importer, MCPCount: 1, Ext: ex, FirstMessage: f.first,
 		Untrusted: !trusted, NeedsModel: needsModel, Locals: locals, Resumed: resumed != nil, StartNotice: startNotice, WorktreeNote: worktreeWords,
 		OpenResume: *resume && f.resumeName == "", UpdateCheck: updateCheck(newUpdater(s)), AgentsFlag: *agents >= 0,
 		Registry: reg,
@@ -1008,7 +1090,7 @@ func start(f *startFlags) (err error) {
 			nn, nt, sys, rl, cm := project()
 			a.SetAgents(customAgents)
 			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
-			return tui.TrustResult{Commands: cm, NotesName: nn, MemoryCount: len(memory)}, nil
+			return tui.TrustResult{Commands: cm, NotesName: nn, MemoryCount: memCount()}, nil
 		},
 		Reload: func() (tui.Reloaded, error) {
 			// What a fresh start would load: settings.json's servers, hooks,
@@ -1024,7 +1106,16 @@ func start(f *startFlags) (err error) {
 			a.DropTools(rep.ToolsGone)
 			a.SetAgents(customAgents)
 			a.UpdateProject(sys, permission.Rules{Allow: rl.Allow, Ask: rl.Ask, Deny: rl.Deny}, agent.ChecksFromNotes(nt))
-			return tui.Reloaded{Commands: cm, NotesName: nn, MemoryCount: len(memory), MCP: rep}, nil
+			return tui.Reloaded{Commands: cm, NotesName: nn, MemoryCount: memCount(), MCP: rep}, nil
+		},
+		// A skill turned on or off or installed here (saved first): loaded
+		// again, no server or hook changed; the next new conversation lists it.
+		ReloadSkills: func() (tui.Reloaded, error) {
+			a.SkillsChanged()
+			skillsMu.Lock()
+			cm := curCmds
+			skillsMu.Unlock()
+			return tui.Reloaded{Commands: cm, NotesName: lastNotes, MemoryCount: memCount()}, nil
 		},
 		Reconnect:       func() (agent.Model, error) { return startModel(s, *modelFlag) },
 		Connect:         connectOrNil(needsModel, func() (agent.Model, error) { return startModel(s, *modelFlag) }),
@@ -1603,9 +1694,32 @@ func connectOrNil(needsModel bool, f func() (agent.Model, error)) func() (agent.
 	return f
 }
 
+// mergeDesktopMemory copies Kyro Desktop's own memory notes into the memory
+// it shares with Kyro Code, once (memory.Merge marks its folder .shared when
+// done); only Kyro Desktop, and only when it shares. The originals stay.
+func mergeDesktopMemory(memRoot string) {
+	own := config.Path("memory")
+	if product.Terminal() || filepath.Clean(own) == filepath.Clean(memRoot) {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(own, ".shared")); err == nil {
+		return
+	}
+	if st, err := os.Stat(own); err != nil || !st.IsDir() {
+		return
+	}
+	n, err := memory.Merge(own, memRoot)
+	switch {
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "  ! Kyro Desktop's memory notes could not join Kyro Code's: "+err.Error())
+	case n > 0:
+		fmt.Fprintf(os.Stderr, "  · %d memory notes of Kyro Desktop joined Kyro Code's memory (%s).\n", n, memRoot)
+	}
+}
+
 // systemFor is the system prompt with the project's instructions and those
 // of the folders above it.
-func systemFor(root, shell, notesName, notes, parents, userNotes string, memory []string) string {
+func systemFor(root, shell, notesName, notes, parents, userNotes string) string {
 	if parents != "" {
 		if notes == "" {
 			notesName, notes = "the folders above", parents
@@ -1613,7 +1727,7 @@ func systemFor(root, shell, notesName, notes, parents, userNotes string, memory 
 			notes = parents + "\n\n## This project's own (" + notesName + ")\n" + notes
 		}
 	}
-	return agent.SystemPrompt(root, shell, notesName, notes, userNotes, memory, scratchNote(root)+tools.PlatformNote(shell))
+	return agent.SystemPrompt(root, shell, notesName, notes, userNotes, scratchNote(root)+tools.PlatformNote(shell))
 }
 
 // scratchNote names this session's scratch folder, so a file tool given a

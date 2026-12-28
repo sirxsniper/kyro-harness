@@ -19,10 +19,12 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	memstore "github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
+	"github.com/sirxsniper/kyro-harness/internal/skillimport"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 	"github.com/sirxsniper/kyro-harness/internal/worktree"
@@ -58,6 +60,18 @@ type Options struct {
 	NotesName   string
 	MemoryCount int
 	MemDir      string // the project's memory notes, for /memory
+	// Memory is the memory between conversations and MemProject this
+	// project's name in it (the slug of its folder), for /memory; nil: none.
+	Memory     *memstore.Store
+	MemProject string
+	// ReloadSkills loads the skills, plugins, commands, guides and agents
+	// again after a skill was turned on or off or installed here (no MCP
+	// server started or stopped, no hook changed): the next new conversation
+	// lists them; nil: /reload does it.
+	ReloadSkills func() (Reloaded, error)
+	// Importer installs skills from a link or another app (/skills add);
+	// nil: none.
+	Importer *skillimport.Engine
 	// FirstMessage is written after kyro on the command line: sent once
 	// the screen is up.
 	FirstMessage string
