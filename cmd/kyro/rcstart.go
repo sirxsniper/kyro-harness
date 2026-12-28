@@ -487,6 +487,9 @@ func childArgs(f *startFlags, plan *rcPlan) []string {
 	if f.sandbox {
 		args = append(args, "--sandbox")
 	}
+	if f.noMemory {
+		args = append(args, "--no-memory")
+	}
 	return args
 }
 

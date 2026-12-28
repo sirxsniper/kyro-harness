@@ -1,8 +1,13 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/tui"
 )
 
 // kyro skill (and kyro skills) and kyro memory are commands of their own,
@@ -29,5 +34,26 @@ func TestSkillAndMemoryCommands(t *testing.T) {
 	}
 	if skillInstaller(newImporter(nil)) != nil {
 		t.Fatal("no installer until the import engine is in")
+	}
+}
+
+// A session started with --no-memory that Kyro starts again as another
+// process (the background session of kyro --rc, the session that goes on in
+// a new worktree) has no memory either.
+func TestNoMemoryGoesOn(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	plan := &rcPlan{runID: "r", log: "l"}
+	a := agent.New(agent.Config{Root: t.TempDir(), TmpDir: t.TempDir()}, &headlessUI{quiet: true})
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{{[]string{"--rc", "--no-memory"}, true}, {[]string{"--rc"}, false}} {
+		f := flagsOf(t, c.args...)
+		if got := slices.Contains(childArgs(f, plan), "--no-memory"); got != c.want {
+			t.Errorf("%q: the background session's options: %q", c.args, childArgs(f, plan))
+		}
+		if got := slices.Contains(nextArgs(f, tui.Left{Name: "try"}, a, &config.Settings{}, ""), "--no-memory"); got != c.want {
+			t.Errorf("%q: the next session's options: %q", c.args, nextArgs(f, tui.Left{Name: "try"}, a, &config.Settings{}, ""))
+		}
 	}
 }
