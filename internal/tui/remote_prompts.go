@@ -491,6 +491,9 @@ func (m *model) rcAnswer(c rcCmdMsg, res *rcResult) tea.Cmd {
 			m.rcAnsweredPick(pk, nil, "")
 			m.pick = nil
 			m.fromSettings = false
+			if pk.onClose != nil { // closed in the window or on the console: as esc here
+				return pk.onClose()
+			}
 			return nil
 		}
 		i, err := strconv.Atoi(strings.TrimPrefix(c.OptionID, "i"))

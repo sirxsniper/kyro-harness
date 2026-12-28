@@ -235,6 +235,7 @@ type model struct {
 	fromSettings  bool        // a model picker opened from /settings returns there
 	skillsWait    bool        // a skill turned on or off while Kyro worked: loaded again once it finishes (skills.go)
 	skillBusy     bool        // an install from /skills is under way
+	multi         *multiPick  // the import engine's pick list on the screen, answered when it leaves it (skills.go)
 	altOn         atomic.Bool // the work view is on the alternate screen: hold prints
 	height        int
 	printMu       sync.Mutex
@@ -722,6 +723,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	first := m.heldFirst(msg)
 	_, cmd := m.update(msg)
+	m.multiLeft()      // the engine's pick list closed some other way than its own rows: its install ends
 	m.rcWatchPrompts() // a prompt opened or closed: the page's card follows
 	cmd = tea.Batch(ended, first, cmd, m.signals(), m.startPickLater())
 	since := time.Since(m.lastReflow)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -503,11 +504,14 @@ func skillInstalledLine(res skillimport.Result) string {
 
 // tuiAsker asks the import engine's questions on the screen: Confirm and
 // Choose in the question box (what the import adds shown above it),
-// ChooseMany as a list where space or enter ticks a row. No answer (Esc),
-// a typed answer or a closed screen is No.
+// ChooseMany as a list where space or enter ticks a row. A collection's
+// "which?" takes the names typed for Only some; any other question takes a
+// typed choice (its words or its number) and asks again for one that is
+// none. No answer (Esc) or a closed screen is No.
 type tuiAsker struct {
 	b      *Bridge
 	header string
+	typed  string // the names typed for Only some, for the pick list next
 }
 
 func (a *tuiAsker) Confirm(title, detail, yes, no string) (bool, error) {
@@ -519,22 +523,81 @@ func (a *tuiAsker) Choose(title, detail string, options []string) (int, error) {
 	if a.b == nil {
 		return -1, skillimport.ErrNoOneToAsk
 	}
-	ans, err := a.b.Ask(context.Background(), tools.Question{Header: firstNonEmpty(a.header, "Skills"), Text: title, Show: detail, Options: options, Recommended: -1})
-	if err != nil {
-		return len(options) - 1, err
+	q := tools.Question{Header: firstNonEmpty(a.header, "Skills"), Text: title, Show: detail, Options: options, Recommended: -1,
+		Other: "Something else", OtherDetail: "type one of the choices, or its number"}
+	pick := len(options) == 3 && options[1] == "Choose"
+	if pick {
+		q.Other, q.OtherDetail = "Only some", "type their names, separated by commas"
 	}
-	ans = strings.TrimSpace(ans)
-	for i, o := range options {
-		if strings.EqualFold(ans, o) {
+	for {
+		ans, err := a.b.Ask(context.Background(), q)
+		if err != nil {
+			return len(options) - 1, err
+		}
+		ans = strings.TrimSpace(ans)
+		if i := typedChoice(options, ans); i >= 0 {
 			return i, nil
 		}
+		switch {
+		case ans == "" || ans == tools.NoAnswer:
+			return len(options) - 1, nil
+		case pick && !strings.EqualFold(ans, q.Other):
+			a.typed = ans
+			return 1, nil
+		}
+		// Not one of the choices: asked again (what it adds is shown already).
+		q.Show, q.Text = "", "“"+truncate(ans, 60)+"” is not one of the choices. "+title
 	}
-	return len(options) - 1, nil
+}
+
+// typedChoice is the option an answer names, by its words or its number
+// as the question box shows it (-1: none).
+func typedChoice(options []string, ans string) int {
+	for i, o := range options {
+		if strings.EqualFold(ans, o) {
+			return i
+		}
+	}
+	if n, err := strconv.Atoi(ans); err == nil && n >= 1 && n <= len(options) {
+		return n - 1
+	}
+	return -1
+}
+
+// typedRows are the rows of a pick list typed by name (or by number), in
+// the list's order.
+func typedRows(items []skillimport.Item, typed string) []int {
+	want := map[int]bool{}
+	for _, w := range strings.FieldsFunc(typed, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+		if n, err := strconv.Atoi(w); err == nil && n >= 1 && n <= len(items) {
+			want[n-1] = true
+			continue
+		}
+		for i, it := range items {
+			if strings.EqualFold(strings.TrimSuffix(it.Label, " (plugin)"), w) {
+				want[i] = true
+			}
+		}
+	}
+	var out []int
+	for i := range items {
+		if want[i] {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 func (a *tuiAsker) ChooseMany(title, detail string, items []skillimport.Item) ([]int, error) {
 	if a.b == nil {
 		return nil, skillimport.ErrNoOneToAsk
+	}
+	if typed := a.typed; typed != "" {
+		a.typed = ""
+		if rows := typedRows(items, typed); len(rows) > 0 {
+			return rows, nil
+		}
+		// None of the names typed: the pick list, to tick them.
 	}
 	reply := make(chan []int, 1)
 	mp := &multiPick{title: title, items: items, reply: reply, ticked: map[int]bool{}}
@@ -546,13 +609,25 @@ func (a *tuiAsker) ChooseMany(title, detail string, items []skillimport.Item) ([
 }
 
 // multiPick is a pick list of the import engine's: rows ticked with space
-// or enter, then installed with the first row.
+// or enter, then installed with the first row. However else it leaves the
+// screen (esc, closed from Kyro Desktop's window or the console, another
+// list opened in its place), it answers none, so the install ends.
 type multiPick struct {
 	title  string
 	items  []skillimport.Item
 	ticked map[int]bool
 	reply  chan []int
 	done   bool
+	pk     *picker // the list as it is on the screen now
+}
+
+// multiLeft answers the engine's pick list with none once it is no longer
+// on the screen (after each message; its own rows answer it themselves).
+func (m *model) multiLeft() {
+	if mp := m.multi; mp != nil && (mp.done || m.pick != mp.pk) {
+		m.multi = nil
+		mp.answer(true)
+	}
 }
 
 // answer sends the ticked rows (nil: none, or cancelled), once.
@@ -604,6 +679,7 @@ func (m *model) openMulti(mp *multiPick, sel int) tea.Cmd {
 	m.pick = &picker{title: mp.title + " · space or enter ticks one", items: items, labelMax: 40, wrap: true, sel: min(max(sel, 0), len(items)-1),
 		onPick: toggle, onClose: func() tea.Cmd { mp.answer(true); return nil },
 		keys: []pickKey{{key: " ", label: "ticks", do: toggle}}}
+	mp.pk, m.multi = m.pick, mp
 	return nil
 }
 
