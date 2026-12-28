@@ -385,9 +385,13 @@ func (c *memCLI) switchMemory(on bool) error {
 	} else {
 		fmt.Fprintln(c.out, "Memory is off: Kyro neither finds nor saves memory (the notes stay). "+c.state())
 	}
-	fmt.Fprintln(c.out, "Sessions running now take it at their next conversation.")
+	fmt.Fprintln(c.out, memSessionsNote)
 	return nil
 }
+
+// memSessionsNote is what a switch says of the Kyros already running: each
+// reads memory's switches when it starts.
+const memSessionsNote = "Kyro sessions running now keep the switch they started with until you restart them."
 
 func (c *memCLI) switchAuto(on bool) error {
 	c.s.MemoryAuto = "off"
@@ -402,6 +406,7 @@ func (c *memCLI) switchAuto(on bool) error {
 	} else {
 		fmt.Fprintln(c.out, "Automatic saving is off: memory is saved only when you ask. "+c.state())
 	}
+	fmt.Fprintln(c.out, memSessionsNote)
 	return nil
 }
 

@@ -117,6 +117,11 @@ func TestMemoryCLISwitches(t *testing.T) {
 		if s.MemoryOn() != step.on || s.MemoryAutoOn() != step.auto {
 			t.Fatalf("%v: memory %v, auto %v", step.args, s.MemoryOn(), s.MemoryAutoOn())
 		}
+		// A running Kyro reads the switches when it starts: the words say
+		// so, and never that it takes them at its next conversation.
+		if o := out.String(); !strings.Contains(o, "keep the switch they started with until you restart them") || strings.Contains(o, "next conversation") {
+			t.Fatalf("%v: %s", step.args, o)
+		}
 	}
 	if !strings.Contains(out.String(), "Automatic saving is on") {
 		t.Fatal(out.String())

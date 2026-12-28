@@ -96,4 +96,5 @@ copies in the notes it kept on its own.
 - `kyro memory auto off` (`"memory_auto": "off"`): no machines recorded and no reminders; memory is saved only when
   you ask, and found as before.
 
-Either way the start of the prompt does not change: the first message of a conversation says so instead.
+Either way the start of the prompt does not change: the first message of a conversation says so instead. A Kyro
+reads these switches when it starts: sessions already running keep theirs until you restart them.
