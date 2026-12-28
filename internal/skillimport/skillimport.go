@@ -8,25 +8,25 @@
 // Nothing in an import runs when it is installed: the files are fetched
 // over https (or copied), shown, and written once the user says yes. An
 // import's hooks and MCP servers stay off until the user turns them on.
-//
-// This file holds the engine's types and calls as the rest of Kyro uses
-// them; their work comes with the import engine (until then every call says
-// it is not available yet).
 package skillimport
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
-	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
-// ErrNotYet is what the engine's calls answer until it is in.
+// ErrNotYet was what the engine's calls answered before it was in; kept
+// for callers that still compare with it.
 var ErrNotYet = errors.New("importing skills from a link is not available in this build yet")
+
+// ErrNoOneToAsk is what an Asker answers when no one can answer here (no
+// terminal, a headless run): the engine turns it into E15, or E14 for a
+// link the user did not give.
+var ErrNoOneToAsk = errors.New("no one can answer here")
 
 // Limits cap what one import fetches and unpacks.
 type Limits struct {
@@ -50,13 +50,24 @@ type Options struct {
 	Trusted    func(root string) bool   // config.IsTrusted
 	Home       string                   // the user's folder, for other apps' skills
 	Git        string                   // "git"
-	HTTP       *http.Client             // nil: http.DefaultClient
+	HTTP       *http.Client             // nil: a client that follows https redirects only
 	Limits     Limits                   // zero: DefaultLimits
 	Out        func(kind, text string)  // progress lines ("info", "ok", "warn"); nil: none
+	// Registry is the npm registry ("" = https://registry.npmjs.org).
+	Registry string
+	// Others are more plugins folders a new bundle's name must not clash
+	// with (Kyro Desktop's own, when it imports into Kyro Code's folder).
+	Others []string
+	// OtherHome is the other Kyro app's home folder, for kyro: and
+	// desktop: names ("" for none).
+	OtherHome string
+	// Now is the clock records are stamped with (nil: time.Now).
+	Now func() time.Time
 }
 
 // Asker asks the user. An answer of tools.NoAnswer (Esc), a typed answer
-// that is not one of the options, or an error, is No.
+// that is not one of the options, or an error, is No; ErrNoOneToAsk says
+// no one can answer here.
 type Asker interface {
 	Confirm(title, detail, yes, no string) (bool, error)
 	Choose(title, detail string, options []string) (int, error) // the last option is No
@@ -78,6 +89,10 @@ type Request struct {
 	Model                   bool // from the skill tool
 	UserGave                bool // the source is in the user's own words this conversation
 	Bypass                  bool // the session's mode is Bypass
+	// Native is kyro plugin add: the source must be a Kyro plugin, which
+	// is copied as it is and keeps the old way's rules (its programs run
+	// once it is installed, as it was confirmed with them shown).
+	Native bool
 }
 
 // Skipped is an item an import leaves out, and why.
@@ -91,6 +106,17 @@ type Result struct {
 	ProgramsOn                        bool
 	Skipped                           []Skipped
 	Needs                             []string
+	// More are the other bundles one link installed (the plugins picked
+	// from a marketplace, each a bundle of its own).
+	More []Result
+	// Already: nothing new to install, it is there (no question was asked).
+	Already bool
+	// Bytes is what the fetch took on disk (the quarantine folder before it
+	// was cleaned up), and Took how long the whole import took.
+	Bytes int64
+	Took  time.Duration
+	// Report is what the preview said.
+	Report string
 }
 
 // UpdateOptions say how to update.
@@ -104,20 +130,30 @@ type UpdateOptions struct {
 type Link struct {
 	Kind    string   // "git", "archive", "npm", "file", "local", "harness", "marketplace-entry", "index"
 	Command string   // the install command the link was read out of ("" for a plain link)
-	Repo    string   // https clone URL, or a local folder or git repository
-	Ref     string   // branch, tag or full commit; "" = the default branch
+	Repo    string   // https clone URL, or a local folder or git repository; npm: the package; marketplace-entry: the marketplace
+	Ref     string   // branch, tag or full commit; "" = the default branch; npm: the version
 	Path    string   // folder inside the repository ("" = its root)
 	File    string   // a single file named in the link (SKILL.md, marketplace.json)
 	Pick    []string // names the link itself picks
-	Harness string   // "claude", "pi", "dsh", "agents", "codex", "kyro" for harness:name
-	URL     string   // archive, npm tarball or raw file URL
+	Harness string   // "claude", "pi", "dsh", "agents", "codex", "kyro", "desktop" for harness:name
+	URL     string   // archive, npm tarball or raw file URL (a local archive: its path)
 	Typed   string   // the link as the user gave it
+	// RefPath is "<ref>/<path>" of a tree or blob link, as written: a ref
+	// with / in it is told from the path by the refs the repository has.
+	RefPath string
+	// Note is a line to show about how the link was read ("Using https://…").
+	Note string
 }
 
 // Entry is one plugin a marketplace or an index lists.
 type Entry struct {
 	Name, Description, Category string
 	Source                      any // the entry's source as the marketplace gives it
+	// Skills are the skill folders a "strict": false entry names (relative
+	// to the marketplace's root).
+	Skills  []string
+	Strict  *bool
+	Version string
 }
 
 // Found is one skill, command or agent an import or another app holds.
@@ -127,6 +163,11 @@ type Found struct {
 	Flavour           string // "anthropic", "claude", "pi", "dsh", "agents", "kyro"
 	Compat, License   string
 	Flags             []string // scripts, another app's tools, !`commands`, keys named
+	// File is the one file a flat skill, a command or an agent is (relative
+	// like Dir); "" for a skill folder.
+	File string
+	// Group is the plugin a marketplace lists it under.
+	Group string
 }
 
 // ClaudeHook is one hook of a Claude Code plugin's hooks/hooks.json.
@@ -148,6 +189,10 @@ type Layout struct {
 	Hooks    []ClaudeHook
 	Skipped  []Skipped
 	Needs    []string
+	// Version and Description are the plugin's own, when it says.
+	Version, Description string
+	// More counts the skills only seen by name (past phase 1's cap).
+	More int
 }
 
 // Harness is another app's skills on this computer.
@@ -175,6 +220,10 @@ type Record struct {
 	Files   map[string]string `json:"files,omitempty"`   // sha256 of each installed file
 	Added   string            `json:"added,omitempty"`
 	Updated string            `json:"updated,omitempty"`
+	// Entry is the marketplace entry it was taken from, and Marketplace that
+	// marketplace's name (for name@marketplace later).
+	Entry       string `json:"entry,omitempty"`
+	Marketplace string `json:"marketplace,omitempty"`
 }
 
 // Engine runs imports.
@@ -188,48 +237,27 @@ func New(o Options) *Engine {
 	if o.Git == "" {
 		o.Git = "git"
 	}
+	if o.Registry == "" {
+		o.Registry = "https://registry.npmjs.org"
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	return &Engine{o: o}
 }
 
 // The engine is the skill tool's installer.
 var _ ext.Installer = (*Engine)(nil)
 
-// Add installs what r names: it shows what it adds and asks once.
-func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
-	return Result{}, ErrNotYet
-}
+// Settings is the settings the engine reads and saves.
+func (e *Engine) Settings() *config.Settings { return e.o.Settings }
 
-// Update brings an import (every one, for bundle "") up to date.
-func (e *Engine) Update(ctx context.Context, bundle string, o UpdateOptions, a Asker) ([]Result, error) {
-	return nil, ErrNotYet
-}
+// UserDir is where imports for the user go.
+func (e *Engine) UserDir() string { return e.o.UserDir }
 
-// Remove uninstalls an import, or one skill of it.
-func (e *Engine) Remove(name string, project bool, root string, a Asker) error { return ErrNotYet }
-
-// Rollback goes back to the version before an import's last update.
-func (e *Engine) Rollback(bundle string, project bool, root string, a Asker) error { return ErrNotYet }
-
-// SetPrograms lets an import's hooks and MCP servers run, or stops them.
-func (e *Engine) SetPrograms(bundle string, on bool, a Asker) error { return ErrNotYet }
-
-// Local is the other apps' skills on this computer.
-func (e *Engine) Local(root string) []Harness { return nil }
-
-// Link uses another app's skills folders in place (other_skills).
-func (e *Engine) Link(target string, a Asker) ([]string, error) { return nil, ErrNotYet }
-
-// Unlink stops using them.
-func (e *Engine) Unlink(target string) ([]string, error) { return nil, ErrNotYet }
-
-// ParseLink reads a link, a folder or an install command.
-func ParseLink(s string) (Link, error) { return Link{}, ErrNotYet }
-
-// Detect finds what a fetched folder holds, from its file names (names) and
-// the manifests in it.
-func Detect(root string, names []string) (Layout, error) { return Layout{}, ErrNotYet }
-
-// Install is the skill tool's install: the user is asked through env.Ask.
-func (e *Engine) Install(ctx context.Context, env *tools.Env, req ext.InstallRequest) tools.Result {
-	return tools.Result{Content: "Installing skills from a link is not available in this build yet: the user can add them later with kyro skill add <link>.", IsError: true}
+// out writes a progress line.
+func (e *Engine) out(kind, text string) {
+	if e.o.Out != nil {
+		e.o.Out(kind, text)
+	}
 }

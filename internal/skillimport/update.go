@@ -1,0 +1,711 @@
+package skillimport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/ext"
+)
+
+// Installed is one bundle an import put in a plugins folder.
+type Installed struct {
+	Name, Dir string
+	Record    Record
+	Project   bool
+}
+
+// pluginsDir is the plugins folder of the user (project false) or of the
+// project at root.
+func (e *Engine) pluginsDir(project bool, root string) string {
+	if !project {
+		return e.o.UserDir
+	}
+	if root == "" {
+		root, _ = os.Getwd()
+	}
+	if e.o.ProjectDir != nil {
+		return e.o.ProjectDir(root)
+	}
+	return filepath.Join(root, ".kyro", "plugins")
+}
+
+// Installed are the imports in the user's plugins folder (project false)
+// or the project's, by name.
+func (e *Engine) Installed(project bool, root string) []Installed {
+	dir := e.pluginsDir(project, root)
+	var out []Installed
+	entries, _ := os.ReadDir(dir)
+	for _, en := range entries {
+		if strings.HasPrefix(en.Name(), ".") || !en.IsDir() {
+			continue
+		}
+		d := filepath.Join(dir, en.Name())
+		if r, ok := ReadRecord(d); ok && r.Format != "" {
+			out = append(out, Installed{Name: en.Name(), Dir: d, Record: r, Project: project})
+		}
+	}
+	return out
+}
+
+// find finds an import by its bundle's name.
+func (e *Engine) find(name string, project bool, root string) (Installed, bool) {
+	for _, in := range e.Installed(project, root) {
+		if strings.EqualFold(in.Name, name) {
+			return in, true
+		}
+	}
+	return Installed{}, false
+}
+
+// ---- update ----------------------------------------------------------------------
+
+// pending is a newer version of an import, built and not applied yet.
+type pending struct {
+	in       Installed
+	plan     *Plan
+	b        *bundle
+	changes  []FileChange
+	edits    []string // files changed here since it was installed
+	hooks    []string // hook and server changes
+	programs bool     // what runs changed: its programs go off again
+	from, to string
+}
+
+// Update brings an import (every one, for bundle "") up to date: it fetches
+// the same source, ref and folder, shows what changed and asks once (§3.11).
+func (e *Engine) Update(ctx context.Context, name string, o UpdateOptions, a Asker) ([]Result, error) {
+	ctx = context.WithValue(ctx, startKey{}, time.Now())
+	var list []Installed
+	if name != "" {
+		in, ok := e.find(name, o.Project, o.Root)
+		if !ok {
+			if _, err := os.Stat(filepath.Join(e.pluginsDir(o.Project, o.Root), name)); err == nil {
+				return nil, fmt.Errorf("%s was not added with kyro skill add: kyro plugin update %s updates a plugin added the old way", name, name)
+			}
+			return nil, fmt.Errorf("no import called %s (kyro skill list shows them)", name)
+		}
+		list = []Installed{in}
+	} else {
+		list = e.Installed(o.Project, o.Root)
+		if len(list) == 0 {
+			e.out("info", "No imports to update.")
+			return nil, nil
+		}
+	}
+	var ready []*pending
+	var results []Result
+	defer func() {
+		for _, p := range ready {
+			p.plan.cleanup()
+		}
+	}()
+	failed := 0
+	for _, in := range list {
+		rec := in.Record
+		if o.Ref == "" && isFullSHA(rec.Ref) {
+			e.out("info", fmt.Sprintf("%s is pinned to %s: nothing to update; kyro skill update %s --ref main follows main.", in.Name, rec.Ref[:7], in.Name))
+			results = append(results, Result{Bundle: in.Name, Dir: in.Dir, Commit: rec.Commit, Already: true})
+			continue
+		}
+		p, err := e.candidate(ctx, in, o.Ref)
+		if err != nil {
+			e.out("warn", in.Name+": "+err.Error())
+			failed++
+			continue
+		}
+		if p == nil {
+			e.out("ok", in.Name+" is up to date.")
+			results = append(results, Result{Bundle: in.Name, Dir: in.Dir, Commit: rec.Commit, Already: true})
+			continue
+		}
+		ready = append(ready, p)
+	}
+	if len(ready) == 0 {
+		if failed > 0 {
+			return results, fmt.Errorf("%d of %d imports could not be checked", failed, len(list))
+		}
+		return results, nil
+	}
+	var detail strings.Builder
+	for _, p := range ready {
+		detail.WriteString(p.describe())
+	}
+	if o.Check {
+		e.out("info", detail.String())
+		for _, p := range ready {
+			results = append(results, Result{Bundle: p.in.Name, Dir: p.in.Dir, Commit: p.b.st.commit})
+		}
+		return results, nil
+	}
+	apply := ready
+	keepMine := false
+	if !o.Yes {
+		if a == nil {
+			return results, errHeadless("update")
+		}
+		edits := false
+		for _, p := range ready {
+			edits = edits || len(p.edits) > 0
+		}
+		var i int
+		var err error
+		switch {
+		case len(ready) == 1 && edits:
+			i, err = a.Choose("Update "+ready[0].in.Name+"?", detail.String(), []string{"Update (your changed files are kept in .prev/" + ready[0].in.Name + ")", "Keep my version", "No"})
+			if err == nil && i == 1 {
+				keepMine = true
+			}
+		case len(ready) == 1:
+			i, err = a.Choose("Update "+ready[0].in.Name+"?", detail.String(), []string{"Update", "No"})
+			if err == nil && i == 1 {
+				i = 2
+			}
+		default:
+			i, err = a.Choose(fmt.Sprintf("%d imports have updates.", len(ready)), detail.String(), []string{fmt.Sprintf("Update all %d", len(ready)), "Choose", "No"})
+			if err == nil && i == 1 {
+				var items []Item
+				for _, p := range ready {
+					items = append(items, Item{Label: p.in.Name, Detail: p.from + " → " + p.to})
+				}
+				idx, err2 := a.ChooseMany("Update which?", "", items)
+				if err2 != nil || len(idx) == 0 {
+					return results, ErrDeclined
+				}
+				apply = nil
+				for _, n := range idx {
+					if n >= 0 && n < len(ready) {
+						apply = append(apply, ready[n])
+					}
+				}
+				i = 0
+			}
+		}
+		switch {
+		case errors.Is(err, ErrNoOneToAsk):
+			return results, errHeadless("update")
+		case err != nil || i >= 2 && !keepMine:
+			return results, ErrDeclined
+		}
+	}
+	if keepMine {
+		e.out("info", "Kept your version of "+ready[0].in.Name+".")
+		return results, nil
+	}
+	for _, p := range apply {
+		if err := e.applyUpdate(p, o.Ref); err != nil {
+			return results, err
+		}
+		r := p.plan.result([]*bundle{p.b})
+		results = append(results, r)
+		e.out("ok", fmt.Sprintf("Updated %s (%s → %s). New conversations use it.", p.in.Name, p.from, p.to))
+	}
+	return results, nil
+}
+
+// candidate builds the newer version of an import in a quarantine folder
+// (nil when nothing changed).
+func (e *Engine) candidate(ctx context.Context, in Installed, ref string) (*pending, error) {
+	rec := in.Record
+	l, err := recordLink(rec)
+	if err != nil {
+		return nil, err
+	}
+	if ref != "" {
+		l.Ref = ref
+	}
+	dir := filepath.Dir(in.Dir)
+	st, err := e.fetch(ctx, l, dir)
+	if err != nil {
+		return nil, err
+	}
+	plan := &Plan{Link: l, stages: []*stage{st}}
+	lay, err := Detect(st.root(), st.names())
+	if err != nil {
+		plan.cleanup()
+		return nil, err
+	}
+	b := &bundle{name: in.Name, scope: map[bool]string{true: "project", false: "user"}[in.Project], plugins: dir, dest: in.Dir, st: st,
+		root: st.root(), rel: st.path, lay: lay, kind: rec.Format, harness: rec.Harness, entry: rec.Entry, marketplace: rec.Marketplace, link: rec.Link}
+	if rec.Kind == "harness" {
+		b.recKind, b.recSource = "harness", rec.Source
+	}
+	if l.Ref != rec.Ref && ref == "" {
+		b.recRef, b.ownRef = rec.Ref, true // fetched at its pin, follows its ref
+	}
+	if len(rec.Picked) > 0 && (rec.Format == "skill-collection" || rec.Format == "flat-skills" || rec.Format == "pi-package" || rec.Format == "dsh-bundle") {
+		var folders []string
+		for _, p := range rec.Picked {
+			f, ok := findSkill(lay.Skills, p)
+			if !ok {
+				e.out("warn", fmt.Sprintf("%s: the skill %s is no longer in %s", in.Name, p, shown(rec.Source)))
+				continue
+			}
+			b.skills = append(b.skills, f)
+			b.picked = append(b.picked, f.Name)
+			folders = append(folders, firstOf(f.File, f.Dir))
+		}
+		if rec.Format == "skill-collection" || rec.Format == "flat-skills" {
+			folders = append(folders, licenseFiles(st)...)
+			if err := st.take(folders...); err != nil {
+				plan.cleanup()
+				return nil, err
+			}
+			for i, s := range b.skills {
+				if s.File == "" {
+					b.skills[i] = readFound(b.root, s.Dir, "")
+				}
+			}
+		}
+	}
+	if len(b.skills) == 0 || rec.Format != "skill-collection" && rec.Format != "flat-skills" {
+		if err := st.take(""); err != nil {
+			plan.cleanup()
+			return nil, err
+		}
+		if lay2, err := Detect(st.root(), st.names()); err == nil {
+			b.lay = lay2
+			if len(b.picked) == 0 {
+				b.skills = lay2.Skills
+			}
+		}
+	}
+	if rec.Format == "skill" && len(b.skills) == 1 {
+		b.kind = "skill"
+	}
+	if b.kind == "" {
+		b.kind = b.lay.Kind
+	}
+	if err := e.build(b); err != nil {
+		plan.cleanup()
+		return nil, err
+	}
+	plan.Bundles = []*bundle{b}
+	// What it would write, against what is there.
+	tmp := filepath.Join(st.dir, "candidate")
+	if err := e.writeInto(b, tmp, ext.PluginManifest != "" && len(b.servers) == 0); err != nil {
+		plan.cleanup()
+		return nil, err
+	}
+	next := contentHashes(tmp)
+	now := contentHashes(in.Dir)
+	changes := diffHashes(now, next)
+	edits := localEdits(in.Dir, rec)
+	old, _ := ext.ReadPlugin(in.Dir)
+	nm, _ := ext.ReadPlugin(tmp)
+	hookDiff := diffLines(HookLines(old.Hooks), HookLines(nm.Hooks))
+	serverDiff := diffLines(serverLines(old.MCPServers), serverLines(nm.MCPServers))
+	descDiff := old.Description != nm.Description && nm.Description != ""
+	os.RemoveAll(tmp)
+	if len(changes) == 0 && len(hookDiff) == 0 && len(serverDiff) == 0 && !descDiff {
+		if st.commit != rec.Commit && st.commit != "" {
+			// Nothing of it changed upstream: only the commit moves on.
+			rec.Commit, rec.Updated = st.commit, e.o.Now().Format(time.RFC3339)
+			WriteRecord(in.Dir, rec)
+		}
+		plan.cleanup()
+		return nil, nil
+	}
+	p := &pending{in: in, plan: plan, b: b, changes: changes, edits: edits, from: shortOr(rec.Commit), to: shortOr(st.commit)}
+	p.hooks = append(hookDiff, serverDiff...)
+	p.programs = len(p.hooks) > 0
+	if descDiff {
+		p.hooks = append(p.hooks, "description: "+cutLine(nm.Description, 160))
+	}
+	return p, nil
+}
+
+func shortOr(c string) string {
+	if h := shortHash(c); h != "" {
+		return h
+	}
+	if c == "" {
+		return "?"
+	}
+	if len(c) > 14 {
+		return c[:14]
+	}
+	return c
+}
+
+// diffLines lists lines added (+) and removed (-).
+func diffLines(old, next []string) []string {
+	a, b := map[string]int{}, map[string]int{}
+	for _, l := range old {
+		a[l]++
+	}
+	for _, l := range next {
+		b[l]++
+	}
+	var out []string
+	for l, n := range b {
+		for i := a[l]; i < n; i++ {
+			out = append(out, "+ "+l)
+		}
+	}
+	for l, n := range a {
+		for i := b[l]; i < n; i++ {
+			out = append(out, "- "+l)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// describe is what an update changes.
+func (p *pending) describe() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s  %s → %s\n", p.in.Name, p.from, p.to)
+	for i, ch := range p.changes {
+		if i == 15 {
+			fmt.Fprintf(&b, "    and %d more files\n", len(p.changes)-i)
+			break
+		}
+		fmt.Fprintf(&b, "    %-8s %s\n", ch.Kind, ch.Path)
+	}
+	for _, l := range p.hooks {
+		fmt.Fprintf(&b, "    %s\n", l)
+	}
+	if p.programs {
+		b.WriteString("    What runs changed: its hooks and MCP servers are off again until you turn them on.\n")
+	}
+	if len(p.edits) > 0 {
+		shownEdits := p.edits
+		if len(shownEdits) > 8 {
+			shownEdits = append(shownEdits[:8:8], fmt.Sprintf("and %d more", len(p.edits)-8))
+		}
+		fmt.Fprintf(&b, "    %s was changed here since it was installed (%s). Updating keeps your version in .prev/%s.\n", p.in.Name, strings.Join(shownEdits, ", "), p.in.Name)
+	}
+	return b.String()
+}
+
+// applyUpdate puts the new version in place; the one before goes to
+// .prev/<name>.
+func (e *Engine) applyUpdate(p *pending, ref string) error {
+	programsOn := e.o.Settings != nil && e.o.Settings.ProgramsOn(p.in.Name) && !p.programs
+	if ref != "" {
+		p.b.recRef, p.b.ownRef = ref, true
+	}
+	rec := p.in.Record
+	if err := e.write(p.b, programsOn); err != nil {
+		return err
+	}
+	if nr, ok := ReadRecord(p.b.dest); ok {
+		nr.Added, nr.Updated = rec.Added, e.o.Now().Format(time.RFC3339)
+		if ref == "" && !p.b.ownRef {
+			nr.Ref = rec.Ref
+		}
+		WriteRecord(p.b.dest, nr)
+	}
+	if p.programs && e.o.Settings != nil && e.o.Settings.SetProgramsOn(p.in.Name, false) {
+		return e.o.Settings.Save()
+	}
+	return nil
+}
+
+// writeInto writes a bundle into dir as it would be installed.
+func (e *Engine) writeInto(b *bundle, dir string, _ bool) error {
+	os.RemoveAll(dir)
+	for _, c := range append(append([]copyItem(nil), b.copies...), b.originals...) {
+		if err := CopyFile(c.from, filepath.Join(dir, c.to), c.mode); err != nil {
+			return err
+		}
+	}
+	for _, c := range b.commands {
+		if err := writeText(filepath.Join(dir, "commands", c.name+".md"), c.text); err != nil {
+			return err
+		}
+	}
+	for _, c := range b.agents {
+		if err := writeText(filepath.Join(dir, "agents", c.name+".md"), c.text); err != nil {
+			return err
+		}
+	}
+	os.MkdirAll(dir, 0o755)
+	if b.kind != "kyro-plugin" {
+		return writeManifest(dir, b, e.o.Settings != nil && e.o.Settings.ProgramsOn(b.name))
+	}
+	return nil
+}
+
+// recordLink is where an import's record says to fetch it again.
+func recordLink(rec Record) (Link, error) {
+	switch rec.Kind {
+	case "git":
+		return Link{Kind: "git", Repo: rec.Source, Ref: rec.Ref, Path: rec.Path, Typed: rec.Link}, nil
+	case "folder", "harness":
+		return Link{Kind: "local", Repo: rec.Source, Typed: rec.Link}, nil
+	case "archive":
+		return Link{Kind: "archive", URL: rec.Source, Typed: rec.Link}, nil
+	case "npm":
+		return Link{Kind: "npm", Repo: strings.TrimPrefix(rec.Source, "npm:"), Ref: rec.Ref, Typed: rec.Link}, nil
+	case "url":
+		return Link{Kind: "file", URL: rec.Source, Typed: rec.Link}, nil
+	}
+	return Link{}, fmt.Errorf("its record says it came from %q, which Kyro cannot fetch again", rec.Kind)
+}
+
+// ---- remove and rollback ---------------------------------------------------------------
+
+// Remove uninstalls an import, or one skill of it: a skill that is its
+// bundle's only one takes the bundle; one of a bigger bundle asks which
+// (§3.11). Its names leave skills_disabled, plugins_disabled and
+// plugin_programs_on.
+func (e *Engine) Remove(name string, project bool, root string, a Asker) error {
+	if a == nil {
+		a = YesAsker{}
+	}
+	in, ok := e.find(name, project, root)
+	skillOnly := ""
+	if ok {
+		skills := bundleSkills(in.Dir)
+		if len(skills) > 1 && hasName(skills, name) {
+			// The bundle and one of its skills share the name: the skill is
+			// meant only when the user says so below.
+			skillOnly = ""
+		}
+	} else {
+		for _, cand := range e.Installed(project, root) {
+			if hasName(bundleSkills(cand.Dir), name) {
+				in, ok, skillOnly = cand, true, name
+				break
+			}
+		}
+	}
+	if !ok {
+		if _, err := os.Stat(filepath.Join(e.pluginsDir(project, root), name)); err == nil {
+			return fmt.Errorf("%s was not added with kyro skill add: kyro plugin remove %s removes it", name, name)
+		}
+		return fmt.Errorf("no skill or import called %s (kyro skill list shows them)", name)
+	}
+	skills := bundleSkills(in.Dir)
+	if skillOnly != "" && len(skills) > 1 {
+		i, err := a.Choose("Remove "+skillOnly+"?", ext.ShortPath(in.Dir), []string{"Remove only " + skillOnly, "Remove the whole bundle " + in.Name, "No"})
+		switch {
+		case errors.Is(err, ErrNoOneToAsk):
+			return errHeadless("remove " + name)
+		case err != nil || i >= 2 || i < 0:
+			return ErrDeclined
+		case i == 0:
+			return e.removeSkill(in, skillOnly)
+		}
+	} else {
+		ok, err := a.Confirm("Remove "+in.Name+"?", ext.ShortPath(in.Dir)+" is deleted.", "Remove it", "No")
+		switch {
+		case errors.Is(err, ErrNoOneToAsk):
+			return errHeadless("remove " + name)
+		case err != nil || !ok:
+			return ErrDeclined
+		}
+	}
+	if err := removeAllRetry(in.Dir); err != nil {
+		return errInUse(in.Name, "")
+	}
+	os.RemoveAll(filepath.Join(filepath.Dir(in.Dir), PrevDir, in.Name))
+	if s := e.o.Settings; s != nil {
+		changed := false
+		for _, sk := range skills {
+			if s.SetSkillEnabled(sk, true) {
+				changed = true
+			}
+		}
+		if s.SetPluginEnabled(in.Name, true) {
+			changed = true
+		}
+		if s.SetProgramsOn(in.Name, false) {
+			changed = true
+		}
+		if changed {
+			return s.Save()
+		}
+	}
+	return nil
+}
+
+// removeSkill takes one skill out of a bigger bundle.
+func (e *Engine) removeSkill(in Installed, skill string) error {
+	dir := filepath.Join(in.Dir, "skills")
+	entries, _ := os.ReadDir(dir)
+	for _, en := range entries {
+		p := filepath.Join(dir, en.Name())
+		f := readFound(p, "", "")
+		if strings.EqualFold(f.Name, skill) || strings.EqualFold(en.Name(), skill) {
+			if err := removeAllRetry(p); err != nil {
+				return errInUse(in.Name, "")
+			}
+			break
+		}
+	}
+	rec := in.Record
+	var keep []string
+	for _, p := range rec.Picked {
+		if !strings.EqualFold(p, skill) {
+			keep = append(keep, p)
+		}
+	}
+	rec.Picked = keep
+	rec.Files = contentHashes(in.Dir)
+	rec.Updated = e.o.Now().Format(time.RFC3339)
+	if err := WriteRecord(in.Dir, rec); err != nil {
+		return err
+	}
+	if s := e.o.Settings; s != nil && s.SetSkillEnabled(skill, true) {
+		return s.Save()
+	}
+	return nil
+}
+
+// bundleSkills are the names of the skills in a bundle.
+func bundleSkills(dir string) []string {
+	var out []string
+	entries, _ := os.ReadDir(filepath.Join(dir, "skills"))
+	for _, en := range entries {
+		if en.IsDir() && !strings.HasPrefix(en.Name(), ".") {
+			if _, err := os.Stat(filepath.Join(dir, "skills", en.Name(), "SKILL.md")); err == nil {
+				out = append(out, readFound(filepath.Join(dir, "skills", en.Name()), "", "").Name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func removeAllRetry(dir string) error {
+	err := os.RemoveAll(dir)
+	if err == nil {
+		return nil
+	}
+	time.Sleep(renameDelay)
+	return os.RemoveAll(dir)
+}
+
+// Rollback goes back to the version before an import's last update: it and
+// .prev/<bundle> change places (one question).
+func (e *Engine) Rollback(name string, project bool, root string, a Asker) error {
+	bundle := name
+	if a == nil {
+		a = YesAsker{}
+	}
+	dir := e.pluginsDir(project, root)
+	cur := filepath.Join(dir, bundle)
+	prev := filepath.Join(dir, PrevDir, bundle)
+	if _, err := os.Stat(prev); err != nil {
+		return fmt.Errorf("there is no version of %s before its last update to go back to", bundle)
+	}
+	from, to := "?", "?"
+	if r, ok := ReadRecord(cur); ok {
+		from = shortOr(r.Commit)
+	}
+	if r, ok := ReadRecord(prev); ok {
+		to = shortOr(r.Commit)
+	}
+	ok, err := a.Confirm("Go back to the version of "+bundle+" before its last update?", from+" → "+to, "Go back", "No")
+	switch {
+	case errors.Is(err, ErrNoOneToAsk):
+		return errHeadless("rollback " + bundle)
+	case err != nil || !ok:
+		return ErrDeclined
+	}
+	swap := filepath.Join(dir, PrevDir, "."+bundle+"-swap")
+	os.RemoveAll(swap)
+	if _, err := os.Stat(cur); err == nil {
+		if err := renameRetry(cur, swap); err != nil {
+			return errInUse(bundle, "")
+		}
+	}
+	if err := renameRetry(prev, cur); err != nil {
+		os.Rename(swap, cur)
+		return errInUse(bundle, "")
+	}
+	if _, err := os.Stat(swap); err == nil {
+		os.Rename(swap, prev)
+	}
+	return nil
+}
+
+// ---- programs -----------------------------------------------------------------------
+
+// SetPrograms lets an import's hooks and MCP servers run (after one
+// question that shows them), or stops them (no question).
+func (e *Engine) SetPrograms(name string, on bool, a Asker) error {
+	bundle := name
+	s := e.o.Settings
+	if s == nil {
+		return errors.New("there are no settings to change")
+	}
+	in, ok := e.find(bundle, false, "")
+	if !ok {
+		return fmt.Errorf("no import called %s (kyro skill list shows them)", bundle)
+	}
+	p, err := ext.ReadPlugin(in.Dir)
+	if err != nil {
+		return err
+	}
+	if !p.RunsPrograms() {
+		return fmt.Errorf("%s has no hooks or MCP servers", bundle)
+	}
+	if on {
+		if a == nil {
+			a = YesAsker{}
+		}
+		var b strings.Builder
+		for _, l := range HookLines(p.Hooks) {
+			b.WriteString("  Hook " + l + "\n")
+		}
+		for _, l := range serverLines(p.MCPServers) {
+			b.WriteString("  MCP server " + l + "\n")
+		}
+		b.WriteString("They run programs on this computer with your permissions, whenever Kyro starts or uses a tool.\n")
+		ok, err := a.Confirm("Let "+bundle+"'s hooks and MCP servers run?", b.String(), "Turn them on", "No")
+		switch {
+		case errors.Is(err, ErrNoOneToAsk):
+			return errHeadless("programs on " + bundle)
+		case err != nil || !ok:
+			return ErrDeclined
+		}
+	}
+	if err := setServersEnabled(in.Dir, on); err != nil {
+		return err
+	}
+	if s.SetProgramsOn(p.Name, on) {
+		return s.Save()
+	}
+	return nil
+}
+
+// setServersEnabled marks a bundle's MCP servers on (the field left out)
+// or off in its plugin.json.
+func setServersEnabled(dir string, on bool) error {
+	path := filepath.Join(dir, ext.PluginManifest)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	m, _, err := ext.ParseManifest(b)
+	if err != nil {
+		return err
+	}
+	if len(m.MCPServers) == 0 {
+		return nil
+	}
+	off := false
+	for k, s := range m.MCPServers {
+		if on {
+			s.Enabled = nil
+		} else {
+			s.Enabled = &off
+		}
+		m.MCPServers[k] = s
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o644)
+}
