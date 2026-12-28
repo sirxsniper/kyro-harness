@@ -90,7 +90,35 @@ kyro skill programs on hookify     # shows each command, then asks
 kyro skill programs off hookify
 ```
 
+In a session, `/settings` → Plugins and `p` on the import do the same (the question shows each hook's command and each
+server); `/plugins` says whether an import's programs run and where it came from. Programs turned on or off start or
+stop at `/reload` or the next start, not in the middle of a turn.
+
 (`plugin_programs_on` in your settings). A Claude Code plugin's hooks run with Claude's input on stdin (`hook_event_name`, `tool_name`, `tool_input`…), `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PROJECT_DIR`, and their JSON answer is read (`"decision": "block"` blocks a call). What an import's `session_start` hook prints goes on the conversation's first message, never into the system prompt. An update that changes what they run turns them off again: the hooks or servers themselves, or any file of the bundle that is not documentation (a hook's script, a server's code behind the same command). Going back with `kyro skill rollback` does the same.
+
+## In a session: /skills, or just the link
+
+`/skills` lists every skill Kyro loads here, grouped by where it came from: installed from links, yours, this
+project's, plugins, other tools' folders, built into Kyro. `●` is on, `○` off, `◐` yours to start with
+`/skill:<name>`; enter turns the skill on or off, `d` shows its folder, where it came from and its licence. The first
+rows add more:
+
+- **+ Add from a link** (or `/skills add <link>`, `--project` for this project): a GitHub or GitLab link to a repo, a
+  folder or a `SKILL.md`, `owner/repo`, an install command from a README, a `.zip` or `.skill`, `npm:<package>`, a
+  folder, or `claude:`/`pi:`/`dsh:` and a name. Kyro shows what it adds above one question; a collection first asks
+  which: all of them, a list where space or enter ticks a row, or Only some with their names typed. A choice can be
+  typed too (its words or its number); anything else is asked again.
+- **Import from this PC**: the skills of Claude Code, pi, DeepSeek Harness, `~/.agents`, Codex and the other Kyro app
+  here (Kyro Desktop's in Kyro Code, Kyro Code's in Kyro Desktop, but not the plugins Kyro Desktop shares and loads
+  already); enter copies one in, or uses that app's folders in place.
+- **Other tools' folders**: the folders used in place (`other_skills`); add one by its path, or stop using one.
+
+Or say it in the chat: "add this skill https://github.com/anthropics/skills/tree/main/skills/pdf". The model installs
+it with the skill tool, the same preview and question come up, and it can load the new skill at once; a link the model
+found itself (a web search, a page) is always asked about, in Bypass too, and the question says so. A change made in
+the session is loaded again at once when Kyro is idle, else when it finishes. `/settings` → Connections has the same
+list (Skills) and the folders (Other tools' skill folders); `/settings` → Plugins turns a whole import on or off, and
+`p` its programs.
 
 ## On and off
 

@@ -65,6 +65,9 @@ type Options struct {
 	// project's name in it (the slug of its folder), for /memory; nil: none.
 	Memory     *memstore.Store
 	MemProject string
+	// NoMemory: --no-memory, memory is off for this session whatever the
+	// settings say.
+	NoMemory bool
 	// ReloadSkills loads the skills, plugins, commands, guides and agents
 	// again after a skill was turned on or off or installed here (no MCP
 	// server started or stopped, no hook changed): the next new conversation
@@ -230,6 +233,9 @@ type model struct {
 	work          *workView   // the full-screen work view, when open
 	ticking       bool        // the screen timer is running
 	fromSettings  bool        // a model picker opened from /settings returns there
+	skillsWait    bool        // a skill turned on or off while Kyro worked: loaded again once it finishes (skills.go)
+	skillBusy     bool        // an install from /skills is under way
+	multi         *multiPick  // the import engine's pick list on the screen, answered when it leaves it (skills.go)
 	altOn         atomic.Bool // the work view is on the alternate screen: hold prints
 	height        int
 	printMu       sync.Mutex
@@ -717,6 +723,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	first := m.heldFirst(msg)
 	_, cmd := m.update(msg)
+	m.multiLeft()      // the engine's pick list closed some other way than its own rows: its install ends
 	m.rcWatchPrompts() // a prompt opened or closed: the page's card follows
 	cmd = tea.Batch(ended, first, cmd, m.signals(), m.startPickLater())
 	since := time.Since(m.lastReflow)
@@ -895,6 +902,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pickerMsg:
 		m.pick = msg
 		return m, nil
+	case skillAddedMsg:
+		return m, m.skillAdded(msg)
 	case funcMsg:
 		return m, msg(m)
 	case workAltMsg:
@@ -1000,6 +1009,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds := []tea.Cmd{m.streamFlush()}
 		m.endRun()
 		m.o.NotesName = m.notesInUse() // the turn may have written one
+		if c := m.skillsAfterTurn(); c != nil {
+			cmds = append(cmds, c)
+		}
 		if srv := m.reconnectAfter; srv != "" {
 			m.reconnectAfter = ""
 			cmds = append(cmds, m.reconnect(srv))

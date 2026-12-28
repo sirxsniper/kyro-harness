@@ -331,13 +331,13 @@ func newImporter(s *config.Settings) *skillimport.Engine {
 	if own := config.PluginsDir(); filepath.Clean(own) != filepath.Clean(o.UserDir) {
 		o.Others = []string{own} // Kyro Desktop's own plugins: a shared import's name must not clash with one
 	}
-	other := product.KyroDesktop
+	other, otherID := product.KyroDesktop, "desktop"
 	if product.Get().ID == product.KyroDesktop.ID {
-		other = product.KyroCode
+		other, otherID = product.KyroCode, "kyro"
 	}
 	if d, ok := product.HomeOf(other); ok {
 		if fi, err := os.Stat(d); err == nil && fi.IsDir() && filepath.Clean(d) != filepath.Clean(config.Dir()) {
-			o.OtherHome = d
+			o.OtherHome, o.OtherID = d, otherID
 		}
 	}
 	return skillimport.New(o)

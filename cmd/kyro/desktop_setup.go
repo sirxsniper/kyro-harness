@@ -14,6 +14,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,7 +34,9 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/desktop/tool"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/product"
+	"github.com/sirxsniper/kyro-harness/internal/skillimport"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 	"github.com/sirxsniper/kyro-harness/internal/tui"
 	"github.com/sirxsniper/kyro-harness/internal/version"
@@ -48,6 +52,8 @@ func registerDeskTools() bool {
 	tool.More["doctor"] = deskDoctor
 	tool.More["ports"] = deskPorts
 	tool.More["engine_file"] = deskEngineFile
+	tool.More["skill"] = deskSkill
+	tool.More["memory"] = deskMemory
 	return true
 }
 
@@ -64,6 +70,24 @@ type deskAsk struct {
 	Title   string   `json:"title"`
 	Detail  string   `json:"detail"`
 	Options []string `json:"options"` // the last one is "no"
+	// Multi: a pick list (kyro skill add's rows of a collection): the
+	// window ticks Items (On: ticked at first) and sends the same request
+	// again with yes and picks, the indexes ticked; Options are then the
+	// dialog's two buttons.
+	Multi bool          `json:"multi,omitempty"`
+	Items []deskAskItem `json:"items,omitempty"`
+	// ID (kyro skill's questions) is what this question shows and what
+	// its yes would install: the window sends it back with the answer
+	// (asked, or picksFor for a pick list), and an answer counts only for
+	// the question with that id.
+	ID string `json:"id,omitempty"`
+}
+
+// deskAskItem is one row of a pick list.
+type deskAskItem struct {
+	Label  string `json:"label"`
+	Detail string `json:"detail"`
+	On     bool   `json:"on"`
 }
 
 // deskSetup is the answer to a plugin or mcp request.
@@ -87,8 +111,19 @@ var errAsked = errors.New("this needs an answer in the window")
 type deskRun struct {
 	yes    bool // the user said yes: questions are answered so
 	answer int  // the option chosen, for a question of several
-	lines  []deskLine
-	ask    *deskAsk
+	// answers are the options chosen for the import engine's questions in
+	// the order it asks them (kyro skill), asked the id of the question
+	// each one answers, picks the rows ticked in its pick list (nil: not
+	// ticked yet) and picksFor that list's id. changed: an answer was for
+	// a question that is not asked now (the source changed since, or an
+	// earlier question went away).
+	answers  []int
+	asked    []string
+	picks    []int
+	picksFor string
+	changed  bool
+	lines    []deskLine
+	ask      *deskAsk
 }
 
 var reANSI = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
@@ -600,7 +635,14 @@ func deskEngineFile(raw json.RawMessage) (any, error) {
 		}
 		return made(filepath.Join(root, ".kyro", "settings.json"), "{}\n")
 	case "memory":
-		return folder(config.Path("memory", config.ProjectSlug(config.ProjectFolder(root))))
+		// Memory between conversations: the shared folder when Kyro Desktop
+		// shares Kyro Code's (yours, every project's and the machines), else
+		// its own.
+		s, err := config.Load()
+		if err != nil {
+			return nil, err
+		}
+		return folder(config.MemoryRoot(s))
 	case "home":
 		return folder(config.Dir())
 	}
@@ -610,4 +652,798 @@ func deskEngineFile(raw json.RawMessage) (any, error) {
 func fileThere(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && !st.IsDir()
+}
+
+// ---- skills ---------------------------------------------------------------------
+
+// deskSkillRequest is what kyro skill's command line says.
+type deskSkillRequest struct {
+	// Action: add, update, remove, rollback, on, off, programs_on,
+	// programs_off, link, unlink, find or list.
+	Action string `json:"action"`
+	// Source: add's link, folder or harness:name; link's and unlink's
+	// folder or app (Name works too).
+	Source string `json:"source"`
+	// Name: the skill or bundle (on, off, update "" for every one, remove,
+	// rollback, programs_*); add: the bundle's name, "" for the engine's.
+	Name string   `json:"name"`
+	Pick []string `json:"pick"`
+	Ref  string   `json:"ref"`
+	// Folder is the project the request is made from (its trust, its
+	// skills, and the list Project means).
+	Folder  string `json:"folder"`
+	Project bool   `json:"project"`
+	// Bundle: on and off turn the bundle of that name on or off.
+	Bundle bool `json:"bundle"`
+	// Yes, Answer, Answers and Picks answer the questions a call before
+	// returned: Answers are the options chosen, in the order the questions
+	// came (Answer is the first when Answers is empty), with Asked the id
+	// of the question each one answers (ask.id), and Picks the rows ticked
+	// in a pick list (ask.multi), with PicksFor its id. Each call fetches
+	// again: an answer counts only for the question with its id, so when
+	// what a question shows or would install changed since, it comes back
+	// as a new ask.
+	Yes      bool     `json:"yes"`
+	Answer   int      `json:"answer"`
+	Answers  []int    `json:"answers"`
+	Asked    []string `json:"asked"`
+	Picks    []int    `json:"picks"`
+	PicksFor string   `json:"picksFor"`
+}
+
+// deskSkillList is the answer to skill list (and find): every skill for
+// the folder, with where each is from and whether it is on, the imports,
+// other apps' skills found on this computer, the other tools' folders used
+// in place, and how much of its budget the prompt's list of skills takes.
+type deskSkillList struct {
+	Skills       []deskSkillRow     `json:"skills"`
+	Bundles      []deskSkillBundle  `json:"bundles"`
+	Found        []deskSkillHarness `json:"found"`
+	Folders      []deskSkillFolder  `json:"folders"`
+	PromptBytes  int                `json:"promptBytes"`
+	PromptBudget int                `json:"promptBudget"`
+}
+
+// deskSkillRow is one skill. State: on, off or user-only (on, started by
+// the user only: /skill:name). OffInCode: a skill Kyro Desktop shares with
+// Kyro Code that Kyro Code has turned off (its own choice, never written
+// here).
+type deskSkillRow struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Source      string `json:"source"`
+	Bundle      string `json:"bundle"`
+	Origin      string `json:"origin"`
+	From        string `json:"from"`
+	State       string `json:"state"`
+	AfterReload string `json:"afterReload,omitempty"`
+	Hidden      bool   `json:"hidden"`
+	OffInCode   bool   `json:"offInCode,omitempty"`
+	Dir         string `json:"dir"`
+}
+
+// deskSkillBundle is one plugin: an import (Format set) or a Kyro plugin.
+type deskSkillBundle struct {
+	Name         string   `json:"name"`
+	Scope        string   `json:"scope"` // user, project, shared (Kyro Code's, for Kyro Desktop)
+	From         string   `json:"from"`
+	Commit       string   `json:"commit"`
+	Format       string   `json:"format"`
+	Harness      string   `json:"harness"`
+	State        string   `json:"state"` // on, off, problem, replaced
+	ProgramsOn   bool     `json:"programsOn"`
+	RunsPrograms bool     `json:"runsPrograms"`
+	Skills       []string `json:"skills"`
+	Problem      string   `json:"problem,omitempty"`
+}
+
+// deskSkillHarness is another app's skills on this computer.
+type deskSkillHarness struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Folders []string `json:"folders"`
+	Count   int      `json:"count"`
+	Skills  []string `json:"skills"`
+	Note    string   `json:"note,omitempty"`
+}
+
+// deskSkillFolder is a folder of other_skills and the skills found in it.
+type deskSkillFolder struct {
+	Dir   string `json:"dir"`
+	Count int    `json:"count"`
+}
+
+// deskSkillBudget is the most the prompt's list of skills takes (ext's).
+const deskSkillBudget = 32 << 10
+
+// deskAsker asks the import engine's questions in the window. Each call
+// runs the engine from the start, so it fetches again: an answer the
+// request carries counts only for the question with the id it was given
+// for (ask.id: the question's words and options with what its yes would
+// install, skillimport.Pinner). The first question with no answer, or with
+// an answer given for another (the source changed since, or an earlier
+// question went away), comes back as ask; the engine stops there and
+// nothing is written. A collection's "which?" goes straight to its pick
+// list.
+type deskAsker struct {
+	r       *deskRun
+	n       int    // the answers taken
+	fetched string // what the engine fetched for the next question
+}
+
+// Fetched is told what the engine fetched (skillimport.Pinner).
+func (a *deskAsker) Fetched(identity string) { a.fetched = identity }
+
+// id is a question's id: what it shows, its options or rows, and what was
+// fetched for it.
+func (a *deskAsker) id(kind, title, detail string, options []string, items []skillimport.Item) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", kind, a.fetched, title, detail)
+	for _, o := range options {
+		fmt.Fprintf(h, "%s\x00", o)
+	}
+	for _, it := range items {
+		fmt.Fprintf(h, "%s\x00%s\x00%t\x00", it.Label, it.Detail, it.On)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// next is the answer the request carries for the question with this id.
+func (a *deskAsker) next(id string) (int, bool) {
+	if !a.r.yes || a.n >= len(a.r.answers) {
+		return 0, false
+	}
+	if a.n >= len(a.r.asked) || a.r.asked[a.n] != id {
+		if a.n < len(a.r.asked) {
+			a.r.changed = true
+		}
+		a.n = len(a.r.answers) // nor is any later answer taken
+		return 0, false
+	}
+	v := a.r.answers[a.n]
+	a.n++
+	return v, true
+}
+
+// ask keeps the question for the window, and says when it is asked again
+// because what it shows changed.
+func (a *deskAsker) ask(q *deskAsk) error {
+	if a.r.changed {
+		a.r.lines = append(a.r.lines, deskLine{"warn", "What this would install changed since you were asked: look at it again."})
+	}
+	a.r.ask = q
+	return errAsked
+}
+
+func (a *deskAsker) Confirm(title, detail, yes, no string) (bool, error) {
+	id := a.id("confirm", title, detail, []string{yes, no}, nil)
+	if v, ok := a.next(id); ok {
+		return v == 0, nil
+	}
+	return false, a.ask(&deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: []string{yes, no}, ID: id})
+}
+
+func (a *deskAsker) Choose(title, detail string, options []string) (int, error) {
+	if len(options) == 3 && options[1] == "Choose" {
+		// "All N / Choose / No": the window's pick list has All itself.
+		return 1, nil
+	}
+	id := a.id("choose", title, detail, options, nil)
+	if v, ok := a.next(id); ok {
+		if v < 0 || v >= len(options) {
+			return len(options) - 1, nil
+		}
+		return v, nil
+	}
+	return 0, a.ask(&deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: options, ID: id})
+}
+
+func (a *deskAsker) ChooseMany(title, detail string, items []skillimport.Item) ([]int, error) {
+	id := a.id("multi", title, detail, nil, items)
+	if a.r.yes && a.r.picks != nil {
+		if a.r.picksFor == id {
+			var out []int
+			for _, i := range a.r.picks {
+				if i >= 0 && i < len(items) {
+					out = append(out, i)
+				}
+			}
+			return out, nil
+		}
+		a.r.changed = a.r.changed || a.r.picksFor != ""
+	}
+	ask := &deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: []string{"Install", "No"}, Multi: true, ID: id}
+	for _, it := range items {
+		ask.Items = append(ask.Items, deskAskItem{Label: it.Label, Detail: it.Detail, On: it.On})
+	}
+	return nil, a.ask(ask)
+}
+
+func deskSkill(raw json.RawMessage) (any, error) {
+	var req deskSkillRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, err
+	}
+	folder := deskFolder(req.Folder)
+	s, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(req.Name)
+	src := strings.TrimSpace(req.Source)
+	switch req.Action {
+	case "list", "find":
+		return deskSkills(s, folder), nil
+	}
+	r := &deskRun{yes: req.Yes, answers: req.Answers, asked: req.Asked, picks: req.Picks, picksFor: req.PicksFor}
+	if req.Yes && len(r.answers) == 0 {
+		r.answers = []int{req.Answer}
+	}
+	e := newImporter(s)
+	e.SetOut(func(kind, text string) {
+		level := map[string]string{"ok": "ok", "warn": "warn"}[kind]
+		if level == "" {
+			level = "info"
+		}
+		if strings.Contains(strings.TrimSpace(text), "\n") {
+			for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+				r.lines = append(r.lines, deskLine{"text", deskWords(l)})
+			}
+			return
+		}
+		r.lines = append(r.lines, deskLine{level, deskWords(text)})
+	})
+	ask := &deskAsker{r: r}
+	ctx := context.Background()
+	need := func(what string) error {
+		if what == "" {
+			return fmt.Errorf("name the skill or import to %s", strings.ReplaceAll(req.Action, "_", " "))
+		}
+		return nil
+	}
+	said := func(level, text string) { r.lines = append(r.lines, deskLine{level, deskWords(text)}) }
+	declined := func(err error) error {
+		if errors.Is(err, skillimport.ErrDeclined) && r.ask == nil {
+			said("info", "Nothing changed.")
+			return nil
+		}
+		return err
+	}
+	var f func() error
+	switch req.Action {
+	case "add":
+		if src == "" {
+			return nil, errors.New("give a link, a folder or harness:name to add skills from")
+		}
+		f = func() error {
+			res, err := e.Add(ctx, skillimport.Request{Source: src, Ref: req.Ref, Name: name, Root: folder, Pick: req.Pick, Project: req.Project, UserGave: true}, ask)
+			if err != nil {
+				return declined(err)
+			}
+			if !res.Already {
+				said("ok", skillimport.ResultText(res, false))
+			}
+			return nil
+		}
+	case "update":
+		f = func() error {
+			_, err := e.Update(ctx, name, skillimport.UpdateOptions{Ref: req.Ref, Project: req.Project, Root: folder}, ask)
+			return declined(err)
+		}
+	case "remove", "rollback":
+		if err := need(name); err != nil {
+			return nil, err
+		}
+		f = func() error {
+			var err error
+			if req.Action == "remove" {
+				err = e.Remove(name, req.Project, folder, ask)
+			} else {
+				err = e.Rollback(name, req.Project, folder, ask)
+			}
+			if err == nil {
+				said("ok", map[string]string{"remove": "Removed ", "rollback": "Rolled back "}[req.Action]+name+". New conversations use the change.")
+			}
+			return declined(err)
+		}
+	case "on", "off":
+		if err := need(name); err != nil {
+			return nil, err
+		}
+		f = func() error { return skillToggle(s, folder, name, req.Action == "on", req.Bundle) }
+	case "programs_on", "programs_off":
+		if err := need(name); err != nil {
+			return nil, err
+		}
+		on := req.Action == "programs_on"
+		f = func() error {
+			err := e.SetPrograms(name, on, ask)
+			if err == nil {
+				said("ok", name+"'s hooks and MCP servers are "+map[bool]string{true: "on", false: "off"}[on]+": they "+map[bool]string{true: "start", false: "stop"}[on]+" when the session reloads its extensions.")
+			}
+			return declined(err)
+		}
+	case "link", "unlink":
+		target := firstNonBlank(src, name)
+		if target == "" {
+			return nil, errors.New("give the folder or app (claude, pi, dsh, agents, codex) to " + req.Action)
+		}
+		f = func() error {
+			var dirs []string
+			var err error
+			if req.Action == "link" {
+				dirs, err = e.Link(target, ask)
+			} else {
+				dirs, err = e.Unlink(target)
+			}
+			if err != nil {
+				return declined(err)
+			}
+			for _, d := range dirs {
+				if req.Action == "link" {
+					said("ok", "Kyro reads the skills in "+ext.ShortPath(d)+" in place.")
+				} else {
+					said("ok", "Kyro no longer reads "+ext.ShortPath(d)+".")
+				}
+			}
+			if len(dirs) == 0 {
+				said("info", "Nothing changed.")
+			}
+			return nil
+		}
+	default:
+		return nil, fmt.Errorf("unknown skill action %q", req.Action)
+	}
+	if err := r.run(f); err != nil {
+		return nil, err
+	}
+	return r.result(), nil
+}
+
+func firstNonBlank(v ...string) string {
+	for _, s := range v {
+		if s = strings.TrimSpace(s); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// deskSkills is skill list: the skills as a session in folder loads them,
+// with no session needed.
+func deskSkills(s *config.Settings, folder string) deskSkillList {
+	set := loadedSkills(s, folder)
+	out := deskSkillList{Skills: []deskSkillRow{}, Bundles: []deskSkillBundle{}, Found: []deskSkillHarness{}, Folders: []deskSkillFolder{}, PromptBudget: deskSkillBudget}
+	codeOff := codeSkillsOff(s)
+	var active []ext.Skill
+	for _, sk := range set.skills {
+		state := "on"
+		switch {
+		case sk.Off:
+			state = "off"
+		case sk.UserOnly:
+			state = "user-only"
+		}
+		if !sk.Off && !sk.UserOnly {
+			active = append(active, sk)
+		}
+		row := deskSkillRow{Name: sk.Name, Description: sk.Description, Source: sk.Source, Bundle: sk.Bundle, Origin: sk.Origin, From: sk.From,
+			State: state, Hidden: sk.Hidden, Dir: sk.Dir}
+		row.OffInCode = codeOff[strings.ToLower(sk.Name)] && sharedSkill(set.plugins, sk)
+		out.Skills = append(out.Skills, row)
+	}
+	for _, p := range set.plugins {
+		state := "on"
+		switch {
+		case p.Problem != "":
+			state = "problem"
+		case p.Replaced:
+			state = "replaced"
+		case p.Disabled:
+			state = "off"
+		}
+		b := deskSkillBundle{Name: p.Name, Scope: p.Scope, From: firstNonBlank(p.Import.Link, p.Import.Source), Commit: p.Import.Commit, Format: p.Import.Format,
+			Harness: p.Import.Harness, State: state, ProgramsOn: p.RunsPrograms() && !p.ProgramsOff, RunsPrograms: p.RunsPrograms(), Skills: []string{}, Problem: p.Problem}
+		for _, sk := range p.Skills {
+			b.Skills = append(b.Skills, sk.Name)
+		}
+		out.Bundles = append(out.Bundles, b)
+		if p.Disabled { // a bundle turned off: its skills are listed off
+			for _, sk := range p.Skills {
+				out.Skills = append(out.Skills, deskSkillRow{Name: sk.Name, Description: sk.Description, Source: p.Source(), Bundle: p.Name, State: "off", Dir: sk.Dir})
+			}
+		}
+	}
+	out.PromptBytes = len(ext.SkillsPrompt(active))
+	for _, h := range newImporter(s).Local(folder) {
+		fh := deskSkillHarness{ID: h.ID, Title: h.Title, Folders: append([]string{}, h.Folders...), Count: len(h.Skills), Skills: []string{}, Note: h.Note}
+		for _, sk := range h.Skills {
+			fh.Skills = append(fh.Skills, sk.Name)
+		}
+		out.Found = append(out.Found, fh)
+	}
+	for _, d := range s.OtherSkills {
+		n := 0
+		for _, src := range ext.OtherSkillSources([]string{d}) {
+			for _, sk := range set.skills {
+				if sk.Source == src.Source {
+					n++
+				}
+			}
+		}
+		out.Folders = append(out.Folders, deskSkillFolder{Dir: d, Count: n})
+	}
+	return out
+}
+
+// sharedSkill reports a skill Kyro Desktop loads from Kyro Code's imports.
+func sharedSkill(plugins []ext.Plugin, sk ext.Skill) bool {
+	for _, p := range plugins {
+		if p.Scope == "shared" && strings.EqualFold(p.Name, sk.Bundle) {
+			return true
+		}
+	}
+	return false
+}
+
+// codeSkillsOff are the skills Kyro Code has turned off, for Kyro Desktop
+// when it shares Kyro Code's imports (read from its settings.json, never
+// written); none otherwise.
+func codeSkillsOff(s *config.Settings) map[string]bool {
+	out := map[string]bool{}
+	if config.SharedPluginsDir(s) == "" {
+		return out
+	}
+	home, ok := config.CodeHome()
+	if !ok {
+		return out
+	}
+	b, err := os.ReadFile(filepath.Join(home, "settings.json"))
+	if err != nil {
+		return out
+	}
+	var theirs struct {
+		Off []string `json:"skills_disabled"`
+	}
+	json.Unmarshal(b, &theirs)
+	for _, n := range theirs.Off {
+		out[strings.ToLower(strings.TrimSpace(n))] = true
+	}
+	return out
+}
+
+// ---- memory ---------------------------------------------------------------------
+
+// deskMemoryRequest is a request of the window's Memory section, which
+// works with no session open: the notes, the machines and the switches.
+type deskMemoryRequest struct {
+	// Action: list, search, add, change, delete, move, undo, hosts,
+	// host_forget, get_settings or set_settings.
+	Action string `json:"action"`
+	// Folder is the project whose notes "this project" means.
+	Folder string `json:"folder"`
+	// Scope: list and search "" (yours and this project's), "user",
+	// "project" or "all" (every project's); add and move: where the note
+	// goes ("user" or "project").
+	Scope string `json:"scope"`
+	Query string `json:"query"`
+	// ID names a note as list gives it (u-…, p-…, p:<slug>/…), or a machine
+	// by its key or a name it goes by (host_forget).
+	ID      string    `json:"id"`
+	Text    *string   `json:"text"`
+	Subject *string   `json:"subject"`
+	Kind    *string   `json:"kind"`
+	Hosts   *[]string `json:"hosts"`
+	// Value: set_settings' {"on", "auto", "shared"} (each left out stays).
+	Value json.RawMessage `json:"value"`
+}
+
+// deskMemoryResult is what memory holds now, and what the request did.
+type deskMemoryResult struct {
+	Notes    []deskMemoryNote   `json:"notes"`
+	Hosts    []deskMemoryHost   `json:"hosts"`
+	Settings deskMemorySettings `json:"settings"`
+	Counts   deskMemoryCounts   `json:"counts"`
+	Line     string             `json:"line,omitempty"`
+}
+
+// deskMemoryNote is one note. ReadOnly: another project's, changed from
+// that project.
+type deskMemoryNote struct {
+	ID       string   `json:"id"`
+	Scope    string   `json:"scope"`
+	Project  string   `json:"project"`
+	Folder   string   `json:"folder,omitempty"`
+	Kind     string   `json:"kind"`
+	Subject  string   `json:"subject"`
+	Hosts    []string `json:"hosts"`
+	Tags     []string `json:"tags"`
+	Text     string   `json:"text"`
+	Source   string   `json:"source"`
+	Saved    int64    `json:"saved"`
+	Updated  int64    `json:"updated"`
+	Previous string   `json:"previous,omitempty"`
+	ReadOnly bool     `json:"readOnly,omitempty"`
+}
+
+// deskMemoryHost is one machine Kyro worked on, its visits newest first.
+type deskMemoryHost struct {
+	Key      string               `json:"key"`
+	Label    string               `json:"label"`
+	Address  string               `json:"address"`
+	CT       string               `json:"ct"`
+	Via      string               `json:"via"`
+	Users    []string             `json:"users"`
+	Aliases  []string             `json:"aliases"`
+	Projects []string             `json:"projects"`
+	First    int64                `json:"first"`
+	Last     int64                `json:"last"`
+	Activity []deskMemoryActivity `json:"activity"`
+}
+
+// deskMemoryActivity is one visit: what a turn ran on the machine.
+type deskMemoryActivity struct {
+	At       int64    `json:"at"`
+	Project  string   `json:"project"`
+	Session  string   `json:"session"`
+	Commands []string `json:"commands"`
+	OK       bool     `json:"ok"`
+}
+
+// deskMemorySettings are the switches. Shared: Kyro Desktop uses Kyro
+// Code's memory and imported skills (share_with_kyro_code); SharedAvailable:
+// it can (the installed app, with Kyro Code's home reachable); Where: the
+// folder memory is kept in now.
+type deskMemorySettings struct {
+	On              bool   `json:"on"`
+	Auto            bool   `json:"auto"`
+	Shared          bool   `json:"shared"`
+	SharedAvailable bool   `json:"sharedAvailable"`
+	Where           string `json:"where"`
+}
+
+// deskMemoryCounts are yours, this project's notes and the machines.
+type deskMemoryCounts struct {
+	Yours    int `json:"yours"`
+	Project  int `json:"project"`
+	Machines int `json:"machines"`
+}
+
+func deskMemory(raw json.RawMessage) (any, error) {
+	var req deskMemoryRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, err
+	}
+	s, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	folder := deskFolder(req.Folder)
+	slug := config.ProjectSlug(config.ProjectFolder(folder))
+	st := memory.Open(config.MemoryRoot(s), memory.Options{Guard: func(text string) error { return tools.MemoryGuard(text) }})
+	st.SetFolder(slug, config.ProjectFolder(folder))
+	scope := memory.Scope(strings.TrimSpace(req.Scope))
+	res := deskMemoryResult{}
+	note := func(n memory.Note) deskMemoryNote {
+		out := deskMemoryNote{ID: memory.Ref(n, slug), Scope: string(n.Scope), Project: n.Project, Kind: n.Kind, Subject: n.Subject,
+			Hosts: nonNil(n.Hosts), Tags: nonNil(n.Tags), Text: n.Text, Source: n.Source, Saved: n.Saved.UnixMilli(), Previous: n.Previous}
+		if !n.Updated.IsZero() {
+			out.Updated = n.Updated.UnixMilli()
+		}
+		if n.Scope == memory.Project && n.Project != "" {
+			out.Folder = st.Folder(n.Project)
+			out.ReadOnly = n.Project != slug
+		}
+		return out
+	}
+	ref := func() (memory.Scope, string, string, error) {
+		sc, p, id, ok := memory.ParseRef(req.ID, slug)
+		if !ok {
+			return "", "", "", fmt.Errorf("there is no memory note %q", req.ID)
+		}
+		if sc == memory.Project && p != slug {
+			return "", "", "", errors.New("that note is another project's: change it from that project")
+		}
+		return sc, p, id, nil
+	}
+	switch req.Action {
+	case "", "list", "get_settings", "hosts":
+	case "search":
+		for _, h := range st.Search(memory.Query{Text: req.Query, Project: slug, Scope: scope, Limit: 50}) {
+			switch {
+			case h.Note != nil:
+				res.Notes = append(res.Notes, note(*h.Note))
+			case h.Host != nil:
+				res.Hosts = append(res.Hosts, deskHost(*h.Host))
+			}
+		}
+	case "add":
+		if req.Text == nil || strings.TrimSpace(*req.Text) == "" {
+			return nil, errors.New("give the note's text")
+		}
+		n := memory.Note{Text: *req.Text, Source: "user", Scope: memory.Project, Project: slug}
+		if scope == memory.User {
+			n.Scope, n.Project = memory.User, ""
+		}
+		if req.Subject != nil {
+			n.Subject = *req.Subject
+		}
+		if req.Kind != nil {
+			n.Kind = *req.Kind
+		}
+		if n.Kind == "" {
+			n.Kind = map[memory.Scope]string{memory.User: "user", memory.Project: "project"}[n.Scope]
+		}
+		if req.Hosts != nil {
+			n.Hosts = *req.Hosts
+		}
+		saved, err := st.Add(n)
+		if err != nil {
+			return nil, deskMemoryErr(err)
+		}
+		res.Line = "Memory saved: " + saved.Text
+	case "change":
+		sc, p, id, err := ref()
+		if err != nil {
+			return nil, err
+		}
+		up, _, err := st.Update(sc, p, id, memory.Patch{Text: req.Text, Subject: req.Subject, Kind: req.Kind, Hosts: req.Hosts})
+		if err != nil {
+			return nil, deskMemoryErr(err)
+		}
+		res.Line = "Memory changed: " + up.Text
+	case "move":
+		sc, p, id, err := ref()
+		if err != nil {
+			return nil, err
+		}
+		if scope != memory.User && scope != memory.Project {
+			return nil, errors.New("move a note to user (yours) or project (this project's)")
+		}
+		up, _, err := st.Update(sc, p, id, memory.Patch{Scope: &scope})
+		if err != nil {
+			return nil, deskMemoryErr(err)
+		}
+		res.Line = "Memory moved to " + map[memory.Scope]string{memory.User: "yours (every project)", memory.Project: "this project's"}[up.Scope] + ": " + up.Text
+	case "undo":
+		sc, p, id, err := ref()
+		if err != nil {
+			return nil, err
+		}
+		up, err := st.Undo(sc, p, id)
+		if err != nil {
+			return nil, deskMemoryErr(err)
+		}
+		res.Line = "Memory back to: " + up.Text
+	case "delete":
+		sc, p, id, err := ref()
+		if err != nil {
+			return nil, err
+		}
+		gone, err := st.Forget(sc, p, id)
+		if err != nil {
+			return nil, deskMemoryErr(err)
+		}
+		res.Line = "Memory deleted: " + gone.Text
+	case "host_forget":
+		h, ok := st.Host(req.ID)
+		if !ok {
+			return nil, fmt.Errorf("memory has no machine %q", req.ID)
+		}
+		if err := st.ForgetHost(h.Key); err != nil {
+			return nil, err
+		}
+		res.Line = "Kyro forgot the machine " + h.Label() + "."
+	case "set_settings":
+		var v struct {
+			On, Auto, Shared *bool
+		}
+		if err := json.Unmarshal(req.Value, &v); err != nil {
+			return nil, errors.New("the switches are on, auto and shared, each true or false")
+		}
+		sharedBefore := s.SharesWithCode()
+		if v.On != nil {
+			s.Memory = map[bool]string{true: "", false: "off"}[*v.On]
+		}
+		if v.Auto != nil {
+			s.MemoryAuto = map[bool]string{true: "", false: "off"}[*v.Auto]
+		}
+		if v.Shared != nil {
+			if *v.Shared {
+				s.ShareWithCode = nil
+			} else {
+				off := false
+				s.ShareWithCode = &off
+			}
+		}
+		if err := s.Save(); err != nil {
+			return nil, err
+		}
+		var said []string
+		if v.On != nil || v.Auto != nil {
+			said = append(said, "Sessions take it at their next new conversation; the start of the prompt does not change.")
+		}
+		if v.Shared != nil && *v.Shared != sharedBefore {
+			// Each session's core takes its memory folder once, as it
+			// starts (main.go's memRoot): the sessions opened after this
+			// share or not, an open one keeps its folder until it ends.
+			said = append(said, "Sharing with Kyro Code applies to the sessions opened from now on: an open session keeps the memory it started with until it ends.")
+		}
+		res.Line = strings.TrimSpace("Saved. " + strings.Join(said, " "))
+		st = memory.Open(config.MemoryRoot(s), memory.Options{})
+	default:
+		return nil, fmt.Errorf("unknown memory action %q", req.Action)
+	}
+	switch req.Action {
+	case "search":
+	case "hosts":
+		for _, h := range st.Hosts() {
+			res.Hosts = append(res.Hosts, deskHost(h))
+		}
+	default:
+		list := func(sc memory.Scope, p string) {
+			for _, n := range st.Notes(sc, p) {
+				res.Notes = append(res.Notes, note(n))
+			}
+		}
+		switch scope {
+		case memory.User:
+			list(memory.User, "")
+		case memory.Project:
+			list(memory.Project, slug)
+		case memory.All:
+			list(memory.All, "") // yours and every project's
+		default:
+			list(memory.User, "")
+			list(memory.Project, slug)
+		}
+		for _, h := range st.Hosts() {
+			res.Hosts = append(res.Hosts, deskHost(h))
+		}
+	}
+	if res.Notes == nil {
+		res.Notes = []deskMemoryNote{}
+	}
+	if res.Hosts == nil {
+		res.Hosts = []deskMemoryHost{}
+	}
+	u, p, h := st.Count(slug)
+	res.Counts = deskMemoryCounts{Yours: u, Project: p, Machines: h}
+	_, codeOK := config.CodeHome()
+	res.Settings = deskMemorySettings{On: s.MemoryOn(), Auto: s.MemoryAutoOn(), Shared: s.SharesWithCode() && codeOK,
+		SharedAvailable: product.Get().ID == product.KyroDesktop.ID && codeOK, Where: config.MemoryRoot(s)}
+	res.Line = deskWords(res.Line)
+	return res, nil
+}
+
+// deskHost is a machine as the window shows it.
+func deskHost(h memory.Host) deskMemoryHost {
+	out := deskMemoryHost{Key: h.Key, Label: h.Label(), Address: h.Address, CT: h.CT, Via: h.Via, Users: nonNil(h.Users), Aliases: nonNil(h.Aliases),
+		Projects: nonNil(h.Projects), First: h.First.UnixMilli(), Last: h.Last.UnixMilli(), Activity: []deskMemoryActivity{}}
+	for i := len(h.Activity) - 1; i >= 0; i-- { // newest first
+		a := h.Activity[i]
+		out.Activity = append(out.Activity, deskMemoryActivity{At: a.At.UnixMilli(), Project: a.Project, Session: a.Session, Commands: nonNil(a.Commands), OK: a.OK})
+	}
+	return out
+}
+
+// deskMemoryErr says a store's error plainly.
+func deskMemoryErr(err error) error {
+	switch {
+	case errors.Is(err, memory.ErrSecret):
+		return errors.New("this looks like it holds a password, key or token, and memory never keeps those; save how to get in instead (for example: key login as root)")
+	case errors.Is(err, memory.ErrTooLong):
+		return errors.New("a memory note holds one fact in at most 600 characters: split it into notes of their own")
+	case errors.Is(err, memory.ErrFull):
+		return errors.New("memory holds 1,000 notes there, the most it keeps: delete or merge some first")
+	}
+	return err
+}
+
+// nonNil is a list as JSON shows it: [] for none.
+func nonNil(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
 }

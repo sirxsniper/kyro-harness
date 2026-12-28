@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -22,12 +23,39 @@ import (
 func init() { MemoryGuard = memoryGuard }
 
 // memoryGuard refuses text that holds a password, key or token, or the
-// placeholder of one ($KYRO_SECRET_n): memory never keeps those.
+// placeholder of one ($KYRO_SECRET_n): memory never keeps those. A login
+// written as ssh and scp take it, user:password@host (in a note's text,
+// its subject or the machines it names), is one.
 func memoryGuard(text string) error {
-	if reSecretName.MatchString(text) || len(SecretSpans(text)) > 0 {
+	if reSecretName.MatchString(text) || len(SecretSpans(text)) > 0 || loginInText(text) {
 		return errors.New("a password, key or token")
 	}
 	return nil
+}
+
+// reBareLogin is user:password@host with no scheme before it (one with a
+// scheme, https://user:password@host, is a secret SecretSpans finds).
+var reBareLogin = regexp.MustCompile(`(?:^|[\s"'(<\[=,;])([A-Za-z_][A-Za-z0-9._-]*):([^\s@:/"'<>]+)@(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9][A-Za-z0-9.-]*)`)
+
+// notLogin are the words before a colon that make user:x@host an address,
+// not a login (mailto:x@example.com).
+var notLogin = map[string]bool{"mailto": true, "sip": true, "sips": true, "xmpp": true, "im": true, "tel": true, "news": true}
+
+// loginInText reports a user:password@host whose password is written out
+// (not a variable, nor one already hidden). An image pinned by its digest,
+// name:tag@sha256:..., is no login.
+func loginInText(text string) bool {
+	for _, ix := range reBareLogin.FindAllStringSubmatchIndex(text, -1) {
+		user, pw, host := text[ix[2]:ix[3]], text[ix[4]:ix[5]], text[ix[6]:ix[7]]
+		if notLogin[strings.ToLower(user)] || strings.HasPrefix(pw, "$") || pw == "[hidden]" || strings.Trim(pw, "*•x.") == "" {
+			continue
+		}
+		if digest := strings.ToLower(host); (digest == "sha256" || digest == "sha384" || digest == "sha512") && strings.HasPrefix(text[ix[7]:], ":") {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // The memory tool's words for what goes wrong (M1-M5).

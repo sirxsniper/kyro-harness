@@ -45,8 +45,12 @@ type ImportOffer struct {
 	MCPServers   int            `json:"mcpServers"`
 	Plugins      int            `json:"plugins"`
 	Memory       int            `json:"memory"`
-	ExaKey       bool           `json:"exaKey"`
-	Settings     bool           `json:"settings"`
+	// MemoryShared: Kyro Desktop uses Kyro Code's memory itself (sharing
+	// is on and Kyro Code's home is reachable), so its memory is never
+	// copied: Memory still counts Kyro Code's notes folders.
+	MemoryShared bool `json:"memory_shared"`
+	ExaKey       bool `json:"exaKey"`
+	Settings     bool `json:"settings"`
 }
 
 // ImportServer is one of Kyro Code's model servers.
@@ -187,10 +191,15 @@ func Offer(declined bool) (ImportOffer, error) {
 	off.Plugins = count(filepath.Join(from, "plugins"), isDir)
 	off.MCPServers = len(theirs.MCPServers)
 	off.Memory = count(filepath.Join(from, "memory"), isDir)
+	off.MemoryShared = memoryShared(mine, from)
+	memory := off.Memory
+	if off.MemoryShared {
+		memory = 0 // nothing to copy: it is the same memory
+	}
 	off.ExaKey = theirs.ExaKeyName != "" && config.KyroCodeKey(from, theirs.ExaKeyName) != ""
 	off.Settings = theirs.Mode != "" || theirs.Effort != "" || len(theirs.Permissions.Allow)+len(theirs.Permissions.Ask)+len(theirs.Permissions.Deny) > 0 ||
 		theirs.Model.Provider != "" || theirs.Sandbox != "" || theirs.PlanReview || theirs.FormatAfterEdit || theirs.Alerts != ""
-	off.Available = !off.Declined && (len(off.Servers) > 0 || off.Instructions || off.Skills+off.Commands+off.Agents+off.Plugins+off.MCPServers+off.Memory+off.Guides > 0 || off.ExaKey || off.Settings)
+	off.Available = !off.Declined && (len(off.Servers) > 0 || off.Instructions || off.Skills+off.Commands+off.Agents+off.Plugins+off.MCPServers+memory+off.Guides > 0 || off.ExaKey || off.Settings)
 	return off, nil
 }
 
@@ -348,7 +357,11 @@ func Import(choice ImportChoice) (ImportResult, error) {
 	tree(choice.Agents, "agents", "Your agents")
 	tree(choice.Guides, "guides", "Guides")
 	tree(choice.Plugins, "plugins", "Plugins")
-	tree(choice.Memory, "memory", "Memory notes")
+	if choice.Memory && memoryShared(mine, from) {
+		ok("Memory: Kyro Desktop uses Kyro Code's memory, so nothing was copied.")
+	} else {
+		tree(choice.Memory, "memory", "Memory notes")
+	}
 	return res, nil
 }
 
@@ -504,4 +517,14 @@ func copyTree(src, dst string) (copied, kept int, err error) {
 		return nil
 	})
 	return copied, kept, err
+}
+
+// memoryShared reports a Kyro Desktop that keeps its memory in Kyro Code's
+// folder itself (share_with_kyro_code, the installed app): copying it
+// would copy it onto itself.
+func memoryShared(mine *config.Settings, from string) bool {
+	if mine == nil || from == "" {
+		return false
+	}
+	return strings.EqualFold(filepath.Clean(config.MemoryRoot(mine)), filepath.Clean(filepath.Join(from, "memory")))
 }

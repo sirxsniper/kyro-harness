@@ -34,6 +34,12 @@ func (e *Engine) home() string {
 	return h
 }
 
+// otherApp reports whether id (kyro or desktop) is the other Kyro app, whose
+// home OtherHome is.
+func (e *Engine) otherApp(id string) bool {
+	return e.o.OtherHome != "" && (e.o.OtherID == "" || e.o.OtherID == id)
+}
+
 // skillFolders are the folders of skill folders an app keeps, as they are
 // on this computer (root: a trusted project's own, "" for none).
 func (e *Engine) skillFolders(id, root string) []string {
@@ -88,9 +94,13 @@ func (e *Engine) skillFolders(id, root string) []string {
 	case "codex":
 		add(filepath.Join(home, ".codex", "skills"))
 	case "kyro", "desktop":
-		if e.o.OtherHome != "" {
+		if e.otherApp(id) {
 			add(filepath.Join(e.o.OtherHome, "skills"))
-			if entries, err := os.ReadDir(filepath.Join(e.o.OtherHome, "plugins")); err == nil {
+			plugins := filepath.Join(e.o.OtherHome, "plugins")
+			if filepath.Clean(plugins) == filepath.Clean(e.o.UserDir) {
+				break // the plugins folder this app shares and loads already
+			}
+			if entries, err := os.ReadDir(plugins); err == nil {
 				for _, en := range entries {
 					if !strings.HasPrefix(en.Name(), ".") {
 						add(filepath.Join(e.o.OtherHome, "plugins", en.Name(), "skills"))
@@ -252,10 +262,8 @@ func (e *Engine) records(dir string) []Record {
 // skills, or one of its plugins (Claude Code).
 func (e *Engine) resolveHarness(l Link, root string) (Link, string, string, error) {
 	id := l.Harness
-	if id == "kyro" || id == "desktop" {
-		if e.o.OtherHome == "" {
-			return Link{}, "", "", fail("E5", "There is no other Kyro app's folder on this computer to take %s from.", strings.Join(l.Pick, ""))
-		}
+	if (id == "kyro" || id == "desktop") && !e.otherApp(id) {
+		return Link{}, "", "", fail("E5", "There is no other Kyro app's folder on this computer to take %s from.", strings.Join(l.Pick, ""))
 	}
 	want := ""
 	if len(l.Pick) > 0 {
@@ -293,7 +301,7 @@ func (e *Engine) resolveHarness(l Link, root string) (Link, string, string, erro
 func (e *Engine) Local(root string) []Harness {
 	var out []Harness
 	for _, id := range HarnessIDs {
-		if (id == "kyro" || id == "desktop") && e.o.OtherHome == "" {
+		if (id == "kyro" || id == "desktop") && !e.otherApp(id) {
 			continue
 		}
 		h := Harness{ID: id, Title: harnessTitles[id], Folders: e.skillFolders(id, root)}

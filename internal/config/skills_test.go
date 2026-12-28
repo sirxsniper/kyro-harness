@@ -144,3 +144,52 @@ func TestPluginDataDir(t *testing.T) {
 		t.Fatalf("stays inside plugins-data: %s", got)
 	}
 }
+
+// The memory switches another process saved (kyro memory off, kyro memory
+// auto off) are taken alone, at a new conversation, never with the skill
+// settings (loaded again in the middle of one); either way this process's
+// next save keeps what the file has.
+func TestTakeMemorySwitches(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	s, _ := Load()
+	if !s.MemoryOn() || !s.MemoryAutoOn() {
+		t.Fatal("on by default")
+	}
+	other, _ := Load()
+	other.Memory, other.MemoryAuto = "off", "off"
+	other.SkillsDisabled = []string{"foo"}
+	if err := other.Save(); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ := Load()
+	s.TakeSkillSettings(fresh)
+	if !s.MemoryOn() || !s.MemoryAutoOn() || !s.SkillDisabled("foo") {
+		t.Fatalf("taken with the skill settings: %q %q, skills off %v", s.Memory, s.MemoryAuto, s.SkillsDisabled)
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := Load(); again.MemoryOn() || again.MemoryAutoOn() {
+		t.Fatalf("a save after the skill settings wrote the switches back: %q %q", again.Memory, again.MemoryAuto)
+	}
+	other.Memory, other.MemoryAuto = "", "off"
+	if err := other.Save(); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ = Load()
+	s.TakeMemorySettings(fresh)
+	if !s.MemoryOn() || s.MemoryAutoOn() {
+		t.Fatalf("not taken alone: %q %q", s.Memory, s.MemoryAuto)
+	}
+	s.Effort = "low"
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := Load(); !again.MemoryOn() || again.MemoryAutoOn() {
+		t.Fatalf("this process's save wrote them back: %q %q", again.Memory, again.MemoryAuto)
+	}
+	// They are no part of what decides the skills a conversation lists.
+	if strings.Contains(SkillSettingsText(), "memory") {
+		t.Fatalf("in the skills' fingerprint: %s", SkillSettingsText())
+	}
+}

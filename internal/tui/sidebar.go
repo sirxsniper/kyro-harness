@@ -134,7 +134,7 @@ func (m *model) gitChanged() tea.Cmd {
 // readOnlyTools are the tools that never change the project's files: a
 // call of one of them is no reason to look at git again.
 var readOnlyTools = map[string]bool{"read_file": true, "glob": true, "grep_search": true, "repo_map": true, "session_search": true, "web_search": true, "web_fetch": true,
-	"lsp": true, "ask_user": true, "approve_plan": true, "todo_write": true, "save_memory": true, "screenshot": true, "jobs": true, "browser": true}
+	"lsp": true, "ask_user": true, "approve_plan": true, "todo_write": true, "memory": true, "save_memory": true, "screenshot": true, "jobs": true, "browser": true}
 
 // hwLater arms a sample of the machine in after, unless one is on its way.
 func (m *model) hwLater(after time.Duration) tea.Cmd {

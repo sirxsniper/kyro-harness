@@ -390,8 +390,8 @@ func (c *memCLI) switchMemory(on bool) error {
 }
 
 // memSessionsNote is what a switch says of the Kyros already running: each
-// reads memory's switches when it starts.
-const memSessionsNote = "Kyro sessions running now keep the switch they started with until you restart them."
+// takes memory's switches as they are at its next new conversation.
+const memSessionsNote = "Kyro sessions running now take the switch at their next new conversation."
 
 func (c *memCLI) switchAuto(on bool) error {
 	c.s.MemoryAuto = "off"

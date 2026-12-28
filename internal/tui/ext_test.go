@@ -58,18 +58,6 @@ func TestExtViews(t *testing.T) {
 	}
 }
 
-func TestMemoryNoteNamesKyroHome(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("KYRO_HOME", home)
-	got := memoryNote(1)
-	if !strings.Contains(got, tildify(filepath.Join(home, "memory"))) {
-		t.Errorf("memoryNote = %q, want the notes folder under %s", got, home)
-	}
-	if !strings.HasPrefix(got, "1 memory note for") {
-		t.Errorf("memoryNote = %q, want it to start with \"1 memory note for\"", got)
-	}
-}
-
 func TestResumeListSaysOneTurn(t *testing.T) {
 	dir := t.TempDir()
 	l, err := session.New(dir)

@@ -119,6 +119,7 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 			e.rename(b, alt)
 			continue
 		}
+		pin(a, plan)
 		i, err := a.Choose(fmt.Sprintf("A bundle called %s is already installed, from %s.", b.name, shown(b.clashFrom)), "", []string{"Install as " + alt, "Replace " + b.name, "No"})
 		switch {
 		case errors.Is(err, ErrNoOneToAsk):
@@ -163,6 +164,7 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 		if len(fresh) > 1 {
 			title = fmt.Sprintf("Install these %d?", len(fresh))
 		}
+		pin(a, plan)
 		i, err := a.Choose(title, detail, opts)
 		switch {
 		case errors.Is(err, ErrNoOneToAsk):
@@ -713,6 +715,7 @@ func (e *Engine) pick(lay Layout, units []unit, r Request, a Asker, plan *Plan) 
 	if lay.More > 0 {
 		fmt.Fprintf(&detail, "  and %d more, names only\n", lay.More)
 	}
+	pin(a, plan)
 	i, err := a.Choose(title, detail.String(), []string{fmt.Sprintf("All %d", len(units)), "Choose", "No"})
 	switch {
 	case errors.Is(err, ErrNoOneToAsk):
@@ -722,6 +725,7 @@ func (e *Engine) pick(lay Layout, units []unit, r Request, a Asker, plan *Plan) 
 	case i == 0:
 		return units, nil
 	}
+	pin(a, plan)
 	idx, err := a.ChooseMany("Which of "+where+"?", "", rows)
 	switch {
 	case errors.Is(err, ErrNoOneToAsk):

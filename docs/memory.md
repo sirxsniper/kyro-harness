@@ -47,8 +47,9 @@ it): memory is read only when it is needed.
   so (Kyro reads its Host, HostName, User, Port and Include lines only, never a key).
 - **Reminders**, at most one extra step a turn: when you ask Kyro to remember something and nothing was saved, and
   when it worked on a machine no note is about.
-- **Never saved:** a password, key or token (or its `$KYRO_SECRET_n`): save how to get in instead ("key login as
-  root"). A note holds at most 600 characters; each scope at most 1,000 notes.
+- **Never saved:** a password, key or token (or its `$KYRO_SECRET_n`), also as a login such as `root:pw@192.0.2.4`
+  in a note's text or the machines it names: save how to get in instead ("key login as root"). A note holds at most
+  600 characters; each scope at most 1,000 notes.
 - **How to work** ("always use pnpm") is not a memory note: memory is not read in every conversation, so such a rule
   goes in KYRO.md (`~/.kyro/KYRO.md` for every project), and Kyro asks you before it changes that file.
 
@@ -72,6 +73,32 @@ copies in the notes it kept on its own.
 
 - `/memory` in Kyro Code, and Settings › Memory in Kyro Desktop: your notes, this project's, the machines; search,
   add, change, undo, delete; memory and automatic saving on or off.
+
+  ```
+  Memory · 12 yours · 5 this project · 4 machines · search, add, change or delete
+    + Add a memory
+    Search memory…
+    Memory: on                     (enter switches it; saved to your settings)
+    Automatic saving: on
+  YOURS (EVERY PROJECT)
+    host · ct132 charades: The charades page runs in LXC CT 132 …      28 Dec 12:15
+  THIS PROJECT
+    …
+  MACHINES
+    192.0.2.4 CT 132 (root)        last used 28 Dec 12:05 in charades
+  ```
+
+  A note: change it, undo its last change, move it to yours or to this project, move it to KYRO.md (for a rule of how
+  to work, which KYRO.md has read in every conversation), or delete it. Move to KYRO.md shows the whole note first and
+  says who saved it (you, or the model, maybe from something it read), then asks. A project's note goes to the
+  instructions the project uses: its KYRO.md, or in a project with only a CLAUDE.md, CLAUDE.md itself or a new
+  KYRO.md that starts with CLAUDE.md's text (a KYRO.md alone would take CLAUDE.md's place). In a folder that is not
+  trusted no project file is read, so the note stays in memory. A machine: what was done there,
+  a note about it, work there with `/host`, or forget it. Another project's note (from a search) is changed from that
+  project. Nothing is loaded again: memory is in no prompt, so the model finds a change when a message names it or
+  when it searches. `/settings` has the same switches and counts under Memory.
+- `/host` with nothing after it offers the machines memory recorded, newest first (a container by the machine it runs
+  on), and a row to type another one.
 - On the command line:
 
   ```
@@ -92,9 +119,14 @@ copies in the notes it kept on its own.
 ## Turning it off
 
 - `kyro memory off` (the setting `"memory": "off"`): Kyro neither finds nor saves memory; the notes stay.
-  `kyro --no-memory` does the same for one session.
+  `kyro --no-memory` does the same for one session; in it, the switches in `/memory` and `/settings` change nothing
+  and say so (memory is off until that session ends).
 - `kyro memory auto off` (`"memory_auto": "off"`): no machines recorded and no reminders; memory is saved only when
   you ask, and found as before.
 
 Either way the start of the prompt does not change: the first message of a conversation says so instead. A Kyro
-reads these switches when it starts: sessions already running keep theirs until you restart them.
+takes these switches as settings.json has them at each new conversation: a change made with `kyro memory` in another
+terminal or in Kyro Desktop reaches a session already running at its next `/new` (or a reopened conversation), with no
+change to the start of the prompt, also when a skill changes meanwhile; `/reload` takes them at once. A switch turned
+in the session's own `/memory` or `/settings` applies there at once. Kyro Desktop's Share with Kyro Code applies to
+the sessions opened after it: a session keeps the memory it started with until it ends.

@@ -25,10 +25,10 @@ func keepColours(t *testing.T) {
 // Settings comes in sections; the arrows step over the headings.
 func TestSettingsInSections(t *testing.T) {
 	t.Setenv("KYRO_HOME", t.TempDir())
-	m := fullModel(t, 160, 48)
+	m := fullModel(t, 160, 56)
 	m.cmdConfig()
 	v := ansi.Strip(m.View())
-	heads := []string{"MODEL", "BEHAVIOUR", "SCREEN", "CONNECTIONS", "SAFETY"}
+	heads := []string{"MODEL", "BEHAVIOUR", "SCREEN", "CONNECTIONS", "MEMORY", "SAFETY"}
 	at := -1
 	for _, h := range heads {
 		i := strings.Index(v, "  "+h+"\n")
@@ -47,7 +47,8 @@ func TestSettingsInSections(t *testing.T) {
 	if got := strings.Join(order, ", "); got != "Model, Vision model, Subagent model, Subagents at once, Reasoning effort, Context window, "+
 		"Default mode, Thinking, Alerts, Compact when idle, Format after edits, Review plans before approval, Open bench results in the browser, Wait for a silent server, Updates, "+
 		"Screen layout, Theme, Colours, Status line, Pictures in the conversation, Motion, "+
-		"Servers and keys, Web search key (Exa), MCP servers, Skills, Hooks, Plugins, "+
+		"Servers and keys, Web search key (Exa), MCP servers, Skills, Other tools' skill folders, Hooks, Plugins, "+
+		"Memory, Automatic saving, Notes, "+
 		"Permission rules, Trusted folders, Disaster block in Bypass mode, Sandbox" {
 		t.Fatalf("rows: %s", got)
 	}

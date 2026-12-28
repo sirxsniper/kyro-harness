@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/skillimport"
 )
 
 // Plugins on the screen: /plugins lists them and what each adds, and
@@ -128,6 +130,17 @@ func (m *model) pluginsView(w int) string {
 			b.WriteString("\n")
 			continue
 		}
+		if p.Imported() {
+			if from := importedFrom(p); from != "" {
+				row("imported", "from "+truncate(drawableLine(from), max(w-17, 20)))
+			}
+			switch programsWord(p) {
+			case "programs off":
+				row("programs", sWarn.Render("off")+sDim.Render(": its hooks and MCP servers do not run · /settings → Plugins, p turns them on"))
+			case "programs on":
+				row("programs", sOK.Render("on")+sDim.Render(": its hooks and MCP servers run · /settings → Plugins, p turns them off"))
+			}
+		}
 		var names []string
 		for _, sk := range p.Skills {
 			names = append(names, drawableLine(sk.Name)+used(p, skillFrom[strings.ToLower(sk.Name)]))
@@ -187,7 +200,7 @@ func (m *model) pluginsView(w int) string {
 	if len(list) == 0 {
 		b.WriteString(sDim.Render("No plugins yet.") + "\n\n")
 	}
-	b.WriteString(sDim.Render(wrap("kyro plugin add <git URL or folder> installs one (--project for this project) and kyro plugin help lists the rest. /settings → Plugins turns one on or off after /reload or the next start. Yours live in "+tildify(config.PluginsDir())+", the project's in .kyro/plugins.", w)))
+	b.WriteString(sDim.Render(wrap("/skills add <link> installs skills and plugins from a link (GitHub, Claude Code plugins and marketplaces, pi, DeepSeek Harness); kyro plugin add <git URL or folder> installs a Kyro plugin (--project for this project) and kyro plugin help lists the rest. /settings → Plugins turns one on or off, and p an import's programs, after /reload or the next start. Yours live in "+tildify(config.PluginsDir())+", the project's in .kyro/plugins.", w)))
 	return b.String()
 }
 
@@ -235,17 +248,49 @@ func sourceLabel(source string) string {
 	return source
 }
 
-// configPlugins turns plugins on or off; the change applies from the next
+// programsWord says whether an import's hooks and MCP servers may run.
+func programsWord(p ext.Plugin) string {
+	switch {
+	case !p.RunsPrograms():
+		return ""
+	case !p.Imported():
+		return "runs programs"
+	case p.ProgramsOff:
+		return "programs off"
+	}
+	return "programs on"
+}
+
+// importedFrom is where an import came from, for /plugins.
+func importedFrom(p ext.Plugin) string {
+	from := firstNonEmpty(p.Import.Link, p.Import.Source)
+	if from == "" {
+		return ""
+	}
+	if c := p.Import.Commit; len(c) >= 7 && !strings.ContainsAny(c, ":-") {
+		from += " (" + c[:7] + ")"
+	}
+	return from
+}
+
+// configPlugins turns plugins on or off, and an import's programs (its
+// hooks and MCP servers) with p; a change applies at /reload or the next
 // start.
 func (m *model) configPlugins() tea.Cmd {
 	s := m.o.Settings
 	list := m.pluginList()
 	if len(list) == 0 {
-		return m.say("No plugins yet. Install one with kyro plugin add <git URL or folder>.", "info")
+		return m.say("No plugins yet. Install skills and plugins with /skills add <link>, or kyro plugin add <git URL or folder>.", "info")
 	}
 	var items []pickItem
 	for _, p := range list {
 		detail := map[bool]string{true: "off", false: "on"}[s.PluginDisabled(p.Name)] + " · " + p.Scope + " · " + pluginAdds(p)
+		if w := programsWord(p); w != "" && p.Imported() {
+			detail += " · " + w
+		}
+		if p.Imported() {
+			detail += " · imported"
+		}
 		switch {
 		case p.Problem != "":
 			detail = "not loaded: " + p.Problem
@@ -258,6 +303,14 @@ func (m *model) configPlugins() tea.Cmd {
 	if m.pick != nil {
 		sel = m.pick.sel
 	}
+	at := func(it pickItem) int {
+		for i, x := range items {
+			if x.Label == it.Label {
+				return i
+			}
+		}
+		return 0
+	}
 	m.pick = &picker{title: "Plugins · enter turns one on or off; /reload applies it", items: items, sel: min(sel, len(items)-1), onPick: func(it pickItem) tea.Cmd {
 		p := it.Value.(ext.Plugin)
 		if p.Problem != "" {
@@ -265,16 +318,56 @@ func (m *model) configPlugins() tea.Cmd {
 		}
 		on := s.PluginDisabled(p.Name)
 		s.SetPluginEnabled(p.Name, on)
-		at := 0
-		for i, x := range items {
-			if x.Label == it.Label {
-				at = i
-			}
-		}
 		save := m.save()
-		m.pick = &picker{sel: at}
+		m.pick = &picker{sel: at(it)}
 		reopen := m.configPlugins()
-		return tea.Batch(save, m.say(fmt.Sprintf("Plugin %s turned %s; /reload applies it now.", p.Name, onOff(on)), "ok"), reopen)
+		line := fmt.Sprintf("Plugin %s turned %s; /reload applies it now.", p.Name, onOff(on))
+		if !on && p.RunsPrograms() && !p.ProgramsOff {
+			line += " Its hooks and servers stop at /reload."
+		}
+		return tea.Batch(save, m.say(line, "ok"), reopen)
 	}}
+	m.pick.keys = []pickKey{{key: "p", label: "programs on or off", do: func(it pickItem) tea.Cmd {
+		p := it.Value.(ext.Plugin)
+		return m.pluginPrograms(p, at(it))
+	}}}
+	m.pick.note = "p turns an import's programs (its hooks and MCP servers) on or off: they start or stop at /reload."
 	return nil
+}
+
+// pluginPrograms turns an import's hooks and MCP servers on (after the
+// question that shows them) or off: they start or stop at /reload.
+func (m *model) pluginPrograms(p ext.Plugin, at int) tea.Cmd {
+	e := m.o.Importer
+	reopen := func(m *model) tea.Cmd {
+		m.pick = &picker{sel: at}
+		return m.configPlugins()
+	}
+	switch {
+	case !p.Imported():
+		return tea.Sequence(m.say("The plugin "+p.Name+" is not an import: its programs run while it is on (enter turns it off).", "info"), reopen(m))
+	case !p.RunsPrograms():
+		return tea.Sequence(m.say(p.Name+" has no hooks or MCP servers: it adds instructions only.", "info"), reopen(m))
+	case e == nil:
+		return m.say("This is not available here: kyro skill programs on "+p.Bundle()+" in a terminal does it.", "warn")
+	}
+	on := p.ProgramsOff
+	if s := m.o.Settings; s != nil {
+		on = !s.ProgramsOn(p.Bundle())
+	}
+	b := m.bridge
+	name := p.Bundle()
+	return func() tea.Msg {
+		err := e.SetPrograms(name, on, &tuiAsker{b: b, header: "Programs"})
+		return funcMsg(func(m *model) tea.Cmd {
+			switch {
+			case errors.Is(err, skillimport.ErrDeclined):
+				return tea.Sequence(m.say("Nothing changed: "+name+"'s programs stay off.", "info"), reopen(m))
+			case err != nil:
+				return m.say(err.Error(), "error")
+			}
+			line := name + "'s hooks and MCP servers are " + onOff(on) + ": they " + map[bool]string{true: "start", false: "stop"}[on] + " at /reload or the next start."
+			return tea.Sequence(m.say(line, "ok"), reopen(m))
+		})
+	}
 }

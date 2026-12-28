@@ -117,9 +117,9 @@ func TestMemoryCLISwitches(t *testing.T) {
 		if s.MemoryOn() != step.on || s.MemoryAutoOn() != step.auto {
 			t.Fatalf("%v: memory %v, auto %v", step.args, s.MemoryOn(), s.MemoryAutoOn())
 		}
-		// A running Kyro reads the switches when it starts: the words say
-		// so, and never that it takes them at its next conversation.
-		if o := out.String(); !strings.Contains(o, "keep the switch they started with until you restart them") || strings.Contains(o, "next conversation") {
+		// A running Kyro takes the switches at its next new conversation:
+		// the words say so, and never that it must be restarted.
+		if o := out.String(); !strings.Contains(o, "take the switch at their next new conversation") || strings.Contains(o, "restart") {
 			t.Fatalf("%v: %s", step.args, o)
 		}
 	}
