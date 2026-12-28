@@ -59,8 +59,11 @@ type Options struct {
 	// with (Kyro Desktop's own, when it imports into Kyro Code's folder).
 	Others []string
 	// OtherHome is the other Kyro app's home folder, for kyro: and
-	// desktop: names ("" for none).
-	OtherHome string
+	// desktop: names ("" for none), and OtherID which of the two it is
+	// ("kyro" for Kyro Code's, "desktop" for Kyro Desktop's): only that
+	// one is listed and named, never this app itself under the other's
+	// name. "" takes OtherHome for either.
+	OtherHome, OtherID string
 	// Now is the clock records are stamped with (nil: time.Now).
 	Now func() time.Time
 }
