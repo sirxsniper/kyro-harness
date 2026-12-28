@@ -41,7 +41,7 @@ func TestMemoryToolActions(t *testing.T) {
 	env := memEnv(t)
 	m := MemoryTool{}
 	r := run(t, env, m, map[string]any{"action": "save", "kind": "host", "subject": "ct132 charades", "text": "The charades page runs in LXC CT 132 (192.0.2.50) on Proxmox 192.0.2.4.", "hosts": []any{"192.0.2.4", "CT 132", "charades"}})
-	if r.IsError || !strings.HasPrefix(r.Content, "Saved u-") || !strings.Contains(r.Content, "(yours (every project))") || r.Display != "saved · "+firstLine("The charades page runs in LXC CT 132 (192.0.2.50) on Proxmox 192.0.2.4.", 70) {
+	if r.IsError || !strings.HasPrefix(r.Content, "Saved u-") || !strings.Contains(r.Content, "(yours, every project)") || r.Display != "saved · "+firstLine("The charades page runs in LXC CT 132 (192.0.2.50) on Proxmox 192.0.2.4.", 70) {
 		t.Fatalf("save: %+v", r)
 	}
 	uid := reRef(r.Content)

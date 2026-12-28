@@ -145,7 +145,7 @@ func memList(args map[string]any, key string) []string {
 // scopeName is a scope as the user reads it.
 func scopeName(s memory.Scope) string {
 	if s == memory.User {
-		return "yours (every project)"
+		return "yours"
 	}
 	return "this project"
 }
@@ -237,7 +237,11 @@ func memSave(env *Env, args map[string]any) Result {
 		}
 		return Result{Content: out, Display: "updated · " + firstLine(text, 70)}
 	}
-	out = fmt.Sprintf("Saved %s (%s).", ref, scopeName(res.Note.Scope))
+	where := "this project's"
+	if res.Note.Scope == memory.User {
+		where = "yours, every project"
+	}
+	out = fmt.Sprintf("Saved %s (%s).", ref, where)
 	if res.Similar != nil {
 		out += fmt.Sprintf(" Similar note %s: «%s». If it is now out of date, update or forget it.", memory.Ref(*res.Similar, env.MemProject), res.Similar.Text)
 	}
