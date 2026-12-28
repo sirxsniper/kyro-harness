@@ -137,6 +137,9 @@ func (e *APIError) Error() string {
 	if line := e.signInLine(); line != "" {
 		return line
 	}
+	if code, _, msg := e.parts(); strings.HasPrefix(code, "cloud_") && msg != "" {
+		return msg // Kyro Cloud's own words, plain and starting "Kyro Cloud"
+	}
 	if e.Quota() {
 		return e.Message() // a weekly limit is news, not a failure
 	}
@@ -338,6 +341,12 @@ func parseModel(d map[string]any) ModelInfo {
 	m := ModelInfo{}
 	m.ID, _ = d["id"].(string)
 	m.OwnedBy, _ = d["owned_by"].(string)
+	m.Mode, _ = d["mode"].(string)
+	if caps, ok := d["capabilities"].(map[string]any); ok {
+		if cc, ok := caps["completion_chat"].(bool); ok && !cc {
+			m.noChat = true
+		}
+	}
 	num := func(v any) int {
 		switch x := v.(type) {
 		case float64:

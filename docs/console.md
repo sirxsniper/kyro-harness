@@ -93,3 +93,7 @@ When the console's engine is down, Kyro says `The Kyro engine is down; trying ag
 ## Connecting to the console
 
 Pick **Kyro** when Kyro asks which server to connect (at the first start, in `kyro setup`, or `/settings` → Servers and keys → Add a server). Kyro offers its console's address, `https://kyro.skynest.uk/v1`: press enter to keep it, or give your own console's address as its Connect page shows it. On the screen the address is in the field, where the arrows, Home, End and Backspace change it in place; `kyro setup` shows it in brackets and keeps it when you type nothing. Then give the API key from the console's Connect page, or set `KYRO_API_KEY`.
+
+## Kyro Cloud
+
+Signed in with your Kyro account, your console may give you Kyro Cloud: Sparky under its own heading in `/model`, and the tools `make_picture`, `retouch_picture` and `make_song` with any model. The console holds its key and answers only a device signed in with a Kyro account, never an API key. Its owner switches it off for everyone or for one member; a conversation running then keeps its tools listed, and each call says why in one line. See [kyro-cloud.md](kyro-cloud.md).

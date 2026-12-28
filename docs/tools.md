@@ -40,6 +40,16 @@ Every tool's parameters go as an object schema, `"type": "object"`, with `proper
 - `session_search` finds lines with all the query's words in earlier sessions: what was said, the commands run
   (`$ ssh …`) and host mode's machines (`host: …`). `scope: all` searches every project's newest 200 sessions.
 
+## Kyro Cloud's tools
+
+| Tool | What it does |
+| --- | --- |
+| `make_picture` | Makes a picture with Kyro Cloud, or changes 1 to 3 of yours; saved to `~/.kyro/media/<project>/` or `save_as`. |
+| `retouch_picture` | Removes a picture's background, upscales it, restores faces, or animates a face (a GIF and a WebP). |
+| `make_song` | Makes a song, with your lyrics or its own; `song_id` fetches one still being made. |
+
+They are listed only while Kyro Cloud is on for your account, as a conversation starts, and never for subagents. Their results give the model the saved file's path, never the picture. See [kyro-cloud.md](kyro-cloud.md).
+
 ## Reasoning level
 
 No level is sent unless you pick one, with `/effort`, `--effort` or `/settings`: the engine's default for each model applies, shown as `default (<level>)` where the model list gives it. A level you pick is sent as it is, never raised, lowered or renamed.

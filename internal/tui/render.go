@@ -451,6 +451,7 @@ var toolLabel = map[string]string{
 	"web_search": "Web", "web_fetch": "Fetch", "screenshot": "Screenshot", "browser": "Browser",
 	"verify": "Checks", "try_checks": "Try", "save_memory": "Memory", "agent": "Agent", "lsp": "Code", "skill": "Skill", "jobs": "Jobs",
 	"session_search": "Recall", "codemode": "Script",
+	"make_picture": "Picture", "retouch_picture": "Retouch", "make_song": "Song", // Kyro Cloud's
 }
 
 func label(tool string) string {
@@ -494,6 +495,10 @@ func toolLook(tool string) (string, lipgloss.TerminalColor) {
 		return "⊙", cLight
 	case "skill":
 		return "✧", cLight
+	case "make_picture", "retouch_picture":
+		return "▣", cPurple
+	case "make_song":
+		return "♪", cPurple
 	}
 	return "◆", cCyan // MCP and other tools
 }

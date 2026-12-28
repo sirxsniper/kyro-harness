@@ -201,5 +201,5 @@ func (m *model) deskWatch() tea.Cmd {
 	m.rcState(true)
 	// The header's machine and the git state, as the terminal's full
 	// screen has them: sampled while the window shows the session.
-	return tea.Batch(m.rcTickOn(), m.rcModelsRefresh(), m.hwLater(0), m.gitNow())
+	return tea.Batch(m.rcTickOn(), m.rcModelsRefresh(), m.hwLater(0), m.gitNow(), m.cloudRefresh(false))
 }

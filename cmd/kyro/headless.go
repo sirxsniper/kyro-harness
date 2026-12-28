@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
@@ -27,6 +28,7 @@ type headlessUI struct {
 	// refusal says why the model declined to answer (one line); the text
 	// that reply streamed is not kept.
 	refusal string
+	media   []map[string]any // the files the run's calls made (Kyro Cloud's)
 }
 
 type toolRecord struct {
@@ -60,6 +62,14 @@ func (h *headlessUI) Event(e agent.Event) {
 		// the summary names is named once.
 		result := agent.AfterPath(e.Tool, e.Summary, e.Display)
 		h.tools = append(h.tools, toolRecord{Tool: e.Tool, Summary: e.Summary, Result: result, Error: e.IsError})
+		if e.Sub == "" {
+			// A file a call made is said on stderr in every output, and
+			// listed in the JSON's media.
+			for _, m := range e.Media {
+				fmt.Fprintln(os.Stderr, savedLine(m))
+				h.media = append(h.media, mediaJSON(m))
+			}
+		}
 		if h.quiet {
 			return
 		}
@@ -182,6 +192,9 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		if pics := picturesJSON(a.State()); len(pics) > 0 {
 			out["pictures"] = pics
 		}
+		if len(ui.media) > 0 {
+			out["media"] = ui.media
+		}
 		ans.into(out)
 		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
@@ -225,6 +238,41 @@ func runHeadless(cfg agent.Config, prompt string, resumed []provider.Message, as
 		fmt.Fprintln(os.Stderr, "  · Not verified: the reply says why")
 	}
 	return ended
+}
+
+// savedLine is a file a call made, as a run without the screen says it on
+// stderr: "  · saved <path> · 1024×1024 · 2.1 MB", a song's length in
+// place of the sides.
+func savedLine(m tools.Media) string {
+	line := "  · saved " + m.Path
+	switch {
+	case m.Kind == "audio":
+		line += " · " + cloud.Length(m.Seconds)
+	case m.Width > 0:
+		line += fmt.Sprintf(" · %d×%d", m.Width, m.Height)
+	}
+	if m.Bytes > 0 {
+		line += " · " + cloud.Size(m.Bytes)
+	}
+	return line
+}
+
+// mediaJSON is a file a call made, as the JSON output lists it.
+func mediaJSON(m tools.Media) map[string]any {
+	j := map[string]any{"kind": m.Kind, "path": m.Path, "mime": m.MIME, "bytes": m.Bytes}
+	if m.Width > 0 {
+		j["width"], j["height"] = m.Width, m.Height
+	}
+	if m.Seconds > 0 {
+		j["seconds"] = m.Seconds
+	}
+	if m.Title != "" {
+		j["title"] = m.Title
+	}
+	if len(m.Also) > 0 {
+		j["also"] = m.Also
+	}
+	return j
 }
 
 // stoppedJSON is what a run left running and Kyro stopped at its end, for

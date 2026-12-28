@@ -173,6 +173,13 @@ func Summarise(name string, args map[string]any) string {
 		return g("name")
 	case "codemode":
 		return codemodeSummary(g("code"))
+	case "make_picture", "make_song": // Kyro Cloud's: what it makes, in the words asked
+		if g("prompt") == "" && g("song_id") != "" {
+			return "song " + g("song_id")
+		}
+		return "“" + firstLine(g("prompt"), 70) + "”"
+	case "retouch_picture":
+		return strings.TrimSpace(strings.ReplaceAll(g("action"), "_", " ") + " " + g("image"))
 	}
 	b, _ := json.Marshal(args)
 	return firstLine(string(b), 80)

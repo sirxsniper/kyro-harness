@@ -487,6 +487,22 @@ type ModelInfo struct {
 	// gave it (nil: not given). See parallel.go.
 	Parallel *Parallel
 	Live     *Live
+	// Mode is the row's mode where it gives one: a server that makes
+	// pictures or songs too (Kyro Cloud's) lists those models with
+	// "image_generation", "image_edit" or "audio_generation".
+	Mode string
+	// noChat: the row's capabilities say completion_chat is false.
+	noChat bool
+}
+
+// Chat reports a model that answers chat requests: not a row of pictures or
+// songs, nor one whose capabilities say it does not chat.
+func (m ModelInfo) Chat() bool {
+	switch m.Mode {
+	case "image_generation", "image_edit", "audio_generation":
+		return false
+	}
+	return !m.noChat
 }
 
 // Shown is the model's name to show: its own, else its id.

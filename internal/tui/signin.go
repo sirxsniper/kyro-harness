@@ -165,7 +165,7 @@ func (m *model) signOut(server string) tea.Cmd {
 			if err != nil {
 				return tea.Sequence(m.say("Signed out of "+server+" on this computer; the console could not be told ("+err.Error()+"). Sign the device out on the console too.", "warn"), end)
 			}
-			return tea.Sequence(m.say("Signed out of "+server+". Sign in again, or use an API key, under /settings → Servers and keys.", "ok"), end)
+			return tea.Sequence(m.say("Signed out of "+server+". Sign in again, or use an API key, under /settings → Servers and keys.", "ok"), end, m.cloudRefresh(false))
 		})
 	}
 }
@@ -387,7 +387,8 @@ func (m *model) signedIn(held *signin.Session, p provider.Preset, base, server s
 				if old, ok := m.o.Settings.Provider(n); ok && old.KeyName != "" {
 					config.DeleteKey(old.KeyName) // the sign-in replaces the key the name had
 				}
-				return tea.Batch(m.say(line+" on "+n+". The sign-in is kept in "+signin.Path(n)+config.OnlyYou(signin.Path(n))+".", "ok"), m.saveServer(base, "", n, models, p.ID, kind, ""))
+				return tea.Batch(m.say(line+" on "+n+". The sign-in is kept in "+signin.Path(n)+config.OnlyYou(signin.Path(n))+".", "ok"), m.saveServer(base, "", n, models, p.ID, kind, ""),
+					m.cloudRefresh(true)) // Kyro Cloud, with this sign-in
 			}, onCancel: func() tea.Cmd { return discardSignIn(held) }}
 			return nil
 		})
@@ -418,15 +419,16 @@ func (m *model) keepSignIn(held *signin.Session, server, line string, list []pro
 		p.KeyName, p.KeyEnv = "", ""
 		s.UpsertProvider(p)
 	}
+	asked := m.cloudRefresh(true) // Kyro Cloud, with this sign-in
 	if !m.a.HasModel() {
 		if !config.UsableModel(s) {
-			return tea.Batch(m.save(), m.say(said, "ok"), m.signedInModel(server, list))
+			return tea.Batch(m.save(), m.say(said, "ok"), m.signedInModel(server, list), asked)
 		}
 		if s.Model.Provider == server {
-			return tea.Batch(m.save(), m.say(said, "ok"), m.savedModel(server, list))
+			return tea.Batch(m.save(), m.say(said, "ok"), m.savedModel(server, list), asked)
 		}
 	}
-	return tea.Batch(m.save(), m.say(said, "ok"), m.reconnect(server))
+	return tea.Batch(m.save(), m.say(said, "ok"), m.reconnect(server), asked)
 }
 
 // savedModel connects the model the settings keep for server, with its row
