@@ -53,6 +53,7 @@ owns these files; during the frontend phase they are read-only (PLAN.md).
 | `openExternal(url)` | http, https, mailto only, in the default browser |
 | `openPath({path, how, line?, root?})` | `default` (its app; a program or script is never run: it is shown in Explorer instead), `editor` (the user's editor at `line`: prefs.editor with `{file}` and `{line}`, else VS Code, Cursor, Zed, Notepad++, found on PATH or where they install, else the default app; a folder opens in the editor too), `reveal` (Explorer with it selected). A relative path is taken from `root` |
 | `pickFolder(req)`, `pickFiles(req)`, `pickSave(req)` | The system's dialogs; `""` / `[]` when cancelled |
+| `saveBlob({blob, name}): string` | Save a copy… of a file of the session (a picture or a song Kyro Cloud made): the system's save dialog opens with `name`, and the file is copied there **from the blob cache only**, by its SHA-256 (`blob`, 64 lower-case hex; the window never names a file to copy), through a file beside the target then renamed. Returns where, `""` when cancelled; "That file is no longer in Kyro Desktop's cache." when the cache has no such file |
 | `clipboardWrite(text)` | Text to the clipboard (pictures go through the WebView's own clipboard API) |
 | `editText(text): string` | Opens the text in the user's editor ($VISUAL or $EDITOR as the terminal's, VS Code and Cursor with `--wait`; else Notepad) and resolves with it as saved when the editor closes: "Write in your editor" (`Ctrl G`). The call waits that long: show it as waiting |
 | `update(check): UpdateInfo`, `installUpdate()` | Kyro Desktop's own updates (GitHub releases tagged `desktop-v*`, a minute after start and every 2 h, as `prefs.updates` says): `state` idle, checking, downloading (`progress` 0-1, `kd:update` as it goes), ready, failed (`error`), off (development, isolated or portable builds). `installUpdate` downloads when not done yet, checks the size and the release's SHA-256, ends every session as `/exit`, runs the per-user installer silently and starts the app again |
@@ -124,7 +125,7 @@ sign in to the Kyro console (device code), choose a model, the first mode.
 | `renameConversation(path, title)` | As `/name` (a name record in its log; a conversation open in a session is named by that session) |
 | `deleteConversation(path)` | As `/resume`'s delete; refused while it is open in a session (here, in another Kyro Desktop, or anything holding its lock) |
 | `searchConversations(folder, query)` | As `/resume`'s search (every word, in its title or anything said); `match` is the line found |
-| `conversationTurns(path): ConversationTurn[]` | A saved conversation's exchanges, oldest first (the last 400 at most), as a reopened session's history reads them: {index (its place among the user's messages, as `/rewind` lists them; -1 where earlier turns were compacted), user (at most 4,000 bytes), replies (Kyro's words without its thinking, at most 6 of 1,200 bytes), tools, summary}. The sessions view's timeline of a conversation not open in a session; rewinding or forking it opens it (`openSession`) and runs `/rewind` or `/fork` there |
+| `conversationTurns(path): ConversationTurn[]` | A saved conversation's exchanges, oldest first (the last 400 at most), as a reopened session's history reads them: {index (its place among the user's messages, as `/rewind` lists them; -1 where earlier turns were compacted), user (at most 4,000 bytes), replies (Kyro's words without its thinking, at most 6 of 1,200 bytes), tools, summary, media[{kind picture/song, path, name, title, seconds}]: the files its calls made, from the log's media events; those of calls no longer in the messages are the first turn's}. The sessions view's timeline of a conversation not open in a session (media as lines with Open and Show in folder); rewinding or forking it opens it (`openSession`) and runs `/rewind` or `/fork` there |
 
 Event: `kd:projects` (no payload): read `projects()` again. `projects()`
 never waits on a log: a project's newest conversations not read yet come
@@ -234,11 +235,11 @@ Fields per kind (TS: `ItemFields` in `protocol.ts`; the engine's makers in
 | Kind | Fields | Shown as |
 |---|---|---|
 | `welcome` | mode | The empty session's welcome (after `/new`) |
-| `history` | turns[{user, replies[], tools}], earlier | A reopened conversation in brief |
+| `history` | turns[{user, replies[], tools, media[HistoryMedia]}], earlier, earlier_media[HistoryMedia] | A reopened conversation in brief; what its calls made (Kyro Cloud) under each turn, and what calls a compaction took or turns past the 50 shown made first, as "Earlier in this conversation" (below) |
 | `user_message` | text, from (terminal/remote), note ("· Kyro reads it at its next step", "· after this turn"), shell, private (`!!`), command_id, attachments[], pastes[] | The user's message |
 | `assistant_message` | text (streamed), done, refusal, draft | A reply; a refusal replaces its text with one line; a draft (Kyro asked about the proof as it would have ended the turn, and the reply after it says it all again) folds to one line |
 | `reasoning` | text (streamed), done, took_ms | Thinking: folded per `prefs.thinking` ("Thought for 12s") |
-| `tool_call` | name, label, icon, family (command/read/edit/write/search/web/agent/mcp/other), status (writing → running → done/attention/denied/stopped/error), size (writing: characters so far), summary, model_summary, input, auto (a check Kyro ran), flags (delete, leave, stop, system, discard, secrets, disaster: in every mode), unasked (ran in Bypass where Auto would ask), sub, started_at, progress (last 2 lines), display, result (text or blob), result_format (markdown for agents), diff, diff_format (numbered: each line its number, then + - or space), added, removed, diff_more, path, link (a screenshot's file), images[blob], duration_ms, exit_code, reason | A tool row: icon, label, summary, figures, flags; folds open to its output, diff and pictures |
+| `tool_call` | name, label, icon, family (command/read/edit/write/search/web/agent/mcp/media/other), status (writing → running → done/attention/denied/stopped/error), size (writing: characters so far), summary, model_summary, input, auto (a check Kyro ran), flags (delete, leave, stop, system, discard, secrets, disaster: in every mode), unasked (ran in Bypass where Auto would ask), sub, started_at, progress (last 2 lines), display, result (text or blob), result_format (markdown for agents), diff, diff_format (numbered: each line its number, then + - or space), added, removed, diff_more, path, link (a screenshot's file), images[blob], moving[blob or null] (per images item: the animation a still stands for), audio[AudioClipRef], saved[path] (the files a media call made), duration_ms, exit_code, reason | A tool row: icon, label, summary, figures, flags; folds open to its output, diff and pictures. Family `media` (Kyro Cloud's make_picture, retouch_picture, make_song): its pictures open in the viewer with Open, Save a copy… and Show in folder under them (an animation shows its still with "▶ moving" and plays in the viewer); its songs play in a song card (below) |
 | `notice` | text, level (info/warn/error/ok/limit), tag (queued, stopped, taken_back, carry_on, weekly_limit, hook, bypass, mode, no_model, secrets, goal, background), sub, hint, code, action, item (the work item it is about), event | A line from Kyro |
 | `guide` | label, guide, note, sub | "✦ guidance · …" |
 | `command_output` | text (text or blob) | What a command printed (/help, /context, /jobs …) |
@@ -255,6 +256,28 @@ Fields per kind (TS: `ItemFields` in `protocol.ts`; the engine's makers in
 
 A text field longer than 256 KB comes as a blob (`{blob, name, preview,
 lines}`): show `preview`, load the rest from `/kd/blob/<sha>` on demand.
+
+What a Kyro Cloud call made (family `media`):
+
+- `images[]` are its pictures: one of at most 8 MiB with its bytes (a
+  remote page shows it too), a larger one file-backed; an animation's
+  item is its still (a PNG of the GIF's first frame), with `moving[i]`
+  the GIF (file-backed), so nothing repaints for ever in the
+  conversation. `moving` is there only when one is moving (`null` for a
+  still picture).
+- `audio[]` are its songs, `AudioClipRef` {clip (blob, file-backed), mime
+  (audio/mpeg, audio/wav), title, duration_ms, style (comma-separated
+  tags), lyrics (text or blob), path}: play `/kd/blob/<clip.blob>?type=<mime>`
+  in an `<audio>` (the page's rules allow same-origin sound only, never
+  data: or blob:).
+- `saved[]` are the files it made, in order (pictures, then songs).
+- `HistoryMedia` (history turns and earlier_media): {kind picture/song,
+  picture (the still for an animation), moving (its GIF), clip, name,
+  path, title, mime, duration_ms, width, height, style, lyrics, missing
+  (the file is gone or of another size than when made: "The song file is
+  no longer at <path>."), not_loaded (past the newest 200: named only)}.
+  No file is read to build it: each blob is the file by the SHA-256 the
+  log recorded, which the core copies into the cache checking the hash.
 
 ### 5.4 Prompts and how to answer them
 
@@ -343,8 +366,17 @@ added, removed, binary}] (every file this conversation changed, newest
 first) · `pictures` [{path, sha, turn, tool, note, at, and for a picture of
 the work: number (#N as the model is told it), place, size, reviewed,
 no_proof, review {seen, wrong, missing}: what the model wrote of it, one
-line each as written, once it reviewed it}] (`/kd/blob/<sha>`;
-"sha", not "blob", as a field named blob is a file reference) · `goal`
+line each as written, once it reviewed it; for a picture Kyro Cloud made:
+kind "made", name, moving (an animation's GIF: the viewer plays it), no
+number (never proof of the work), turn 0 for one of a reopened
+conversation}] (`/kd/blob/<sha>`; "sha", not "blob", as a field named blob
+is a file reference) · `cloud` {state on/off/off_all/signed_out/key_console/
+not_set_up/unreachable/no_console, console, line, chat[], pictures, songs,
+folder, licence} (Kyro Cloud for this account as the console last said:
+asked again at the start, after a sign-in or out, on `/reload` and after a
+Kyro Cloud call failed; Settings › Models' Kyro Cloud card, hidden for
+no_console; the model picker's "Kyro Cloud" group comes with the model
+control's options, a group like any server's) · `goal`
 {text, status, turns, auto, why, criteria[{text, proves, last pass/fail,
 met, when}]} · `title` {state idle/working/needs_you/done, phase} (the
 window title and the taskbar; done: a turn ended while the window did not
@@ -375,7 +407,16 @@ may also show an in-app toast.
 ## 8. Files and blobs
 
 - `/kd/blob/<sha256>` serves a file an item names (`?type=` may give an
-  image or text type). Pictures: `<img src>`; long texts: fetch on demand.
+  image or text type, or exactly `audio/mpeg` or `audio/wav`: an MP3
+  without its ID3 tag reads as octet-stream otherwise). Pictures:
+  `<img src>`; long texts: fetch on demand; songs: `<audio src>` (Range
+  requests are answered: the player seeks).
+- A blob of a made song, animation or larger picture, and every file of a
+  reopened conversation's history, is **local-only** (`remote.FileBlob`,
+  `Blob.Local`): the core copies it from its file into the cache, hashing
+  as it copies (kept only when the hash is the one named), it is never
+  held whole in memory and never uploaded to the Kyro console; a remote
+  page shows such a reference as a missing file (and plays no songs).
 - Attachments: `attach(paths)` / `attachData(...)` give `AttachFile`s;
   `send_message.attachments` takes their `ref`s and `command`'s `files`
   maps each `ref.blob` to its `path`.
@@ -406,6 +447,9 @@ messages in a mock session:
 |---|---|
 | anything | A turn: reasoning streamed, a read, an edit with its diff, a streamed reply, the turn's end |
 | `gallery` | One item of every kind |
+| `cloud` | Kyro Cloud: a done make_picture, an animation (its still with `moving`), a done make_song, one being made (its progress), one refused (Kyro Cloud off); the made pictures in `desktop.pictures`; desktop.cloud on with Sparky under "Kyro Cloud" in the picker |
+| `cloud history` | A reopened conversation's history with what its calls made: earlier_media, a picture, a song, a song whose file is gone |
+| `cloud state <state>` | desktop.cloud in that state (on, off, off_all, signed_out, key_console, not_set_up, unreachable, no_console), for the Settings card |
 | `permission`, `question`, `picker`, `field` | That prompt |
 | `/settings` (run_command) | The Settings picker |
 
@@ -413,6 +457,12 @@ Scenarios live in `mock/scenarios/`: each frontend area has its own file
 (`shell.ts`, `composer.ts`, `panel.ts`, `settings.ts`, `palette.ts`) and adds
 its scenarios to its list; `scenarios/index.ts` already includes every list.
 `speed: 0` runs a scenario without delays (unit tests).
+
+The cloud scenario's files are fixed SHA-256s (`cloudShas`): the mock
+has no `/kd/blob/` route (viewing it by hand shows broken thumbnails, which
+is accepted; no production code serves mock files), and
+`mock-cloud.spec.ts` serves them with Playwright's `page.route`.
+`saveBlob` answers `C:\Users\you\Music\<name>`.
 
 Every `desktop.*` command answers with data shaped as the core's
 (`scenarios/commands.ts`: changes, pictures, copy, settings, setting,

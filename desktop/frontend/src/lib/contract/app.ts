@@ -142,6 +142,12 @@ export interface PickRequest {
   multiple?: boolean;
 }
 
+/** A file of the session to save a copy of (saveBlob): its SHA-256 in the blob cache and the name the dialog suggests. */
+export interface SaveBlobRequest {
+  blob: string;
+  name: string;
+}
+
 export interface FileFilter {
   name: string;
   pattern: string; // "*.png;*.jpg"

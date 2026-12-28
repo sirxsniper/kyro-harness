@@ -123,7 +123,7 @@
           {#if view === "work"}<WorkView session={s} select={app.ui.nav.item} />
           {:else if view === "changes"}<ChangesView session={s} path={app.ui.nav.path} scope={app.ui.nav.scope} />
           {:else if view === "sessions"}<SessionsView session={s} sessions={app.sessions} />
-          {:else}<PicturesView session={s} />{/if}
+          {:else}<PicturesView session={s} item={app.ui.nav.item} />{/if}
         {:else if fullView}
           <Start />
         {:else if s}

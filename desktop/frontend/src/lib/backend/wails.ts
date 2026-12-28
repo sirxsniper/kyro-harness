@@ -20,6 +20,7 @@ export function wailsBackend(): Backend {
     pickFolder: (req) => call("pickFolder", req),
     pickFiles: (req) => call("pickFiles", req),
     pickSave: (req) => call("pickSave", req),
+    saveBlob: (req) => call("saveBlob", req),
     clipboardWrite: (text) => call("clipboardWrite", text),
     editText: (text) => call("editText", text),
     update: (check) => call("update", check),

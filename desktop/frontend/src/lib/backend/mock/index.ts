@@ -121,6 +121,9 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     async pickSave(req) {
       return "D:\\Projects\\" + (req.filename || "export.md");
     },
+    async saveBlob(req) {
+      return "C:\\Users\\you\\Music\\" + req.name;
+    },
     async clipboardWrite(text) {
       try {
         await navigator.clipboard.writeText(text);

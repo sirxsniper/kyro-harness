@@ -1,6 +1,7 @@
 <script lang="ts">
   // Models and servers (SettingsModels board): the servers with their
-  // sign-ins and keys, the model for each job, the Kyro console's switches,
+  // sign-ins and keys, Kyro Cloud (through a Kyro console signed in with a
+  // Kyro account), the model for each job, the Kyro console's switches,
   // the connection. Everything here is the engine's: /settings' rows and
   // the pickers and fields they open.
   import type { PromptOption } from "../../../lib/contract";
@@ -139,6 +140,28 @@
     [3, "--pink"],
   ];
   const subCount = $derived(/^(\d+)/.exec(facts.subagents)?.[1] ?? "");
+
+  // Kyro Cloud, as the console last said (the desktop part's cloud): hidden
+  // with no Kyro console; its chat model's words from the model list
+  // ("Kyro Cloud · 1M context · sees pictures").
+  const cloud = $derived(engine.session?.t.state.desktop?.cloud);
+  const cloudChat = $derived.by(() => {
+    const c = cloud;
+    if (!c?.chat?.length) return "";
+    const opts = engine.session?.t.state.controls?.find((x) => x.name === "model")?.options ?? [];
+    return c.chat
+      .map((id) => {
+        const o = opts.find((x) => x.group?.startsWith("Kyro Cloud") && (x.value.endsWith("/" + id) || x.label === id));
+        const more = (o?.description ?? "").replace(/^Kyro Cloud\s*·\s*/, "").split(" · ").filter(Boolean);
+        return [id + ": chat", ...more].join(", ");
+      })
+      .join("; ");
+  });
+  const cloudHas = $derived([cloudChat, cloud?.pictures ? "pictures" : "", cloud?.songs ? "songs" : ""].filter(Boolean).join(" · "));
+  /** The console's server, for its sign-in (the server's own row when the list is read). */
+  const cloudServer = $derived(
+    cloud?.console ? (servers.find((x) => x.name === cloud.console) ?? { name: cloud.console, address: "", account: "", kyro: true, local: false }) : undefined,
+  );
   const agents = $derived(agentsValue(engine.value("agents")));
   const agentChoices = ["auto", "0", "1", "2", "3", "4", "8"].map((v) => ({ value: v, label: v === "auto" ? "Automatic" : v }));
 </script>
@@ -227,6 +250,52 @@
       </div>
     </div>
   </div>
+
+  {#if cloud && cloud.state !== "no_console"}
+    <div class="group" data-kind="kyro-cloud">
+      <div class="caption-row">
+        <h3 class="caption">Kyro Cloud</h3>
+        <span class="meta">{cloud.state === "on" ? `through ${cloudServer?.address || cloud.console || "your Kyro console"} with your Kyro account` : "with your Kyro account only"}</span>
+      </div>
+      <div class="card">
+        <div class="item cloudrow">
+          <span class="item-icon" aria-hidden="true"><Icon name="cloud" size={18} /></span>
+          <div class="item-main">
+            <span class="item-name">Kyro Cloud</span>
+            {#if cloud.state === "on"}
+              <span class="item-sub">{cloudHas || "Sparky"}</span>
+            {:else if cloud.state === "signed_out"}
+              <span class="item-sub">Sign in to your Kyro console to use Kyro Cloud.</span>
+            {:else if cloud.state === "key_console"}
+              <span class="item-sub">Kyro Cloud needs your Kyro account sign-in; this server uses a key.</span>
+            {:else}
+              <span class="item-sub warnline">{cloud.line || "Kyro Cloud is not on for this account."}</span>
+            {/if}
+          </div>
+          {#if cloud.state === "signed_out" && cloudServer}
+            <div class="item-acts">
+              <button type="button" class="btn primary small" disabled={engine.busy !== ""} onclick={() => serverAct(cloudServer!, /^Sign in with/)}>Sign in</button>
+            </div>
+          {/if}
+        </div>
+        {#if cloud.state === "on"}
+          {#if cloud.folder}
+            <div class="item cloudrow">
+              <span class="item-icon" aria-hidden="true"><Icon name="folder" size={18} /></span>
+              <div class="item-main">
+                <span class="item-name">Pictures and songs are saved in</span>
+                <span class="item-sub mono">{cloud.folder}</span>
+              </div>
+              <div class="item-acts">
+                <button type="button" class="btn small" onclick={() => void backend.openPath({ path: cloud.folder!, how: "reveal" }).catch((e) => engine.say("servers", String(e), "error"))}>Show folder</button>
+              </div>
+            </div>
+          {/if}
+          <div class="foot"><span class="hint">Songs are for personal use only.{cloud.licence && !/^personal use only/i.test(cloud.licence) ? " " + cloud.licence : ""}</span></div>
+        {/if}
+      </div>
+    </div>
+  {/if}
 
   <div class="group">
     <h3 class="caption">Models</h3>
@@ -452,6 +521,13 @@
     color: var(--k-text2);
   }
   .acct-line.warn {
+    color: var(--k-warn-text);
+  }
+  .cloudrow .item-sub {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .warnline {
     color: var(--k-warn-text);
   }
   .readonly {

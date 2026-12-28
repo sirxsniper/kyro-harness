@@ -190,6 +190,14 @@ type PickRequest struct {
 	Multiple  bool         `json:"multiple,omitempty"` // PickFiles: several
 }
 
+// SaveBlobRequest names a file of the session to save a copy of: its
+// SHA-256 in the blob cache (/kd/blob/<sha>) and the name the dialog
+// suggests.
+type SaveBlobRequest struct {
+	Blob string `json:"blob"`
+	Name string `json:"name"`
+}
+
 // FileFilter is one choice of file types in a dialog.
 type FileFilter struct {
 	Name    string `json:"name"`    // "Pictures"

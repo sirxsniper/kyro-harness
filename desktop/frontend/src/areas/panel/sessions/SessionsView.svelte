@@ -10,10 +10,10 @@
   import RewindDialog from "./RewindDialog.svelte";
   import { runCommand } from "../lib/commands";
   import { baseName, clockTime, dayGroup, dayTime, firstLine, plural } from "../lib/format";
-  import { getBackend, navigate, Toasts } from "../lib/host.svelte";
+  import { getBackend, navigate, openFile, Toasts } from "../lib/host.svelte";
   import { useHidden } from "../lib/live.svelte";
   import { needsYou } from "../../shell/session";
-  import type { Backend, Conversation, ConversationTurn, Item, Project } from "../../../lib/contract";
+  import type { Backend, Conversation, ConversationTurn, Item, Project, TurnMedia } from "../../../lib/contract";
   import type { Session, Sessions } from "../../../lib/session/store.svelte";
 
   let {
@@ -147,6 +147,8 @@
     tools?: number;
     /** The turns before it were compacted. */
     summary?: boolean;
+    /** The files its calls made (Kyro Cloud's pictures and songs). */
+    media?: TurnMedia[];
   }
 
   // A conversation not open in a session: its exchanges as its log holds them.
@@ -177,7 +179,7 @@
   const messages = $derived.by(() => {
     if (!live) {
       return (turns ?? []).map(
-        (t) => ({ text: t.user, turn: t.index >= 0 ? t.index + 1 : undefined, earlier: t.index < 0, reply: t.replies[t.replies.length - 1], tools: t.tools, summary: t.summary, at: t.at }) as Msg,
+        (t) => ({ text: t.user, turn: t.index >= 0 ? t.index + 1 : undefined, earlier: t.index < 0, reply: t.replies[t.replies.length - 1], tools: t.tools, summary: t.summary, at: t.at, media: t.media }) as Msg,
       );
     }
     const out: Msg[] = [];
@@ -516,6 +518,14 @@
                   <span class="mtext">{m.text}</span>
                   {#if m.reply}<span class="mreply">{firstLine(m.reply, 160)}</span>{/if}
                   {#if m.summary}<span class="mmark">the turns before it were compacted into a summary</span>{/if}
+                  {#each m.media ?? [] as md, k (k)}
+                    <span class="mmedia">
+                      <Icon name={md.kind === "song" ? "music" : "image"} size={12} />
+                      <span class="mname" title={md.path}>{md.title || md.name}{md.kind === "song" && md.seconds ? ` · ${Math.floor(md.seconds / 60)}:${String(Math.round(md.seconds % 60)).padStart(2, "0")}` : ""}</span>
+                      <button type="button" class="kdp-btn ghost small" onclick={() => openFile(md.path, "default")}>Open</button>
+                      <button type="button" class="kdp-btn ghost small" onclick={() => openFile(md.path, "reveal")}>Show in folder</button>
+                    </span>
+                  {/each}
                 </span>
                 <span class="macts">
                   <button type="button" class="kdp-btn ghost small" disabled={liveWorking || m.earlier} onclick={() => forkOrRewind("rewind", m.text)}><Icon name="rewind" size={14} />Rewind to before</button>
@@ -927,6 +937,20 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .mmedia {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font: 400 12.5px/18px var(--p-ui);
+    color: var(--p-text-2);
+  }
+  .mname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .note :global(.kdp-icon) {
     display: inline-block;

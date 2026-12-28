@@ -2,12 +2,14 @@
   // The picture viewer (design spec 8c): a modal of 90 % of the window, the
   // picture fitted (a click shows it at its real size), ← → through the
   // session's pictures, and a side column with its caption, when, the tool
-  // and turn it came from, its file and how the model reviewed it. Built
-  // when opened, dropped when closed.
+  // and turn it came from, its file and how the model reviewed it. A
+  // picture Kyro Cloud made shows whole here (an animation plays: the
+  // conversation shows only its still), with Save a copy…. Built when
+  // opened, dropped when closed.
   import "../panel.css";
   import Icon from "../Icon.svelte";
   import { ago, dayTime } from "../lib/format";
-  import { openFile } from "../lib/host.svelte";
+  import { Toasts, getBackend, openFile } from "../lib/host.svelte";
   import { caption, review, reviewLines } from "../lib/pictures";
   import type { DesktopPicture } from "../../../lib/contract";
 
@@ -18,6 +20,21 @@
   const broken = $state<Record<string, boolean>>({});
   const p = $derived(pictures[index]);
   const r = $derived(p ? review(p) : "none");
+  // The picture shown: an animation's GIF (it plays), else the picture.
+  const src = $derived(p ? (p.moving ? "/kd/blob/" + p.moving + "?type=image/gif" : "/kd/blob/" + p.sha) : "");
+  const toasts = new Toasts();
+
+  async function saveCopy() {
+    if (!p) return;
+    const base = p.path?.split(/[\\/]/).pop();
+    const name = (p.moving ? base : p.name) || base || "picture.png";
+    try {
+      const to = await (await getBackend()).saveBlob({ blob: p.moving ?? p.sha, name });
+      if (to) toasts.show({ title: "Saved to " + to, level: "ok" });
+    } catch (e) {
+      toasts.show({ title: "The copy was not saved", body: e instanceof Error ? e.message : String(e), level: "error" });
+    }
+  }
 
   $effect(() => {
     const d = dlg;
@@ -54,7 +71,7 @@
           {#if broken[p.sha]}
             <span class="gone"><Icon name="image" size={28} /><span>The picture's file is gone.</span></span>
           {:else}
-            <img src={"/kd/blob/" + p.sha} alt={p.note || caption(p)} onerror={() => (broken[p.sha] = true)} />
+            <img {src} alt={p.note || caption(p)} onerror={() => (broken[p.sha] = true)} />
           {/if}
         </button>
         {#if pictures.length > 1}
@@ -72,7 +89,7 @@
           <dt>When</dt>
           <dd>{dayTime(p.at)} · {ago(p.at)}</dd>
           <dt>From</dt>
-          <dd>{p.tool} · turn {p.turn}</dd>
+          <dd>{p.kind === "made" ? "Kyro Cloud · " : ""}{p.tool}{p.turn ? " · turn " + p.turn : p.kind === "made" ? " · earlier in this conversation" : " · turn " + p.turn}</dd>
           {#if p.note}
             <dt>Shows</dt>
             <dd>{p.note}</dd>
@@ -93,10 +110,11 @@
             {#if r === "wrong"}<p class="dim">No proof until it is fixed and pictured again.</p>{/if}
           </div>
         {/if}
-        {#if p.path}
+        {#if p.path || p.sha}
           <div class="acts">
-            <button type="button" class="kdp-btn small" onclick={() => openFile(p.path!, "default", root)}><Icon name="external" size={14} />Open</button>
-            <button type="button" class="kdp-btn ghost small" onclick={() => openFile(p.path!, "reveal", root)}><Icon name="folder" size={14} />Show in folder</button>
+            {#if p.path}<button type="button" class="kdp-btn small" onclick={() => openFile(p.path!, "default", root)}><Icon name="external" size={14} />Open</button>{/if}
+            <button type="button" class="kdp-btn ghost small" onclick={saveCopy}><Icon name="export" size={14} />Save a copy…</button>
+            {#if p.path}<button type="button" class="kdp-btn ghost small" onclick={() => openFile(p.path!, "reveal", root)}><Icon name="folder" size={14} />Show in folder</button>{/if}
           </div>
         {/if}
         <p class="keys">← → pictures · click: real size · Esc closes</p>
@@ -248,6 +266,7 @@
   }
   .acts {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
   .keys {
