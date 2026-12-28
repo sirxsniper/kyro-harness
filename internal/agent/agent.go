@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
@@ -296,6 +297,13 @@ type Config struct {
 	// hook, and gives the system prompt they make: it takes over at the next
 	// fresh start, and the model is told what changed at its next step.
 	ReloadSkills func(a *Agent) string
+	// Cloud is Kyro Cloud's live state, which its tools read when they are
+	// called (nil: no Kyro Cloud, as in a bench run), and CloudCaps the caps
+	// its tools are built with (the state cache's): the three tools are
+	// listed, last of the built-in ones, when the state is on as the agent
+	// starts, and follow SetCloud at each fresh start (cloud.go).
+	Cloud     *cloud.Live
+	CloudCaps cloud.Caps
 }
 
 // Agent runs one conversation.
@@ -442,6 +450,9 @@ type Agent struct {
 	toolsSent  []provider.ToolDef
 	toolsFixed bool
 	toolsTold  string
+	// cloudAt is the built-in tool Kyro Cloud's tools follow in the list,
+	// so they come back where they were (cloud.go).
+	cloudAt string
 	// poolAsk: a helper asked to compact at its next step, to make room in
 	// a shared pool for another (parallel.go).
 	poolAsk atomic.Bool
@@ -510,6 +521,7 @@ func New(cfg Config, ui UI) *Agent {
 		cfg:     cfg,
 		ui:      ui,
 		reg:     tools.NewRegistry(builtinTools(cfg)...),
+		cloudAt: lastBuiltin(cfg),
 		state:   tools.NewState(),
 		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir), KyroHome: cfg.KyroHome, Sandbox: cfg.Sandbox.Enforced(),
 			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}, Procs: stopTable,
@@ -695,7 +707,7 @@ func builtinTools(cfg Config) []tools.Tool {
 		}
 		out = append(out, t)
 	}
-	return out
+	return append(out, cloudTools(cfg)...)
 }
 
 // SessionChanges are the files this conversation changed so far, by any
@@ -3505,7 +3517,7 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		disp = firstLine(said, n)
 	}
 	end := Event{Kind: EvToolEnd, Tool: name, CallID: p.tc.ID, Took: p.took, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images,
-		Flags: p.flags, Unasked: p.unasked}
+		Flags: p.flags, Unasked: p.unasked, Media: res.Media}
 	if a.sub != "" && res.Change != nil && !res.IsError {
 		end.ChangedFile, end.Added, end.Removed = changedFile(a.cfg.Root, res.Change)
 	}
@@ -3536,6 +3548,11 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		}
 	}
 	a.cfg.Log.Event("tool", ev)
+	if len(res.Media) > 0 {
+		// What the call made, without its data: a reopened conversation
+		// shows the files again by their hashes.
+		a.cfg.Log.Event("media", map[string]any{"id": p.tc.ID, "tool": name, "items": mediaLog(res.Media)})
+	}
 	return res.Images
 }
 

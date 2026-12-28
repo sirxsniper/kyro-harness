@@ -115,6 +115,9 @@ type Event struct {
 	Link string
 	// Images, on EvToolEnd, are the pictures the call gave the model.
 	Images []tools.Image
+	// Media, on EvToolEnd, are the files the call made for the user (Kyro
+	// Cloud's pictures and songs): shown and kept, never sent to the model.
+	Media []tools.Media
 
 	// ChangedFile, on a subagent's EvToolEnd, is the project file the call
 	// changed, as the model is told it ("" for none), with the lines it

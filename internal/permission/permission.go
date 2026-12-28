@@ -665,6 +665,8 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		return toolCall{cat: CatOther, reason: reasonOther, detail: "screenshot", helper: true, ruleArg: []string{""}}
 	case webTools[name]:
 		return c.judgeAddress(pe, name, argString(args, "url"))
+	case name == "make_picture" || name == "retouch_picture" || name == "make_song":
+		return c.judgeCloud(pe, name, args)
 	case helperTools[name]:
 		return toolCall{cat: CatOther, reason: reasonOther, detail: name, helper: true, ruleArg: []string{""}}
 	}
