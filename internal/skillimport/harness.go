@@ -208,6 +208,17 @@ func (e *Engine) localMarketplace(name string) (string, bool) {
 	return dir, true
 }
 
+// wellKnownMarketplaces are the marketplaces READMEs name in their install
+// lines, known with no Claude Code on this computer: Claude Code's own
+// (/plugin install commit-commands@claude-plugins-official, which Claude
+// Code knows from the start) and Anthropic's skills (/plugin install
+// document-skills@anthropic-agent-skills, after /plugin marketplace add
+// anthropics/skills).
+var wellKnownMarketplaces = map[string]string{
+	"claude-plugins-official": "https://github.com/anthropics/claude-plugins-official.git",
+	"anthropic-agent-skills":  "https://github.com/anthropics/skills.git",
+}
+
 // resolveMarketplace finds name@marketplace: in Claude Code's marketplaces
 // (fetched from the marketplace's own repository, so updates follow it) or
 // in one Kyro imported from before. local: only Claude Code's copy is known.
@@ -235,6 +246,9 @@ func (e *Engine) resolveMarketplace(l Link) (Link, string, bool, error) {
 		if strings.EqualFold(rec.Marketplace, name) && rec.Kind == "git" {
 			return Link{Kind: "git", Repo: rec.Source, Pick: l.Pick, Typed: l.Typed}, name, false, nil
 		}
+	}
+	if repo, ok := wellKnownMarketplaces[strings.ToLower(name)]; ok {
+		return Link{Kind: "git", Repo: repo, Pick: l.Pick, Typed: l.Typed}, name, false, nil
 	}
 	names := e.claudeMarketplaceNames()
 	if len(names) == 0 {

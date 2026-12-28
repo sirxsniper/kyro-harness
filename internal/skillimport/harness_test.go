@@ -111,3 +111,27 @@ func TestLinkAddsOtherSkills(t *testing.T) {
 		t.Fatalf("other_skills: %v", env.s.OtherSkills)
 	}
 }
+
+// The install lines READMEs give name Claude Code's own marketplace and
+// Anthropic's skills; they are known with no Claude Code on this computer
+// (a fresh home said "Kyro knows no marketplace called
+// claude-plugins-official").
+func TestWellKnownMarketplaces(t *testing.T) {
+	env := newEnv(t)
+	for line, repo := range map[string]string{
+		"claude plugin install commit-commands@claude-plugins-official": "https://github.com/anthropics/claude-plugins-official.git",
+		"/plugin install document-skills@anthropic-agent-skills":        "https://github.com/anthropics/skills.git",
+	} {
+		l, err := ParseLink(line)
+		if err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		ml, name, local, err := env.e.resolveMarketplace(l)
+		if err != nil || ml.Kind != "git" || ml.Repo != repo || local || name == "" || len(ml.Pick) != 1 {
+			t.Errorf("%s: %+v %q %v %v", line, ml, name, local, err)
+		}
+	}
+	if _, _, _, err := env.e.resolveMarketplace(Link{Kind: "marketplace-entry", Repo: "no-such-market", Pick: []string{"x"}}); Code(err) != "E1" {
+		t.Errorf("an unknown marketplace: %v", err)
+	}
+}

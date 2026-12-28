@@ -35,7 +35,7 @@ kyro skill remove pdf
 - `https://skills.sh/<owner>/<repo>/<skill>`.
 - `.zip`, `.skill` and `.tgz` files and links.
 - `npm:<package>[@version]`, an npmjs.com or pi.dev package page.
-- `name@marketplace` for a Claude Code marketplace on this computer (`frontend-design@claude-plugins-official`): the plugin comes from the marketplace's own repository, so updates follow it.
+- `name@marketplace` for a Claude Code marketplace on this computer (`frontend-design@claude-plugins-official`): the plugin comes from the marketplace's own repository, so updates follow it. Claude Code's own `claude-plugins-official` and Anthropic's `anthropic-agent-skills` (`document-skills@anthropic-agent-skills`) are known without Claude Code here, as are marketplaces Kyro imported before.
 - A DeepSeek Harness plugin index (a `.json` link).
 - A folder or a file on this computer, and `claude:`, `pi:`, `dsh:`, `agents:`, `codex:` with a skill's name.
 - An install command pasted from a README (`npx skills add o/r --skill pdf`, `pi install npm:p`, `claude plugin install a@m`, `/plugin marketplace add o/r`, `dsh plugin add …`, `pnpm add …`, `git clone …`): Kyro reads the source out of it and never runs it.
