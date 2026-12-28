@@ -144,6 +144,8 @@ export function toolLabel(tool: string, title = ""): string {
     browser: "Browser",
     verify: "Checks",
     try_checks: "Try",
+    memory: "Memory",
+    // the tool's name before it was memory: old conversations' calls keep their label
     save_memory: "Memory",
     agent: "Agent",
     lsp: "Code",

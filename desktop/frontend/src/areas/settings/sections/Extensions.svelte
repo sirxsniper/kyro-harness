@@ -281,20 +281,6 @@
     }
   }
 
-  // Other tools' skill folders (settings.json other_skills), loaded by a reload.
-  const folders = $derived(cfg?.other_skills ?? []);
-  async function addFolder() {
-    const dir = await backend.pickFolder({ title: "Another tool's skills folder" }).catch(() => "");
-    if (dir && !folders.some((f) => f.path === dir)) void engine.setConfig("other", "other_skills", [...folders.map((f) => f.path), dir], { reload: true, affects: ["ext"] });
-  }
-  function removeFolder(path: string) {
-    void engine.setConfig(
-      "other",
-      "other_skills",
-      folders.filter((f) => f.path !== path).map((f) => f.path),
-      { reload: true, affects: ["ext"] },
-    );
-  }
 </script>
 
 {#if !engine.usable}
@@ -453,41 +439,20 @@
   <div class="group">
     <div class="caption-row">
       <h3 class="caption">Skills</h3>
-      <span class="meta">{x ? count(x.skills.length, "skill") : ""}</span>
+      <span class="meta">{x ? count(x.skills.length, "skill") + " loaded" : ""}</span>
     </div>
     <div class="card">
-      <p class="intro lead-in">The model sees each skill's name and line, and reads the whole skill only when it needs it. Use now sends your next message with that skill.</p>
-      {#each x?.skills ?? [] as s (s.name + s.source)}
-        <div class="line item">
-          <Icon name="sparkle" />
-          <span class="ln-name mono" title={s.name}>{s.name}</span>
-          <span class="ln-desc" title={s.description}>{s.description}</span>
-          <span class={["chip", "src-" + srcKind(s.source)]}>{from(s.source)}</span>
-          <button type="button" class="btn ghost small use" aria-label="Use {s.name} now" onclick={() => useNow("skill:" + s.name)}>Use now</button>
-        </div>
-      {:else}
-        <div class="empty-line">{x ? "No skills loaded." : ""}</div>
-      {/each}
-      <div class="sub-row">
-        <div class="row-text">
-          <span class="row-head">
-            <span class="row-label">Other tools' skill folders</span>
-            {#if engine.said.other?.level === "ok"}<span class="saved ok" role="status"><Icon name="check" size={12} />{engine.said.other.text}</span>{/if}
-          </span>
-          <span class="row-desc">Load skills written for another tool too. Yours only, never a project's.</span>
-          {#if engine.said.other && engine.said.other.level !== "ok"}<span class="row-note warn" role="status"><Icon name="info" size={12} />{engine.said.other.text}</span>{/if}
-        </div>
-        <div class="folders">
-          {#each folders as fo (fo.path)}
-            <div class="folder">
-              <span class="fp mono" title={fo.path}>{fo.path}</span>
-              <span class="fn">{fo.skills < 0 ? "not found" : fo.skills === 0 ? "empty" : count(fo.skills, "skill")}</span>
-              <button type="button" class="btn icon small" aria-label="Remove the folder {fo.path}" disabled={engine.busy !== ""} onclick={() => removeFolder(fo.path)}><Icon name="close" size={12} /></button>
-            </div>
-          {/each}
-          <button type="button" class="btn small" disabled={!cfg || engine.busy !== ""} onclick={addFolder}><Icon name="plus" size={14} />Add a folder…</button>
-        </div>
-      </div>
+      <a
+        class="link-row"
+        href="#set-skills"
+        onclick={(e) => {
+          e.preventDefault();
+          ctx.go("skills");
+        }}>
+        <Icon name="sparkle" />
+        <span class="lr-text"><span class="row-label">Skills have their own section</span><span class="row-desc">Add them from a link or another app, turn each on or off.</span></span>
+        <Icon name="chevron-right" />
+      </a>
     </div>
   </div>
 
@@ -768,8 +733,18 @@
   .line.item > :global(svg) {
     flex: none;
   }
+  /* a narrow window: the source chip shortens with … before the row's button leaves the card */
+  .line.item > .chip {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .line.item > .btn {
+    flex: none;
+  }
   .ln-name {
-    flex: 0 0 136px;
+    flex: 0 1 136px;
     min-width: 0;
     font: 600 13px/18px var(--k-font);
     color: var(--k-text);
@@ -790,8 +765,28 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .line .use {
-    color: var(--k-cyan-text);
+  .link-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 56px;
+    padding: 10px 16px;
+    color: var(--k-light);
+    text-decoration: none;
+    border-radius: 12px;
+  }
+  .link-row:hover {
+    background: var(--k-s3);
+  }
+  .link-row > :global(svg:last-child) {
+    margin-left: auto;
+    color: var(--k-text3);
+  }
+  .lr-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
   }
   .chip.src-built {
     background: var(--k-s3);
@@ -812,50 +807,6 @@
   .chip.src-other {
     background: var(--k-code-bg);
     color: var(--k-cyan-text);
-  }
-  .sub-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 10px 24px;
-    padding: 14px 16px 16px;
-  }
-  .sub-row .row-text {
-    flex: 1 1 260px;
-  }
-  .folders {
-    flex: 0 1 340px;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .folders > .btn {
-    align-self: flex-start;
-  }
-  .folder {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 32px;
-    padding: 0 2px 0 10px;
-    border-radius: 8px;
-    background: var(--k-s1);
-    border: 1px solid var(--k-line-soft);
-  }
-  .fp {
-    flex: 1;
-    min-width: 0;
-    font-size: 12.5px;
-    color: var(--k-text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .fn {
-    font: 400 12px/16px var(--k-font);
-    color: var(--k-text3);
-    white-space: nowrap;
   }
   .add .dlg-buttons {
     display: flex;

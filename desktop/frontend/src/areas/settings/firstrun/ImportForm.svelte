@@ -46,7 +46,8 @@
     const choice: ImportChoice = {
       servers: pick.servers ? newServers.map((s) => s.name) : [],
       instructions: pick.instructions && offer.instructions,
-      memory: pick.instructions && offer.memory > 0,
+      // shared: Kyro Desktop uses Kyro Code's memory itself, nothing to copy
+      memory: pick.instructions && offer.memory > 0 && !offer.memory_shared,
       skills: pick.extras && offer.skills > 0,
       commands: pick.extras && offer.commands > 0,
       agents: pick.extras && offer.agents > 0,
@@ -80,7 +81,17 @@
       <span class="n">({newServers.map((s) => s.name).join(", ")})</span>
     </label>
   {/if}
-  {#if offer.instructions || offer.memory}
+  {#if offer.memory_shared}
+    {#if offer.instructions}
+      <label class="ch">
+        <input type="checkbox" class="sr" bind:checked={pick.instructions} />{@render box(pick.instructions)}
+        <span class="t">Your instructions</span>
+      </label>
+    {/if}
+    {#if offer.memory}
+      <p class="ch shared" data-kind="memory-shared"><Icon name="check" size={14} /><span class="t">Memory: shared with Kyro Code</span><span class="n">(nothing to copy)</span></p>
+    {/if}
+  {:else if offer.instructions || offer.memory}
     <label class="ch">
       <input type="checkbox" class="sr" bind:checked={pick.instructions} />{@render box(pick.instructions)}
       <span class="t">Your instructions and memory</span>
@@ -169,6 +180,13 @@
   .n {
     font-weight: 400;
     color: var(--k-text3);
+  }
+  .ch.shared {
+    margin: 0;
+    cursor: default;
+  }
+  .ch.shared :global(svg) {
+    color: var(--k-ok);
   }
   .sign {
     margin: 0;

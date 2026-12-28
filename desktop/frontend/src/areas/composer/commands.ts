@@ -109,7 +109,7 @@ export const catalogue: Cmd[] = [
   c("worktree", "Project", "worktree", "A session in a git worktree of its own", { aliases: ["worktrees"], usage: "/worktree [new [name] | list]", choices: ["new", "list"] }),
   c("bench", "Project", "bench", "Test Kyro on real work beside the conversation", { usage: "/bench [test]" }),
   c("mcp", "Project", "plug", "MCP servers", { settings: "mcp", usage: "/mcp [name] · on | off | reconnect | login | logout <name> · empty: Settings › Extensions" }),
-  c("skills", "Project", "sparkle", "Loaded skills", { settings: "skills", usage: "/skills · Settings › Extensions" }),
+  c("skills", "Project", "sparkle", "Loaded skills", { settings: "skills", usage: "/skills · Settings › Skills" }),
   c("hooks", "Project", "hook", "Loaded hooks", { settings: "hooks", usage: "/hooks · Settings › Extensions" }),
   c("plugins", "Project", "puzzle", "Plugins and what they add", { settings: "plugins", usage: "/plugins · Settings › Extensions" }),
   c("debug", "Project", "file", "Save a bug report", { usage: "/debug · a folder with the conversation and settings, no keys" }),

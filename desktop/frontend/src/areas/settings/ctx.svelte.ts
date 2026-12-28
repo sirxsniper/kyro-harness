@@ -7,6 +7,7 @@ import { getContext, setContext } from "svelte";
 import type { AppInfo, Backend, Prefs, PrefsPatch, SetupAsk, SetupLine, SetupResult, UpdateInfo } from "../../lib/contract";
 import { defaultPrefs } from "../../lib/contract";
 import type { EngineLink, Said } from "./engine.svelte";
+import { askThrough, type AskOptions, type SkillAnswers, type SkillChoice } from "./sections/skills";
 
 /** Where the prefs live: the shell's App (getApp()) when the window has
  * one, so a change shows everywhere at once; else this store's own. */
@@ -87,12 +88,16 @@ export function applyLook(p: Prefs): void {
 }
 
 /** A question the engine's setup asks before it acts (installing a plugin,
- * adding an MCP server): its lines, the question, the options; the last
- * option is always "no". */
+ * adding an MCP server, a skill): its lines, the question, the options; the
+ * last option is always "no". A pick list (ask.multi) is answered with the
+ * rows ticked (pick). */
 export interface SetupQuestion {
   ask: SetupAsk;
   lines: SetupLine[];
+  /** Where it is among several ("2 of 3"). */
+  note?: string;
   answer: (i: number) => void;
+  pick?: (rows: number[]) => void;
 }
 
 export class SetupAsks {
@@ -116,6 +121,31 @@ export class SetupAsks {
     if (i < 0 || i >= first.ask.options.length - 1) return undefined;
     return call(true, i);
   }
+
+  /** Runs a kyro skill call through its questions, each answered with its
+   * id (askThrough, CONTRACT.md 4b). Undefined when the user said no. */
+  skill(call: (a: SkillAnswers) => Promise<SetupResult>, o: AskOptions & { note?: string } = {}): Promise<SetupResult | undefined> {
+    return askThrough(
+      call,
+      (r) =>
+        new Promise<SkillChoice>((resolve) => {
+          this.current = {
+            ask: r.ask!,
+            lines: r.lines,
+            note: o.note,
+            answer: (i) => {
+              this.current = undefined;
+              resolve(i < 0 ? undefined : { option: i });
+            },
+            pick: (rows) => {
+              this.current = undefined;
+              resolve({ picks: rows });
+            },
+          };
+        }),
+      o,
+    );
+  }
 }
 
 export interface SettingsCtx {
@@ -129,9 +159,13 @@ export interface SettingsCtx {
   readonly folder: string;
   /** Opens one of the window's own dialogs. */
   open(dialog: "import" | "remote"): void;
+  /** Shows another section (a link row: "Skills have their own section"). */
+  go(section: string): void;
 }
 
-const key = Symbol("kd-settings");
+/** The context's key (a server-side render test sets it with render's context). */
+export const settingsKey = Symbol("kd-settings");
+const key = settingsKey;
 
 export function setSettings(c: SettingsCtx): void {
   setContext(key, c);
