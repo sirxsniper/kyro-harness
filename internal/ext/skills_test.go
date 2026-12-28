@@ -431,6 +431,39 @@ func TestSkillsBlockBudget(t *testing.T) {
 	}
 }
 
+// A skill's name is at most 64 characters (the Agent Skills limit): a
+// longer one in the front matter gives way to the folder's, a longer folder
+// is cut, so the block keeps its 32 KB however long the names.
+func TestSkillNameCap64(t *testing.T) {
+	long := strings.Repeat("a", 40000)
+	if sk := skillFrom("---\nname: "+long+"\ndescription: Long.\n---\n", "/d/long-one", "long-one"); sk.Name != "long-one" {
+		t.Fatalf("a name over 64: %.80q", sk.Name)
+	}
+	if sk := skillFrom("---\nname: "+strings.Repeat("b", 64)+"\ndescription: B.\n---\n", "/d/b", "b"); sk.Name != strings.Repeat("b", 64) {
+		t.Fatalf("64 characters stay: %q", sk.Name)
+	}
+	if sk := skillFrom("---\ndescription: Folder.\n---\n", "/d/f", strings.Repeat("ü", 100)); sk.Name != strings.Repeat("_", 64) {
+		t.Fatalf("a long folder name, cut: %q", sk.Name)
+	}
+	dir := t.TempDir()
+	var list []Skill
+	for i := 0; i < 120; i++ {
+		folder := fmt.Sprintf("%03d-%s", i, strings.Repeat("n", 100))
+		writeFile(t, filepath.Join(dir, folder, "SKILL.md"), "---\nname: "+fmt.Sprintf("%03d", i)+long+"\ndescription: "+strings.Repeat("x", 500)+"\n---\n")
+	}
+	for _, sk := range FindSkills(dir, "") {
+		if sk.Source != "built-in" {
+			list = append(list, sk)
+		}
+	}
+	if len(list) != 120 {
+		t.Fatalf("%d skills", len(list))
+	}
+	if p := SkillsPrompt(list); len(p) > maxSkillsBytes || !strings.Contains(p, "- Also (load by name): ") {
+		t.Fatalf("the block is %d bytes, over %d", len(p), maxSkillsBytes)
+	}
+}
+
 // textSkill is a skill folder holding text as its SKILL.md.
 func textSkill(t *testing.T, text string) Skill {
 	t.Helper()
@@ -676,6 +709,23 @@ func TestDescriptionTemplateTokensStripped(t *testing.T) {
 	if got := promptLine(ctl); got != "abcd" {
 		t.Errorf("control characters: %q", got)
 	}
+	// Mistral's (Nova), Gemma's, Qwen's and Llama's tokens, and DeepSeek's
+	// DSML written with plain bars and no closing >.
+	more := "Fine [TOOL_CALLS] a [AVAILABLE_TOOLS] b [/AVAILABLE_TOOLS] [SYSTEM_PROMPT] c [/SYSTEM_PROMPT] [TOOL_RESULTS] d [/THINK] " +
+		"<start_of_turn>user e<end_of_turn> <bos> <think> f </think> <tool_response> g </tool_response> <tools> " +
+		"<|DSML|invoke name=\"x\"> <<SYS>> h <</SYS>> [inst] i [/inst] end"
+	got := promptLine(more)
+	for _, bad := range []string{"[TOOL_CALLS]", "AVAILABLE_TOOLS", "SYSTEM_PROMPT", "TOOL_RESULTS", "THINK", "start_of_turn", "end_of_turn", "<bos>", "think>", "tool_response", "<tools>", "<|", "DSML|", "SYS>>", "[inst]", "[/inst]"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q left in %q", bad, got)
+		}
+	}
+	if got != `Fine a b c d user e f g invoke name="x"> h i end` {
+		t.Errorf("the words stay: %q", got)
+	}
+	if got := promptLine("Fill [x] boxes in a PDF form [1] (A4)"); got != "Fill [x] boxes in a PDF form [1] (A4)" {
+		t.Errorf("brackets that are no tokens stay: %q", got)
+	}
 }
 
 // Off is applied after precedence: the skill that won its name is off, and
@@ -743,6 +793,25 @@ func TestSkillsFingerprint(t *testing.T) {
 	writeFile(t, filepath.Join(user, "a", "SKILL.md"), "---\nname: a\ndescription: A, changed by hand.\n---\n")
 	if fp("skills_disabled=\n") == third {
 		t.Fatal("a SKILL.md's size and time are in it")
+	}
+	// A folder made first and its SKILL.md written later (an editor,
+	// Explorer's New folder, a copy), a user's and a plugin's, and a flat
+	// <name>.md given its front matter later.
+	for i, dir := range []string{filepath.Join(user, "late"), filepath.Join(plugins, "p", "skills", "late")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		before := fp("skills_disabled=\n")
+		writeFile(t, filepath.Join(dir, "SKILL.md"), "---\nname: late\ndescription: Late.\n---\n")
+		if fp("skills_disabled=\n") == before {
+			t.Fatalf("%d: a SKILL.md written into a folder there before is in it", i)
+		}
+	}
+	writeFile(t, filepath.Join(user, "flat.md"), "notes\n")
+	before := fp("skills_disabled=\n")
+	writeFile(t, filepath.Join(user, "flat.md"), "---\nname: flat\ndescription: Flat.\n---\n")
+	if fp("skills_disabled=\n") == before {
+		t.Fatal("a flat <name>.md's size and time are in it")
 	}
 }
 

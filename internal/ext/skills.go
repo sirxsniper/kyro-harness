@@ -35,6 +35,7 @@ import (
 
 const (
 	maxSkillFiles    = 200
+	maxSkillName     = 64 // as the Agent Skills format allows
 	maxSkillDesc     = 500
 	maxSkillsListed  = 100
 	maxSkillsBytes   = 32 << 10
@@ -229,19 +230,22 @@ func readFlatSkill(path string) (Skill, bool) {
 }
 
 // skillFrom reads a SKILL.md's text: its name (the front matter's when it
-// is a plain name, else the folder's, made one), its description made one
-// line for the prompt, with when to use it inside the same cap, and its
-// switches.
+// is a plain name of at most 64 characters, else the folder's, made one and
+// cut to 64), its description made one line for the prompt, with when to
+// use it inside the same cap, and its switches.
 func skillFrom(text, dir, folder string) Skill {
 	front, body := splitFront(text)
 	name := strings.TrimSpace(front["name"])
-	if name == "" || sanitise(name) != name {
+	if name == "" || sanitise(name) != name || len(name) > maxSkillName {
 		name = sanitise(strings.Map(func(r rune) rune {
 			if r == '\n' || r == '\r' {
 				return -1
 			}
 			return r
 		}, folder))
+	}
+	if len(name) > maxSkillName {
+		name = name[:maxSkillName] // sanitise leaves one byte a character
 	}
 	desc := promptLine(front["description"])
 	if desc == "" {
@@ -300,12 +304,19 @@ func readSmall(path string) (string, error) {
 }
 
 // reTemplate are chat-template control texts a model's server may read as
-// its own tokens in a system prompt (<|im_start|>, <｜DSML｜…>, [INST]):
-// a skill's description never brings one in.
+// its own tokens in a system prompt: a skill's description never brings
+// one in. <|im_start|>, <|eot_id|>, <|DSML| (pipes, with or without the
+// closing >), <｜DSML｜…> (DeepSeek's wide bars); Mistral's bracketed
+// all-caps tokens ([INST], [TOOL_CALLS], [AVAILABLE_TOOLS],
+// [SYSTEM_PROMPT], [TOOL_RESULTS], [/THINK] …); Gemma's <start_of_turn>,
+// <end_of_turn>, <bos>, <eos>; Qwen's and DeepSeek's <think>, <tool_call>,
+// <tool_response>, <tools>; Llama 2's <<SYS>>; </s>, Kyro's own
+// <system-reminder>, and XML tool-call tags.
 var (
-	reTemplatePipe = regexp.MustCompile(`<\|[^|\n]{0,64}\|>`)
+	reTemplatePipe = regexp.MustCompile(`<\|[^|\n]{0,64}\|>?`)
 	reTemplateWide = regexp.MustCompile(`<｜[^｜\n]{0,64}｜>?`)
-	reTemplateTag  = regexp.MustCompile(`(?i)</?system-reminder>|\[/?INST\]|</?s>|</?tool_call>|</?function(=|>)|</?parameter(=|>)`)
+	reTemplateCaps = regexp.MustCompile(`\[/?[A-Z][A-Z_]{1,40}\]`)
+	reTemplateTag  = regexp.MustCompile(`(?i)</?system-reminder>|\[/?INST\]|</?s>|</?tool_call>|</?tool_response>|</?tools>|</?think>|</?(?:start|end)_of_[a-z_]{1,32}>|<(?:bos|eos|pad|unk)>|<</?SYS>>|</?function(=|>)|</?parameter(=|>)`)
 )
 
 // promptLine is a skill's text made one plain line for the system prompt:
@@ -323,7 +334,7 @@ func promptLine(s string) string {
 		return r
 	}, s)
 	for i := 0; i < 8; i++ { // a token taken out may leave another behind
-		next := reTemplateTag.ReplaceAllString(reTemplateWide.ReplaceAllString(reTemplatePipe.ReplaceAllString(s, " "), " "), " ")
+		next := reTemplateTag.ReplaceAllString(reTemplateCaps.ReplaceAllString(reTemplateWide.ReplaceAllString(reTemplatePipe.ReplaceAllString(s, " "), " "), " "), " ")
 		if next == s {
 			break
 		}
@@ -1142,12 +1153,14 @@ func skillFiles(dir string) (files []string, more bool) {
 
 // SkillsFingerprint is what decides the skills a new conversation lists, as
 // one value: the skill settings' text (config.SkillSettingsText), the names
-// in each folder of skills and of plugins, each plugin's manifest and
+// in each folder of skills and of plugins with the SKILL.md each entry may
+// hold (or the entry itself, a flat <name>.md), each plugin's manifest and
 // install record (when they were last written), and each loaded SKILL.md's
 // size and time. It reads names and times only, never a file's text: a
 // change by another process (kyro skill off in another terminal, an import
-// from Kyro Desktop, a SKILL.md edited by hand) changes it, and the same
-// folders and settings give the same value.
+// from Kyro Desktop, a SKILL.md edited by hand or written into a folder
+// made before it) changes it, and the same folders and settings give the
+// same value.
 func SkillsFingerprint(settings string, skillRoots, pluginRoots []string, skills []Skill) string {
 	h := sha256.New()
 	io.WriteString(h, settings+"\x00")
@@ -1170,15 +1183,28 @@ func SkillsFingerprint(settings string, skillRoots, pluginRoots []string, skills
 		}
 		return fmt.Sprintf("%d@%d", st.Size(), st.ModTime().UnixNano())
 	}
+	// entries are a folder of skills' names, each with the stamp of the
+	// skill it may hold: <entry>/SKILL.md, or a flat <entry>.md itself.
+	entries := func(dir string) string {
+		var b strings.Builder
+		for _, n := range names(dir) {
+			p := filepath.Join(dir, n, "SKILL.md")
+			if strings.EqualFold(filepath.Ext(n), ".md") {
+				p = filepath.Join(dir, n)
+			}
+			b.WriteString(n + "=" + stamp(p) + "/")
+		}
+		return b.String()
+	}
 	for _, d := range skillRoots {
-		fmt.Fprintf(h, "skills %s\x00%s\x00", d, strings.Join(names(d), "/"))
+		fmt.Fprintf(h, "skills %s\x00%s\x00", d, entries(d))
 	}
 	for _, d := range pluginRoots {
 		ns := names(d)
 		fmt.Fprintf(h, "plugins %s\x00%s\x00", d, strings.Join(ns, "/"))
 		for _, n := range ns {
 			p := filepath.Join(d, n)
-			fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", n, stamp(filepath.Join(p, ".kyro-source.json")), stamp(filepath.Join(p, "plugin.json")), strings.Join(names(filepath.Join(p, "skills")), "/"))
+			fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", n, stamp(filepath.Join(p, ".kyro-source.json")), stamp(filepath.Join(p, "plugin.json")), entries(filepath.Join(p, "skills")))
 		}
 	}
 	for _, sk := range skills {
