@@ -171,7 +171,19 @@ func (e *Engine) claudeMarketplaces() map[string]knownMarketplace {
 	return out
 }
 
-func (e *Engine) claudeMarketplaceNames() []string { return sortedKeys(e.claudeMarketplaces()) }
+// claudeMarketplaceNames are Claude Code's marketplaces: those it knows and
+// those cloned in its marketplaces folder.
+func (e *Engine) claudeMarketplaceNames() []string {
+	names := sortedKeys(e.claudeMarketplaces())
+	entries, _ := os.ReadDir(filepath.Join(e.home(), ".claude", "plugins", "marketplaces"))
+	for _, en := range entries {
+		if en.IsDir() && !strings.HasPrefix(en.Name(), ".") && !hasName(names, en.Name()) {
+			names = append(names, en.Name())
+		}
+	}
+	sort.Strings(names)
+	return names
+}
 
 // localMarketplace is the folder Claude Code cloned a marketplace into.
 func (e *Engine) localMarketplace(name string) (string, bool) {

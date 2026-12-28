@@ -358,7 +358,8 @@ func (st *stage) plain(err error) error {
 		return errOffline(host)
 	case strings.Contains(low, "authentication"), strings.Contains(low, "could not read username"), strings.Contains(low, "terminal prompts disabled"),
 		strings.Contains(low, "repository not found"), strings.Contains(low, "403"), strings.Contains(low, "401"), strings.Contains(low, "credential"),
-		strings.Contains(low, "invalid username or password"):
+		strings.Contains(low, "invalid username or password"), strings.Contains(low, "cannot prompt"), strings.Contains(low, "unable to get password"),
+		strings.Contains(low, "interactivity has been disabled"):
 		return errSignIn(host, strings.TrimSuffix(st.link.Repo, ".git"))
 	case strings.Contains(low, "couldn't find remote ref"), strings.Contains(low, "not our ref"), strings.Contains(low, "unadvertised object"),
 		strings.Contains(low, "does not appear to be a git repository"), strings.Contains(low, "no such remote"), strings.Contains(low, "not found"):
@@ -436,7 +437,10 @@ func (st *stage) fetchGit() error {
 	if out, err := st.run("", "-C", st.src, "show", "-s", "--format=%cI", st.commit); err == nil {
 		st.date, _ = time.Parse(time.RFC3339, strings.TrimSpace(out))
 	}
-	out, err := st.run("", "-C", st.src, "ls-tree", "-r", "-l", "-z", "--full-tree", st.commit)
+	// Modes and names only: with no file contents fetched, asking for their
+	// sizes (ls-tree -l) would fetch every blob one by one. The watchdog
+	// holds the bytes instead.
+	out, err := st.run("", "-C", st.src, "ls-tree", "-r", "-z", "--full-tree", st.commit)
 	if err != nil {
 		return st.plain(err)
 	}
@@ -447,11 +451,10 @@ func (st *stage) fetchGit() error {
 			continue
 		}
 		f := strings.Fields(head)
-		if len(f) < 4 {
+		if len(f) < 3 {
 			continue
 		}
-		size, _ := strconv.ParseInt(f[3], 10, 64)
-		st.tree[p] = treeEntry{mode: f[0], size: size}
+		st.tree[p] = treeEntry{mode: f[0]}
 	}
 	if st.path != "" {
 		found := false

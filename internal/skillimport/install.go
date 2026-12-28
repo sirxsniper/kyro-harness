@@ -278,9 +278,6 @@ func (e *Engine) plan(ctx context.Context, r Request, a Asker) (*Plan, error) {
 	if l.Note != "" {
 		e.out("info", l.Note)
 	}
-	if l.Command != "" {
-		e.out("info", "Read the source out of the command; nothing was run.")
-	}
 	plan := &Plan{Link: l, ModelFound: r.Model && !r.UserGave}
 	dir, scope := e.o.UserDir, "user"
 	if r.Project {
@@ -352,10 +349,7 @@ func (e *Engine) plan(ctx context.Context, r Request, a Asker) (*Plan, error) {
 		return plan, fmt.Errorf("%s is not a plugin: it has no plugin.json", r.Source)
 	}
 	if harness == "" {
-		harness = lay.Harness
-		if strings.Contains(strings.ToLower(st.source), "github.com/anthropics/skills") {
-			harness = "anthropic"
-		}
+		harness = sourceHarness(st.source, lay.Harness)
 	}
 	base := &bundle{scope: scope, plugins: dir, st: st, harness: harness, marketplace: mkt, link: l.Typed, native: r.Native, recKind: recKind}
 	if l.Command != "" {
@@ -412,6 +406,26 @@ func (e *Engine) plan(ctx context.Context, r Request, a Asker) (*Plan, error) {
 		}
 	}
 	return plan, nil
+}
+
+// sourceHarness is the app a source's skills were written for: what the
+// files show, or, for plain Agent Skills, what the well-known source is
+// (Anthropic's skills, Claude Code's plugins, pi's, DeepSeek Harness's).
+func sourceHarness(source, found string) string {
+	src := strings.ToLower(source)
+	switch {
+	case strings.Contains(src, "github.com/anthropics/skills"):
+		return "anthropic"
+	case found != "agents" && found != "":
+		return found
+	case strings.Contains(src, "github.com/anthropics/claude-"):
+		return "claude"
+	case strings.Contains(src, "github.com/badlogic/pi-"), strings.Contains(src, "github.com/earendil-works/"):
+		return "pi"
+	case strings.Contains(src, "deepseek-harness"), strings.Contains(src, "/dsh-"):
+		return "dsh"
+	}
+	return found
 }
 
 // lookingAt names what is fetched, for the first line.
@@ -848,7 +862,9 @@ func (e *Engine) entryBundle(ctx context.Context, plan *Plan, base *bundle, mlay
 			return nil, err
 		}
 		b.lay, b.kind, b.skills = lay, lay.Kind, lay.Skills
-		if b.desc == "" {
+		// The plugin's own description (an update reads it the same way),
+		// else the marketplace's words for it.
+		if lay.Description == "" {
 			b.desc = en.Description
 		}
 		return &b, nil
@@ -954,10 +970,14 @@ func (e *Engine) build(b *bundle) error {
 	lay := b.lay
 	if b.version == "" {
 		b.version = firstOf(lay.Version, b.st.version, shortHash(b.st.commit))
+		if b.kind == "skill-collection" || b.kind == "flat-skills" {
+			// Picked skills: the commit says the version, not the collection's own.
+			b.version = firstOf(shortHash(b.st.commit), b.st.version, lay.Version)
+		}
 	}
 	if b.desc == "" {
 		b.desc = lay.Description
-		if b.desc == "" && len(b.skills) == 1 {
+		if len(b.skills) == 1 && (b.desc == "" || b.kind == "skill-collection" || b.kind == "flat-skills") {
 			b.desc = b.skills[0].Description
 		}
 	}
@@ -1431,7 +1451,7 @@ func (bd *bundle) describe(p *Plan) string {
 	}
 	head := fmt.Sprintf("Install %q from %s", bd.name, from)
 	if bd.rel != "" && bd.st.kind == "git" {
-		head += " (" + bd.rel + ")"
+		at = append([]string{bd.rel}, at...)
 	}
 	if len(at) > 0 {
 		head += " (" + strings.Join(at, ", ") + ")"

@@ -276,6 +276,14 @@ func (e *Engine) candidate(ctx context.Context, in Installed, ref string) (*pend
 			}
 		}
 	}
+	if rec.Entry != "" && lay.Kind == "claude-marketplace" {
+		// A marketplace's own entry: its description is the marketplace's.
+		for _, en := range lay.Plugins {
+			if strings.EqualFold(en.Name, rec.Entry) {
+				b.desc = en.Description
+			}
+		}
+	}
 	if rec.Format == "skill" && len(b.skills) == 1 {
 		b.kind = "skill"
 	}
@@ -304,10 +312,17 @@ func (e *Engine) candidate(ctx context.Context, in Installed, ref string) (*pend
 	descDiff := old.Description != nm.Description && nm.Description != ""
 	os.RemoveAll(tmp)
 	if len(changes) == 0 && len(hookDiff) == 0 && len(serverDiff) == 0 && !descDiff {
-		if st.commit != rec.Commit && st.commit != "" {
-			// Nothing of it changed upstream: only the commit moves on.
+		if st.commit != rec.Commit && st.commit != "" || ref != "" && ref != rec.Ref {
+			// Nothing of it changed upstream: only the commit moves on (and
+			// the ref asked for is the one followed from now on).
 			rec.Commit, rec.Updated = st.commit, e.o.Now().Format(time.RFC3339)
+			if ref != "" {
+				rec.Ref = ref
+			}
 			WriteRecord(in.Dir, rec)
+			if ref != "" {
+				e.out("ok", fmt.Sprintf("%s follows %s now (%s); its files are the same.", in.Name, ref, shortOr(st.commit)))
+			}
 		}
 		plan.cleanup()
 		return nil, nil
