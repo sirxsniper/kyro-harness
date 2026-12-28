@@ -212,7 +212,7 @@ func TestDeskSkillAskThenYes(t *testing.T) {
 	if _, err := os.Stat(dest); err == nil {
 		t.Fatal("installed before the answer")
 	}
-	r, err = deskTool(t, map[string]any{"op": "skill", "action": "add", "source": src, "folder": folder, "yes": true, "answer": 0})
+	r, err = deskTool(t, map[string]any{"op": "skill", "action": "add", "source": src, "folder": folder, "yes": true, "answer": 0, "asked": []string{r.Ask.ID}})
 	if err != nil || !r.Done || !r.Reload || !strings.Contains(joinLines(r.Lines), "Installed pdf") {
 		t.Fatalf("add: %+v %v", r, err)
 	}
@@ -249,7 +249,7 @@ func TestDeskSkillAskThenYes(t *testing.T) {
 	}
 	r, err = deskTool(t, map[string]any{"op": "skill", "action": "remove", "name": "pdf", "folder": folder})
 	if err == nil && r.Ask != nil {
-		r, err = deskTool(t, map[string]any{"op": "skill", "action": "remove", "name": "pdf", "folder": folder, "yes": true, "answer": 0})
+		r, err = deskTool(t, map[string]any{"op": "skill", "action": "remove", "name": "pdf", "folder": folder, "yes": true, "answer": 0, "asked": []string{r.Ask.ID}})
 	}
 	if err != nil || !r.Done {
 		t.Fatalf("remove: %+v %v", r, err)
@@ -276,7 +276,7 @@ func TestDeskSkillMultiPick(t *testing.T) {
 	if r.Ask.Items[0].Label != "alpha" || !strings.Contains(r.Ask.Items[1].Detail, "The beta skill") {
 		t.Fatalf("rows %+v", r.Ask.Items)
 	}
-	r, err = deskTool(t, map[string]any{"op": "skill", "action": "add", "source": src, "folder": folder, "yes": true, "picks": []int{0, 2}})
+	r, err = deskTool(t, map[string]any{"op": "skill", "action": "add", "source": src, "folder": folder, "yes": true, "picks": []int{0, 2}, "picksFor": r.Ask.ID})
 	if err != nil || !r.Done {
 		t.Fatalf("add the ticked: %+v %v", r, err)
 	}

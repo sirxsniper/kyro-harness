@@ -157,6 +157,11 @@ func (e *Engine) Update(ctx context.Context, name string, o UpdateOptions, a Ask
 		for _, p := range ready {
 			edits = edits || len(p.edits) > 0
 		}
+		var plans []*Plan
+		for _, p := range ready {
+			plans = append(plans, p.plan)
+		}
+		pin(a, plans...)
 		var i int
 		var err error
 		switch {
@@ -717,6 +722,7 @@ func (e *Engine) Rollback(name string, project bool, root string, a Asker) error
 	if runs && on {
 		detail.WriteString("    What runs changed: its hooks and MCP servers are off again until you turn them on.\n")
 	}
+	pinDir(a, prev)
 	ok, err := a.Confirm("Go back to the version of "+bundle+" before its last update?", detail.String(), "Go back", "No")
 	switch {
 	case errors.Is(err, ErrNoOneToAsk):
@@ -786,6 +792,7 @@ func (e *Engine) SetPrograms(name string, on bool, a Asker) error {
 			b.WriteString("  MCP server " + l + "\n")
 		}
 		b.WriteString("They run programs on this computer with your permissions, whenever Kyro starts or uses a tool.\n")
+		pinDir(a, in.Dir)
 		ok, err := a.Confirm("Let "+bundle+"'s hooks and MCP servers run?", b.String(), "Turn them on", "No")
 		switch {
 		case errors.Is(err, ErrNoOneToAsk):

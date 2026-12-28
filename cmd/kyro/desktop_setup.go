@@ -14,6 +14,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,6 +76,11 @@ type deskAsk struct {
 	// dialog's two buttons.
 	Multi bool          `json:"multi,omitempty"`
 	Items []deskAskItem `json:"items,omitempty"`
+	// ID (kyro skill's questions) is what this question shows and what
+	// its yes would install: the window sends it back with the answer
+	// (asked, or picksFor for a pick list), and an answer counts only for
+	// the question with that id.
+	ID string `json:"id,omitempty"`
 }
 
 // deskAskItem is one row of a pick list.
@@ -105,12 +112,18 @@ type deskRun struct {
 	yes    bool // the user said yes: questions are answered so
 	answer int  // the option chosen, for a question of several
 	// answers are the options chosen for the import engine's questions in
-	// the order it asks them (kyro skill), and picks the rows ticked in its
-	// pick list (nil: not ticked yet).
-	answers []int
-	picks   []int
-	lines   []deskLine
-	ask     *deskAsk
+	// the order it asks them (kyro skill), asked the id of the question
+	// each one answers, picks the rows ticked in its pick list (nil: not
+	// ticked yet) and picksFor that list's id. changed: an answer was for
+	// a question that is not asked now (the source changed since, or an
+	// earlier question went away).
+	answers  []int
+	asked    []string
+	picks    []int
+	picksFor string
+	changed  bool
+	lines    []deskLine
+	ask      *deskAsk
 }
 
 var reANSI = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
@@ -664,12 +677,18 @@ type deskSkillRequest struct {
 	Bundle bool `json:"bundle"`
 	// Yes, Answer, Answers and Picks answer the questions a call before
 	// returned: Answers are the options chosen, in the order the questions
-	// came (Answer is the first when Answers is empty), and Picks the rows
-	// ticked in a pick list (ask.multi).
-	Yes     bool  `json:"yes"`
-	Answer  int   `json:"answer"`
-	Answers []int `json:"answers"`
-	Picks   []int `json:"picks"`
+	// came (Answer is the first when Answers is empty), with Asked the id
+	// of the question each one answers (ask.id), and Picks the rows ticked
+	// in a pick list (ask.multi), with PicksFor its id. Each call fetches
+	// again: an answer counts only for the question with its id, so when
+	// what a question shows or would install changed since, it comes back
+	// as a new ask.
+	Yes      bool     `json:"yes"`
+	Answer   int      `json:"answer"`
+	Answers  []int    `json:"answers"`
+	Asked    []string `json:"asked"`
+	Picks    []int    `json:"picks"`
+	PicksFor string   `json:"picksFor"`
 }
 
 // deskSkillList is the answer to skill list (and find): every skill for
@@ -737,17 +756,48 @@ type deskSkillFolder struct {
 // deskSkillBudget is the most the prompt's list of skills takes (ext's).
 const deskSkillBudget = 32 << 10
 
-// deskAsker asks the import engine's questions in the window: each
-// question takes the next answer the request carries, and the first one
-// with no answer comes back as ask (the engine stops there; nothing was
-// written). A collection's "which?" goes straight to its pick list.
+// deskAsker asks the import engine's questions in the window. Each call
+// runs the engine from the start, so it fetches again: an answer the
+// request carries counts only for the question with the id it was given
+// for (ask.id: the question's words and options with what its yes would
+// install, skillimport.Pinner). The first question with no answer, or with
+// an answer given for another (the source changed since, or an earlier
+// question went away), comes back as ask; the engine stops there and
+// nothing is written. A collection's "which?" goes straight to its pick
+// list.
 type deskAsker struct {
-	r *deskRun
-	n int // the answers taken
+	r       *deskRun
+	n       int    // the answers taken
+	fetched string // what the engine fetched for the next question
 }
 
-func (a *deskAsker) next() (int, bool) {
+// Fetched is told what the engine fetched (skillimport.Pinner).
+func (a *deskAsker) Fetched(identity string) { a.fetched = identity }
+
+// id is a question's id: what it shows, its options or rows, and what was
+// fetched for it.
+func (a *deskAsker) id(kind, title, detail string, options []string, items []skillimport.Item) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", kind, a.fetched, title, detail)
+	for _, o := range options {
+		fmt.Fprintf(h, "%s\x00", o)
+	}
+	for _, it := range items {
+		fmt.Fprintf(h, "%s\x00%s\x00%t\x00", it.Label, it.Detail, it.On)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// next is the answer the request carries for the question with this id.
+func (a *deskAsker) next(id string) (int, bool) {
 	if !a.r.yes || a.n >= len(a.r.answers) {
+		return 0, false
+	}
+	if a.n >= len(a.r.asked) || a.r.asked[a.n] != id {
+		if a.n < len(a.r.asked) {
+			a.r.changed = true
+		}
+		a.n = len(a.r.answers) // nor is any later answer taken
 		return 0, false
 	}
 	v := a.r.answers[a.n]
@@ -755,12 +805,22 @@ func (a *deskAsker) next() (int, bool) {
 	return v, true
 }
 
+// ask keeps the question for the window, and says when it is asked again
+// because what it shows changed.
+func (a *deskAsker) ask(q *deskAsk) error {
+	if a.r.changed {
+		a.r.lines = append(a.r.lines, deskLine{"warn", "What this would install changed since you were asked: look at it again."})
+	}
+	a.r.ask = q
+	return errAsked
+}
+
 func (a *deskAsker) Confirm(title, detail, yes, no string) (bool, error) {
-	if v, ok := a.next(); ok {
+	id := a.id("confirm", title, detail, []string{yes, no}, nil)
+	if v, ok := a.next(id); ok {
 		return v == 0, nil
 	}
-	a.r.ask = &deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: []string{yes, no}}
-	return false, errAsked
+	return false, a.ask(&deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: []string{yes, no}, ID: id})
 }
 
 func (a *deskAsker) Choose(title, detail string, options []string) (int, error) {
@@ -768,32 +828,35 @@ func (a *deskAsker) Choose(title, detail string, options []string) (int, error) 
 		// "All N / Choose / No": the window's pick list has All itself.
 		return 1, nil
 	}
-	if v, ok := a.next(); ok {
+	id := a.id("choose", title, detail, options, nil)
+	if v, ok := a.next(id); ok {
 		if v < 0 || v >= len(options) {
 			return len(options) - 1, nil
 		}
 		return v, nil
 	}
-	a.r.ask = &deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: options}
-	return 0, errAsked
+	return 0, a.ask(&deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: options, ID: id})
 }
 
 func (a *deskAsker) ChooseMany(title, detail string, items []skillimport.Item) ([]int, error) {
+	id := a.id("multi", title, detail, nil, items)
 	if a.r.yes && a.r.picks != nil {
-		var out []int
-		for _, i := range a.r.picks {
-			if i >= 0 && i < len(items) {
-				out = append(out, i)
+		if a.r.picksFor == id {
+			var out []int
+			for _, i := range a.r.picks {
+				if i >= 0 && i < len(items) {
+					out = append(out, i)
+				}
 			}
+			return out, nil
 		}
-		return out, nil
+		a.r.changed = a.r.changed || a.r.picksFor != ""
 	}
-	ask := &deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: []string{"Install", "No"}, Multi: true}
+	ask := &deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: []string{"Install", "No"}, Multi: true, ID: id}
 	for _, it := range items {
 		ask.Items = append(ask.Items, deskAskItem{Label: it.Label, Detail: it.Detail, On: it.On})
 	}
-	a.r.ask = ask
-	return nil, errAsked
+	return nil, a.ask(ask)
 }
 
 func deskSkill(raw json.RawMessage) (any, error) {
@@ -812,7 +875,7 @@ func deskSkill(raw json.RawMessage) (any, error) {
 	case "list", "find":
 		return deskSkills(s, folder), nil
 	}
-	r := &deskRun{yes: req.Yes, answers: req.Answers, picks: req.Picks}
+	r := &deskRun{yes: req.Yes, answers: req.Answers, asked: req.Asked, picks: req.Picks, picksFor: req.PicksFor}
 	if req.Yes && len(r.answers) == 0 {
 		r.answers = []int{req.Answer}
 	}

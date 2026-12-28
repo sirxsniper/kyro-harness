@@ -43,6 +43,7 @@ type stage struct {
 	ref, path    string // as asked, and the folder inside the source
 	top          string // the part of path that is the stage's own (a copied folder's name, npm's package/)
 	commit       string
+	digest       string // a folder copied here: its files' sha256 (Plan.Identity)
 	date         time.Time
 	version      string // npm: the version taken
 
