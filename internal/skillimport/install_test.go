@@ -566,3 +566,31 @@ func TestSSHRewrite(t *testing.T) {
 	defer func() { gitCalls = nil }()
 	env.add(Request{Source: "git@bitbucket.org:o/r.git", Yes: true}, nil)
 }
+
+// Picking skills from a repository says only their needs: the repository's
+// CI requirements (.github/…/requirements.txt) and an unpicked skill's are
+// not what the bundle needs (the deepseek-harness pick of dsh-pr-description
+// and dsh-doc-writing said "Needs: .github/review-ownership/requirements.txt:
+// Python packages").
+func TestPickedSkillsSayOnlyTheirNeeds(t *testing.T) {
+	env := newEnv(t)
+	repo := gitRepo(t, map[string]string{
+		".github/review/requirements.txt":    "pyyaml\n",
+		"skills/docs/SKILL.md":               skillMD("docs", "Write the docs.", "Body."),
+		"skills/docs/requirements.txt":       "markdown\n",
+		"skills/charts/SKILL.md":             "---\nname: charts\ndescription: Draw charts.\ncompatibility: Python 3 with matplotlib\n---\nBody.\n",
+		"skills/charts/scripts/package.json": `{"dependencies": {"vega": "5"}}`,
+	})
+	if _, err := env.add(Request{Source: "git:" + repo, Pick: []string{"docs"}, Yes: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	said := env.said()
+	if !strings.Contains(said, "skills/docs/requirements.txt: Python packages") {
+		t.Fatalf("the picked skill's needs are said:\n%s", said)
+	}
+	for _, not := range []string{".github/review/requirements.txt", "matplotlib", "vega"} {
+		if strings.Contains(said, not) {
+			t.Errorf("says %s:\n%s", not, said)
+		}
+	}
+}

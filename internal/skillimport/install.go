@@ -1027,6 +1027,27 @@ func firstOf(list ...string) string {
 
 // ---- what a bundle gets ------------------------------------------------------------
 
+// pickedNeeds keeps the needs of a collection that belong to the skills
+// picked from it: a skill's compatibility line, and a package.json or
+// requirements.txt inside a picked skill's folder. The repository's own
+// (.github/…/requirements.txt of its CI) and an unpicked skill's are not
+// what the bundle needs.
+func pickedNeeds(needs []string, picked []Found) []string {
+	var out []string
+	for _, n := range needs {
+		what, _, _ := strings.Cut(n, ": ")
+		for _, f := range picked {
+			dir := strings.Trim(filepath.ToSlash(f.Dir), "/")
+			atRoot := dir == "" || dir == "."
+			if what == f.Name || !atRoot && strings.HasPrefix(what, dir+"/") || atRoot && !strings.Contains(what, "/") {
+				out = append(out, n)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // build works out every file a bundle gets and what is converted, from
 // what was fetched; nothing is written yet.
 func (e *Engine) build(b *bundle) error {
@@ -1045,7 +1066,11 @@ func (e *Engine) build(b *bundle) error {
 		}
 	}
 	b.skipped = append(b.skipped, lay.Skipped...)
-	b.needs = append(b.needs, lay.Needs...)
+	if b.kind == "skill-collection" || b.kind == "flat-skills" {
+		b.needs = append(b.needs, pickedNeeds(lay.Needs, b.skills)...)
+	} else {
+		b.needs = append(b.needs, lay.Needs...)
+	}
 	switch b.kind {
 	case "kyro-plugin":
 		// Its plugin.json is the bundle's own, written below: named as the
