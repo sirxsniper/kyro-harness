@@ -1341,6 +1341,7 @@ func deskMemory(raw json.RawMessage) (any, error) {
 		if err := json.Unmarshal(req.Value, &v); err != nil {
 			return nil, errors.New("the switches are on, auto and shared, each true or false")
 		}
+		sharedBefore := s.SharesWithCode()
 		if v.On != nil {
 			s.Memory = map[bool]string{true: "", false: "off"}[*v.On]
 		}
@@ -1358,7 +1359,16 @@ func deskMemory(raw json.RawMessage) (any, error) {
 		if err := s.Save(); err != nil {
 			return nil, err
 		}
-		res.Line = "Saved. Sessions take it at their next new conversation; the start of the prompt does not change."
+		var said []string
+		if v.On != nil || v.Auto != nil {
+			said = append(said, "Sessions take it at their next new conversation; the start of the prompt does not change.")
+		}
+		if v.Shared != nil && *v.Shared != sharedBefore {
+			// A session keeps the memory folder it started with (and its
+			// plugins folder until /reload): sharing changes at the start.
+			said = append(said, "Sharing with Kyro Code applies when Kyro Desktop starts again: open sessions keep the memory they started with.")
+		}
+		res.Line = strings.TrimSpace("Saved. " + strings.Join(said, " "))
 		st = memory.Open(config.MemoryRoot(s), memory.Options{})
 	default:
 		return nil, fmt.Errorf("unknown memory action %q", req.Action)
@@ -1381,8 +1391,7 @@ func deskMemory(raw json.RawMessage) (any, error) {
 		case memory.Project:
 			list(memory.Project, slug)
 		case memory.All:
-			list(memory.User, "")
-			list(memory.All, "")
+			list(memory.All, "") // yours and every project's
 		default:
 			list(memory.User, "")
 			list(memory.Project, slug)
