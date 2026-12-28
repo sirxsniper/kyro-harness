@@ -84,6 +84,10 @@ type Outcome struct {
 	Reason  string   // its stderr, for the model
 	Output  string   // stdout of the hooks, joined
 	Notices []string // failures, for the user
+	// Imported is what imported plugins' session_start hooks printed, which
+	// goes on the conversation's first message, never into the system prompt
+	// ("" until the import engine runs such hooks apart).
+	Imported string
 }
 
 // Matches reports whether a hook's match covers a tool: "" or "*" match

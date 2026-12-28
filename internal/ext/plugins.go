@@ -141,7 +141,7 @@ func ReadPlugin(dir string) (Plugin, error) {
 		return p, err
 	}
 	p.Manifest, p.Warnings = m, warnings
-	p.Skills = scanSkills(filepath.Join(dir, "skills"), p.Source())
+	p.Skills = scanSkills(SkillSource{Dir: filepath.Join(dir, "skills"), Source: p.Source()})
 	p.Commands = commands.LoadDir(filepath.Join(dir, "commands"), p.Source())
 	p.Themes, _ = filepath.Glob(filepath.Join(dir, "themes", "*.json"))
 	var guideWarnings []string
@@ -360,6 +360,29 @@ func (ps *Plugins) Load(userDir, projectDir string, disabled []string) {
 		}
 	}
 }
+
+// LoadOptions say where plugins load from and which are on.
+type LoadOptions struct {
+	UserDir, ProjectDir string
+	// Shared is Kyro Code's plugins folder, whose imported bundles Kyro
+	// Desktop loads too when it shares with it ("" for none).
+	Shared   string
+	Disabled []string
+	// ProgramsOn reports whether an imported plugin's hooks and MCP servers
+	// may run (plugin_programs_on); nil: none may.
+	ProgramsOn func(name string) bool
+}
+
+// LoadWith loads the plugins as o says. (Shared folders and the programs of
+// imported plugins are the import engine's to add; until then it loads the
+// user's and the project's as Load does.)
+func (ps *Plugins) LoadWith(o LoadOptions) {
+	ps.Load(o.UserDir, o.ProjectDir, o.Disabled)
+}
+
+// AgentDirs are the agents folders of the plugins in use, for their custom
+// agents (none until the import engine adds them).
+func (ps *Plugins) AgentDirs() []string { return nil }
 
 // List returns every plugin found, the broken and disabled ones included.
 func (ps *Plugins) List() []Plugin {
