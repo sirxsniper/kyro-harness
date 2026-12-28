@@ -718,11 +718,9 @@ func start(f *startFlags) (err error) {
 			s.TakeMemorySettings(fresh)
 		}
 	}
-	memCount := func() int { // yours and this project's, for the screen
-		if u, p, _ := memStore.Count(memProject); u+p > 0 {
-			return u + p
-		}
-		return len(tools.MemoryNotes(memDir))
+	memCount := func() int { // yours and this project's, for the screen (the store reads older plain notes too)
+		u, p, _ := memStore.Count(memProject)
+		return u + p
 	}
 	shell := tools.DefaultShell()
 	tools.ProbePlatform(shell) // found while the rest loads; the first prompt waits for it

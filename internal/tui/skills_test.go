@@ -24,6 +24,8 @@ type skillScreen struct {
 	s       *config.Settings
 	ex      *ext.Extensions
 	reloads int
+	// multi answers a pick list of the engine's (nil: none expected).
+	multi func(m *model)
 }
 
 func newSkillScreen(t *testing.T) *skillScreen {
@@ -98,6 +100,9 @@ func (ss *skillScreen) run(t *testing.T, cmd tea.Cmd, answer func(q string) stri
 			}
 		case <-deadline:
 			t.Fatalf("the command did not end; ask %v, pick %v, said:\n%s", ss.m.ask != nil, ss.m.pick != nil, strings.Join(printedText(ss.m), "\n"))
+		}
+		if p := ss.m.pick; p != nil && ss.multi != nil && strings.Contains(p.title, "space or enter ticks one") {
+			ss.multi(ss.m)
 		}
 		if a := ss.m.ask; a != nil {
 			want := answer(a.q.Text)
@@ -429,5 +434,50 @@ func TestDesktopMemoryScopes(t *testing.T) {
 	}
 	if n, _, _ := m.o.Memory.Count(testSlug); n != 1 {
 		t.Fatal("not in the store")
+	}
+}
+
+// A collection: the engine's "which?" in the question box, then its pick
+// list, where space ticks a row and the first row installs the ticked.
+func TestSkillsAddPickList(t *testing.T) {
+	ss := newSkillScreen(t)
+	m := ss.m
+	src := t.TempDir()
+	for _, n := range []string{"alpha", "beta", "gamma"} {
+		writeSkill(t, filepath.Join(src, "skills"), n, "description: The "+n+" skill.\n", "Do "+n+".")
+	}
+	var rows []string
+	ss.multi = func(m *model) {
+		rows = labels(m.pick)
+		for i, l := range rows {
+			if l == "[ ] beta" {
+				m.pick.sel = i
+			}
+		}
+		m.Update(tea.KeyMsg{Type: tea.KeySpace}) // beta ticked
+		m.pick.sel = 0
+		m.Update(tea.KeyMsg{Type: tea.KeyEnter}) // install the ticked one
+	}
+	asked := []string{}
+	ss.run(t, m.cmdSkills("add "+src), func(q string) string {
+		asked = append(asked, q)
+		if strings.HasPrefix(q, "Install") {
+			return "Install"
+		}
+		return "Choose"
+	})
+	if len(rows) != 4 || rows[0] != "Install nothing (tick some first)" || rows[1] != "[ ] alpha" {
+		t.Fatalf("the pick list %q (asked %q)", rows, asked)
+	}
+	var got []string
+	entries, _ := os.ReadDir(config.PluginsDir())
+	for _, e := range entries {
+		skills, _ := os.ReadDir(filepath.Join(config.PluginsDir(), e.Name(), "skills"))
+		for _, sk := range skills {
+			got = append(got, sk.Name())
+		}
+	}
+	if strings.Join(got, ",") != "beta" {
+		t.Fatalf("installed %v; said:\n%s", got, strings.Join(printedText(m), "\n"))
 	}
 }
