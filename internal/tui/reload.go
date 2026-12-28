@@ -44,7 +44,7 @@ func (m *model) extNow() extSet {
 }
 
 // cmdReload loads everything a start loads again: skills, plugins,
-// commands, hooks, MCP servers, the project's notes, memory and
+// commands, hooks, MCP servers, the project's notes and
 // permission rules. The conversation goes on; the next reply sees them.
 func (m *model) cmdReload() tea.Cmd {
 	if m.running {
@@ -109,7 +109,7 @@ func reloadText(before, after extSet, mcp ext.ReloadReport) string {
 			now = append(now, plural(c.n, c.word))
 		}
 	}
-	return head + " Now " + strings.Join(now, " · ") + ", with the project's notes, memory and permission rules read again."
+	return head + " Now " + strings.Join(now, " · ") + ", with the project's notes and permission rules read again."
 }
 
 func word(n int, one, many string) string {

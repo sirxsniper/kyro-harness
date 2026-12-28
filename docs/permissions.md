@@ -66,6 +66,28 @@ A ⚑ before the call's icon marks the row, so risky calls stand out down the le
 - **A port another program holds is taken.** A server is not started on a port a program Kyro did not start listens on (as the stop check tells them apart), whatever the mode: `Not run: port 8080 is held by php.exe (PID 27024), which Kyro did not start: leave it running. A port it holds is taken: use another port, such as $KYRO_PORT (8123).` A port Kyro's own program holds is left to the command, which may stop it first; when the command fails, the model is told which job holds it, to use it or stop it with the jobs tool. A call of the jobs tool typed as a shell command (`jobs stop 13; git status`), which the shell's own `jobs` would do nothing with, is called as the jobs tool when the command starts with it, with `|| true` after it or not (a stop waiting for the review of pictures as the tool's does, see [proof.md](proof.md#looking-at-the-pictures)), and the rest runs after it; one after another command, or piped, is refused with the call to make. The command is read as bash reads it, so `jobs list` in quoted text or a here-document (a commit message, notes written to a file) is no call. Servers are read from `php -S`, `python -m http.server`, `manage.py runserver`, `PORT=` and the port flags of common dev servers (`vite --port`, `gunicorn -b`, `http-server -p` and the like).
 - **Reserved ports.** `"reserved_ports": [8080, "8090-8092", 8888, 18080]` in `~/.kyro/settings.json` (yours only; none by default) keeps Kyro off those ports in every mode: a command that starts a server on one, or reaches one (`curl`, `wget`, `nc`, `Invoke-WebRequest`, any `http://localhost:8080` but in a command that only reads text, such as `grep`), is not run, nor one that runs a script naming one (`sh .kyro/checks/02-vote.sh`, `python "$KYRO_TMP/t.py"`), nor a browser address, a picture, a `jobs wait` URL or a check on one (the project's and the workflow's checks too); a check script is not written with one; the model is told to use another port. A process Kyro started that listens on one anyway (its port set in a file) is ended when its command ends or as its job starts. An entry that is not a port or a range such as `"8090-8092"` stops Kyro at the start, saying which.
 
+## Skills from a link, and memory
+
+- **An install is one question with what it adds.** `/skills add <link>`, `kyro skill add` and the model's `skill`
+  tool (`install`, when you say "add this skill <link>") show the preview first (each skill and its description, its
+  scripts and the tools of another app it mentions, its commands, agents, every hook's command and every MCP server)
+  and ask once: `Install` / `No`, or `Install, programs off` / `Install with them on` / `No` when it has hooks or
+  servers. In Bypass, a link you wrote yourself that brings one skill or bundle with no hooks or servers installs with
+  no question; everything else is asked in every mode. A link the model found itself (a web search, a page, a file) is
+  asked about in every mode, Bypass included, and the question's first line says the model found it. Esc, a typed
+  answer or no one to answer is No, and nothing is written. Subagents and read-only turns (`/plan`, `/ask`) cannot
+  install.
+- **An import's programs are off until you say yes.** Its hooks and MCP servers do not run, at install or after,
+  until `Install with them on`, `/settings` → Plugins `p`, or `kyro skill programs on <bundle>` (each shows the
+  commands first). An update that changes what runs turns them off again.
+- **Nothing in an import runs when it is installed**: no git hooks, submodules, package scripts, `!` lines of a skill,
+  hooks or servers; git fetches over https only and never asks for a sign-in. A skill's instructions are guidance: the
+  calls it suggests are judged as any other, and its `allowed-tools` grants nothing.
+- **Memory never asks.** The `memory` tool is a helper in every mode (subagents may only search); memory never keeps a
+  password, key or token (such a note is refused), and a password in a command a machine's record keeps is hidden.
+  Turning memory or automatic saving off (`/memory`, `/settings`, `kyro memory off`, `--no-memory`) changes no
+  permission and no prompt.
+
 ## Kyro Cloud
 
 `make_picture`, `retouch_picture` and `make_song` send a description (and maybe pictures) to Kyro Cloud, off this computer: they are judged as the web is, allowed in Auto, asked in Ask. Each picture a call sends (`images`, `mask`, `image`) is judged as `read_file` reads it, so a secret file such as `.env` is never sent unasked; `save_as` is judged as `write_file` writes the files the tool writes: the file with its real extension, and an animation's WebP and still or a song's `.txt` beside it (in the project, an edit; outside it, a write outside the project). A `save_as` that names a folder writes nothing: the tool refuses it before it sends anything. The worst of these decides. Kyro's own folder for them, `~/.kyro/media/<project>/`, is the tool's own write. Rules may name them: `"allow": ["make_picture"]`. See [kyro-cloud.md](kyro-cloud.md).

@@ -72,6 +72,28 @@ copies in the notes it kept on its own.
 
 - `/memory` in Kyro Code, and Settings › Memory in Kyro Desktop: your notes, this project's, the machines; search,
   add, change, undo, delete; memory and automatic saving on or off.
+
+  ```
+  Memory · 12 yours · 5 this project · 4 machines · search, add, change or delete
+    + Add a memory
+    Search memory…
+    Memory: on                     (enter switches it; saved to your settings)
+    Automatic saving: on
+  YOURS (EVERY PROJECT)
+    host · ct132 charades: The charades page runs in LXC CT 132 …      28 Dec 12:15
+  THIS PROJECT
+    …
+  MACHINES
+    10.11.11.4 CT 132 (root)       last used 28 Dec 12:05 in charades
+  ```
+
+  A note: change it, undo its last change, move it to yours or to this project, move it to KYRO.md (asked first; for
+  a rule of how to work, which KYRO.md has read in every conversation), or delete it. A machine: what was done there,
+  a note about it, work there with `/host`, or forget it. Another project's note (from a search) is changed from that
+  project. Nothing is loaded again: memory is in no prompt, so the model finds a change when a message names it or
+  when it searches. `/settings` has the same switches and counts under Memory.
+- `/host` with nothing after it offers the machines memory recorded, newest first (a container by the machine it runs
+  on), and a row to type another one.
 - On the command line:
 
   ```
