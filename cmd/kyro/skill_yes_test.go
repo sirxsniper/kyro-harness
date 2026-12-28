@@ -10,8 +10,8 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/skillimport"
 )
 
-// hookPlugin is a Claude Code plugin folder with one hook and one skill.
-func hookPlugin(t *testing.T) string {
+// claudeHookPlugin is a Claude Code plugin folder with one hook and one skill.
+func claudeHookPlugin(t *testing.T) string {
 	t.Helper()
 	src := filepath.Join(t.TempDir(), "hookdemo")
 	writeTestFile(t, filepath.Join(src, ".claude-plugin", "plugin.json"), `{"name": "hookdemo", "description": "A hook that says when a shell command ran.", "version": "1.0.0"}`)
@@ -25,7 +25,7 @@ func hookPlugin(t *testing.T) string {
 // add programs on hookdemo" (a command that does not exist).
 func TestSkillNoTerminalNamesTheCommand(t *testing.T) {
 	home, _, _ := skillEnv(t)
-	src := hookPlugin(t)
+	src := claudeHookPlugin(t)
 	if out, err := kyroSkill(t, "add", src, "-y"); err != nil || !strings.Contains(out, "Installed hookdemo") {
 		t.Fatalf("add: %v\n%s", err, out)
 	}
@@ -66,7 +66,7 @@ func TestSkillNoTerminalNamesTheCommand(t *testing.T) {
 // remove what it deletes.
 func TestSkillYesSaysWhatItAgreedTo(t *testing.T) {
 	skillEnv(t)
-	src := hookPlugin(t)
+	src := claudeHookPlugin(t)
 	if _, err := kyroSkill(t, "add", src, "-y"); err != nil {
 		t.Fatal(err)
 	}
