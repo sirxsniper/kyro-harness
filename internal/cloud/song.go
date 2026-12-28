@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 )
@@ -74,6 +73,13 @@ func (s *Service) Song(ctx context.Context, r SongRequest, progress func(string)
 	seconds := r.Seconds
 	if seconds == 0 {
 		seconds = cmpInt(sc.Duration.Default, 120)
+	}
+	ext := ".mp3"
+	if strings.EqualFold(strings.TrimSpace(r.Format), "wav") {
+		ext = ".wav"
+	}
+	if err := checkSaveAs(r.Root, r.SaveAs, ext); err != nil {
+		return MadeSong{}, err
 	}
 	if id == "" {
 		if err := songChecks(r, sc, seconds); err != nil {
@@ -372,8 +378,8 @@ func (s *Service) fetchSong(ctx context.Context, r SongRequest, sc *Songs, id st
 	title := strings.TrimSpace(st.Title)
 	path, err := s.target(r.Root, r.SaveAs, slugOf(cmpOr(title, r.Prompt), "song"), extFor[mime])
 	if err != nil {
-		var te *takenError
-		if errors.As(err, &te) {
+		var le *lineError
+		if errors.As(err, &le) {
 			return MadeSong{}, err
 		}
 		return MadeSong{}, fmt.Errorf("Could not save the song to %s: %s.", path, plainErr(err))
@@ -428,23 +434,12 @@ func (s *Service) songText(path string, m MadeSong) string {
 	base := strings.TrimSuffix(path, extFor[m.MIME])
 	text := "Title: " + cmpOr(m.Title, "(none)") + "\nStyle: " + cmpOr(m.Style, "(none)") + "\n" +
 		"Made with Kyro Cloud (" + m.Model + ") on " + s.now().Format("2006-01-02") + ". " + m.Licence + "\n\n" + m.Lyrics + "\n"
-	for n := 1; n < 100; n++ {
-		p := base + ".txt"
-		if n > 1 {
-			p = fmt.Sprintf("%s-%d.txt", base, n)
-		}
-		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return ""
-		}
-		f.Close()
-		if _, _, err := write(p, func(w io.Writer) error { _, err := io.WriteString(w, text); return err }); err != nil {
-			return ""
-		}
-		return p
+	p, err := reserve(base, ".txt")
+	if err != nil {
+		return ""
 	}
-	return ""
+	if _, _, err := write(p, func(w io.Writer) error { _, err := io.WriteString(w, text); return err }); err != nil {
+		return ""
+	}
+	return p
 }

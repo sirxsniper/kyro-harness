@@ -1,6 +1,9 @@
 package permission
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
@@ -48,10 +51,90 @@ func (c *Checker) judgeCloud(pe *pathEnv, name string, args map[string]any) tool
 			worse(c.judgeTool("read_file", map[string]any{"file_path": p}))
 		}
 	}
-	if p := toolPath(args, "save_as"); p != "" {
+	for _, p := range c.cloudSaves(name, args) {
 		worse(c.judgeTool("write_file", map[string]any{"file_path": p}))
 	}
 	return tc
+}
+
+// cloudSaves are the files a call's save_as writes, as the tool writes
+// them (SaveAsPath, the same path on both sides): the file with the
+// extension it is given (a picture's .png, an animation's .gif, a song's
+// .mp3 or .wav), and what goes beside it (an animation's .webp and its
+// still, a song's .txt). None when save_as names a folder: the tool
+// refuses that before it sends anything.
+func (c *Checker) cloudSaves(name string, args map[string]any) []string {
+	saveAs := toolPath(args, "save_as")
+	if saveAs == "" {
+		return nil
+	}
+	ext, beside := ".png", []string(nil)
+	switch name {
+	case "make_song":
+		ext, beside = ".mp3", []string{".txt"}
+		if strings.EqualFold(strings.TrimSpace(argString(args, "format")), "wav") {
+			ext = ".wav"
+		}
+	case "retouch_picture":
+		if strings.EqualFold(strings.TrimSpace(argString(args, "action")), "animate") {
+			ext, beside = ".gif", []string{".webp", ".poster.png"}
+		}
+	}
+	root := c.Root
+	if root == "" {
+		root, _ = os.Getwd()
+	}
+	p, err := SaveAsPath(root, c.Home, saveAs, ext)
+	if err != nil {
+		return nil
+	}
+	out := []string{p}
+	for _, b := range beside {
+		out = append(out, strings.TrimSuffix(p, ext)+b)
+	}
+	return out
+}
+
+// SaveAsPath is the file a save_as of Kyro Cloud's tools writes, for the
+// tool that writes it and the checker that judges it: save_as resolved in
+// root as the file tools resolve a path (tools.Resolve: ~ is home, "" the
+// user's), with the extension ext (the file's real one) in place of its
+// own. A save_as that names a folder (".", "x/..", "assets/", a folder that
+// is there, a drive) is refused with one plain line, as the file would land
+// beside the folder, not in it: next to the project for ".".
+func SaveAsPath(root, home, saveAs, ext string) (string, error) {
+	given := strings.TrimSpace(saveAs)
+	p := given
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(root, p)
+	}
+	p = filepath.Clean(p)
+	last := given[strings.LastIndexAny(given, `/\`)+1:]
+	folder := last == "" || last == "." || last == ".." || last == "~" || filepath.Dir(p) == p
+	if !folder {
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			folder = true
+		}
+	}
+	if folder {
+		name := "picture"
+		if ext == ".mp3" || ext == ".wav" {
+			name = "song"
+		}
+		return p, fmt.Errorf("save_as %s is a folder: give it a file name, such as %s.", given, filepath.ToSlash(filepath.Join(given, name+ext)))
+	}
+	base := filepath.Base(p)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if stem == "" {
+		stem = base // .env: .env.png
+	}
+	return filepath.Join(filepath.Dir(p), stem+ext), nil
 }
 
 // cutDetail is s cut to n characters, on a rune.

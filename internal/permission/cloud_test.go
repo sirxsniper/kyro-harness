@@ -1,7 +1,9 @@
 package permission
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -10,7 +12,6 @@ import (
 // project is an edit, outside it a write outside the project; a rule may
 // name the tool.
 func TestCloudToolsJudged(t *testing.T) {
-	outside := filepath.Join(testHome, "Pictures", "hero.png")
 	cases := []struct {
 		tool string
 		args map[string]any
@@ -24,7 +25,7 @@ func TestCloudToolsJudged(t *testing.T) {
 		{"retouch_picture", map[string]any{"image": ".env", "action": "upscale"}, CatSecrets, d3{AskUser, AskUser, Allow}},
 		{"make_picture", map[string]any{"prompt": "x", "images": []any{"a.png"}, "mask": ".env"}, CatSecrets, d3{AskUser, AskUser, Allow}},
 		{"make_picture", map[string]any{"prompt": "x", "save_as": "assets/hero.png"}, CatWeb, d3{AskUser, Allow, Allow}},
-		{"make_picture", map[string]any{"prompt": "x", "save_as": outside}, CatSystem, d3{AskUser, AskUser, Allow}},
+		{"make_picture", map[string]any{"prompt": "x", "save_as": "../Pictures/hero.png"}, CatSystem, d3{AskUser, AskUser, Allow}},
 	}
 	for _, c := range cases {
 		for i, m := range modes {
@@ -47,5 +48,68 @@ func TestCloudToolsJudged(t *testing.T) {
 	}
 	if v := checker(Auto, Rules{Deny: []string{"make_song"}}).Tool("make_song", map[string]any{"prompt": "x"}); v.Decision != Deny {
 		t.Errorf("deny rule: %v", v.Decision)
+	}
+}
+
+// save_as is judged as the file the tool writes (SaveAsPath, which the tool
+// calls too): its extension the file's, beside it what goes with it; a
+// folder has no file (the tool refuses it before sending anything).
+func TestCloudSaveAsJudgedAsWritten(t *testing.T) {
+	home := scratchFreeHome(t)
+	root := filepath.Join(home, "proj")
+	os.MkdirAll(filepath.Join(root, "assets"), 0o755)
+	for _, c := range []struct{ saveAs, ext, want string }{
+		{"assets/hero.jpg", ".png", filepath.Join(root, "assets", "hero.png")},
+		{"hero", ".png", filepath.Join(root, "hero.png")},
+		{".env", ".png", filepath.Join(root, ".env.png")},
+		{"~/Pictures/x.webp", ".png", filepath.Join(home, "Pictures", "x.png")},
+		{"../out/x.png", ".gif", filepath.Join(filepath.Dir(root), "out", "x.gif")},
+		{" song.wav ", ".mp3", filepath.Join(root, "song.mp3")},
+	} {
+		if got, err := SaveAsPath(root, home, c.saveAs, c.ext); err != nil || got != c.want {
+			t.Errorf("%q: %q %v, want %q", c.saveAs, got, err, c.want)
+		}
+	}
+	for _, f := range []string{".", "./", "assets/..", "assets/", `assets\`, "assets", "x/y/..", "~", root, filepath.VolumeName(root) + string(filepath.Separator)} {
+		if _, err := SaveAsPath(root, home, f, ".png"); err == nil || !strings.Contains(err.Error(), "is a folder") {
+			t.Errorf("%q: %v", f, err)
+		}
+	}
+	c := &Checker{Root: root, Home: home, Mode: Auto}
+	for _, x := range []struct {
+		tool string
+		args map[string]any
+		want []string
+	}{
+		{"make_picture", map[string]any{"prompt": "x", "save_as": "a.jpg"}, []string{"a.png"}},
+		{"retouch_picture", map[string]any{"image": "f.png", "action": "upscale", "save_as": "a"}, []string{"a.png"}},
+		{"retouch_picture", map[string]any{"image": "f.png", "action": "animate", "save_as": "anim.gif"}, []string{"anim.gif", "anim.webp", "anim.poster.png"}},
+		{"make_song", map[string]any{"prompt": "x", "save_as": "s.mp3"}, []string{"s.mp3", "s.txt"}},
+		{"make_song", map[string]any{"prompt": "x", "save_as": "s", "format": "wav"}, []string{"s.wav", "s.txt"}},
+		{"make_picture", map[string]any{"prompt": "x", "save_as": "."}, nil},
+		{"make_picture", map[string]any{"prompt": "x"}, nil},
+	} {
+		var want []string
+		for _, w := range x.want {
+			want = append(want, filepath.Join(root, w))
+		}
+		if got := c.cloudSaves(x.tool, x.args); strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%s %v: %q, want %q", x.tool, x.args, got, want)
+		}
+	}
+	// "." and "assets/.." are no write beside the project (the tool refuses
+	// them); "../x.png" still is.
+	for _, f := range []string{".", "assets/.."} {
+		if v := c.Tool("make_picture", map[string]any{"prompt": "x", "save_as": f}); v.Category != CatWeb {
+			t.Errorf("%q: %v %v", f, v.Category, v.Decision)
+		}
+	}
+	if v := c.Tool("make_picture", map[string]any{"prompt": "x", "save_as": "../x.png"}); v.Category != CatSystem || v.Decision != AskUser {
+		t.Errorf("../x.png: %v %v", v.Category, v.Decision)
+	}
+	// An animation outside the project is a write outside it, named by the
+	// GIF the tool writes.
+	if v := c.Tool("retouch_picture", map[string]any{"image": "f.png", "action": "animate", "save_as": "../a.gif"}); v.Category != CatSystem || !strings.Contains(v.Detail, "a.gif") {
+		t.Errorf("animate outside: %+v", v)
 	}
 }

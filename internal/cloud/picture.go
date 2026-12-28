@@ -154,6 +154,9 @@ func (s *Service) Picture(ctx context.Context, r PictureRequest, progress func(s
 	if limit := cmpInt(imgs.PromptMaxBytes, 2000); len(prompt) > limit {
 		return nil, fmt.Errorf("The picture's description is longer than Kyro Cloud takes (%d bytes). Make it shorter.", limit)
 	}
+	if err := checkSaveAs(r.Root, r.SaveAs, ".png"); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, pictureTotal)
 	defer cancel()
 	var path string
@@ -280,6 +283,13 @@ func (s *Service) Retouch(ctx context.Context, r RetouchRequest, progress func(s
 	if !offered {
 		return nil, &Error{Code: CodeNotSetUp, Message: "Kyro Cloud cannot " + strings.ReplaceAll(r.Action, "_", " ") + " pictures right now."}
 	}
+	saveExt := ".png"
+	if route == "animate" {
+		saveExt = ".gif"
+	}
+	if err := checkSaveAs(r.Root, r.SaveAs, saveExt); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, pictureTotal)
 	defer cancel()
 	maxPixels := editPixels
@@ -344,7 +354,13 @@ func (s *Service) Retouch(ctx context.Context, r RetouchRequest, progress func(s
 	var out []Made
 	saveAs := r.SaveAs
 	for _, p := range a.pics {
-		m, err := s.savePicture(r.Root, saveAs, slug, p)
+		var m Made
+		var err error
+		if route == "animate" && len(out) > 0 {
+			m, err = s.saveBeside(out[0].Path, p) // the WebP beside its GIF
+		} else {
+			m, err = s.savePicture(r.Root, saveAs, slug, p)
+		}
 		if err != nil {
 			return out, err
 		}

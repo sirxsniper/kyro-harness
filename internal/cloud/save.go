@@ -15,7 +15,7 @@ import (
 	"unicode"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
-	"github.com/sirxsniper/kyro-harness/internal/tools"
+	"github.com/sirxsniper/kyro-harness/internal/permission"
 )
 
 // Folder is where made files go for the project at root: custom (the
@@ -72,20 +72,26 @@ var extFor = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image
 	"audio/mpeg": ".mp3", "audio/wav": ".wav"}
 
 // target is where a made file goes, its name taken (an empty file holds it
-// until the file is written over it): save_as, resolved in root, its
-// extension the file's real one, never a file that is there already; or a
-// new name in the folder, <yyyy-mm-dd>-<hhmmss>-<slug><ext>, with -2, -3 on
-// a clash.
+// until the file is written over it): save_as as permission.SaveAsPath
+// makes it (resolved in root, its extension the file's real one, never a
+// folder; the path the checker judged), never a file that is there
+// already; or a new name in the folder, <yyyy-mm-dd>-<hhmmss>-<slug><ext>,
+// with -2, -3 on a clash.
 func (s *Service) target(root, saveAs, slug, ext string) (string, error) {
 	if strings.TrimSpace(saveAs) != "" {
-		p := tools.Resolve(root, strings.TrimSpace(saveAs))
-		p = strings.TrimSuffix(p, filepath.Ext(p)) + ext
+		p, err := permission.SaveAsPath(root, "", saveAs, ext)
+		if err != nil {
+			return p, &lineError{err.Error()}
+		}
+		if _, err := os.Lstat(p); err == nil {
+			return p, takenError(p) // before any folder is made for it
+		}
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return p, err
 		}
 		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if errors.Is(err, fs.ErrExist) {
-			return p, &takenError{path: p}
+			return p, takenError(p)
 		}
 		if err != nil {
 			return p, err
@@ -117,11 +123,48 @@ func (s *Service) target(root, saveAs, slug, ext string) (string, error) {
 	return dir, errors.New("too many files of that name")
 }
 
-// takenError is a save_as where a file is already.
-type takenError struct{ path string }
+// checkSaveAs refuses, before anything is sent, a save_as that names a
+// folder (ext: the extension the file is likely to have, for the example).
+func checkSaveAs(root, saveAs, ext string) error {
+	if strings.TrimSpace(saveAs) == "" {
+		return nil
+	}
+	if _, err := permission.SaveAsPath(root, "", saveAs, ext); err != nil {
+		return &lineError{err.Error()}
+	}
+	return nil
+}
 
-func (e *takenError) Error() string {
-	return "There is already a file at " + e.path + ". Give another save_as."
+// reserve takes the name <stem><ext> for a file that goes beside another
+// (an animation's WebP and still, a song's .txt), or <stem>-2<ext>, -3 when
+// one is there: never a file that is there already. An empty file holds it.
+func reserve(stem, ext string) (string, error) {
+	for n := 1; n < 100; n++ {
+		p := stem + ext
+		if n > 1 {
+			p = stem + "-" + strconv.Itoa(n) + ext
+		}
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return p, err
+		}
+		f.Close()
+		return p, nil
+	}
+	return stem + ext, errors.New("too many files of that name")
+}
+
+// lineError is an error that is already the plain line to answer.
+type lineError struct{ line string }
+
+func (e *lineError) Error() string { return e.line }
+
+// takenError is a save_as where a file is already.
+func takenError(path string) error {
+	return &lineError{"There is already a file at " + path + ". Give another save_as."}
 }
 
 // write writes a file at path (held by target) from fill, through a
@@ -171,15 +214,33 @@ func hexSum(h hash.Hash) string { return hex.EncodeToString(h.Sum(nil)) }
 // savePicture saves one picture Kyro Cloud made (and a GIF's still beside
 // it), as a Made.
 func (s *Service) savePicture(root, saveAs, slug string, p pic) (Made, error) {
-	ext := extFor[p.mime]
-	path, err := s.target(root, saveAs, slug, ext)
+	path, err := s.target(root, saveAs, slug, extFor[p.mime])
 	if err != nil {
-		var te *takenError
-		if errors.As(err, &te) {
+		var le *lineError
+		if errors.As(err, &le) {
 			return Made{}, err
 		}
 		return Made{}, fmt.Errorf("Could not save the picture to %s: %s.", path, plainErr(err))
 	}
+	return s.saveAt(path, p)
+}
+
+// saveBeside saves another picture of the same answer beside the file at
+// path, by its name (an animation's WebP beside its GIF, wherever save_as
+// put that), never over a file that is there.
+func (s *Service) saveBeside(path string, p pic) (Made, error) {
+	stem := strings.TrimSuffix(path, filepath.Ext(path))
+	at, err := reserve(stem, extFor[p.mime])
+	if err != nil {
+		return Made{}, fmt.Errorf("Could not save the picture to %s: %s.", at, plainErr(err))
+	}
+	return s.saveAt(at, p)
+}
+
+// saveAt writes a picture at path (held by target or reserve), and a GIF's
+// still beside it as <name>.poster.png (-2 when one is there).
+func (s *Service) saveAt(path string, p pic) (Made, error) {
+	ext := extFor[p.mime]
 	sha, n, err := write(path, func(w io.Writer) error { _, err := w.Write(p.data); return err })
 	if err != nil {
 		return Made{}, fmt.Errorf("Could not save the picture to %s: %s.", path, plainErr(err))
@@ -190,9 +251,10 @@ func (s *Service) savePicture(root, saveAs, slug string, p pic) (Made, error) {
 	}
 	if p.mime == "image/gif" {
 		if still := poster(p.data); still != nil {
-			pp := strings.TrimSuffix(path, ext) + ".poster.png"
-			if _, _, err := write(pp, func(w io.Writer) error { _, err := w.Write(still); return err }); err == nil {
-				m.Poster, m.PosterPath = still, pp
+			if pp, err := reserve(strings.TrimSuffix(path, ext)+".poster", ".png"); err == nil {
+				if _, _, err := write(pp, func(w io.Writer) error { _, err := w.Write(still); return err }); err == nil {
+					m.Poster, m.PosterPath = still, pp
+				}
 			}
 		}
 	}

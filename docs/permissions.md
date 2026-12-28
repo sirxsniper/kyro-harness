@@ -68,7 +68,7 @@ A ⚑ before the call's icon marks the row, so risky calls stand out down the le
 
 ## Kyro Cloud
 
-`make_picture`, `retouch_picture` and `make_song` send a description (and maybe pictures) to Kyro Cloud, off this computer: they are judged as the web is, allowed in Auto, asked in Ask. Each picture a call sends (`images`, `mask`, `image`) is judged as `read_file` reads it, so a secret file such as `.env` is never sent unasked; `save_as` is judged as `write_file` writes (in the project, an edit; outside it, a write outside the project). The worst of these decides. Kyro's own folder for them, `~/.kyro/media/<project>/`, is the tool's own write. Rules may name them: `"allow": ["make_picture"]`. See [kyro-cloud.md](kyro-cloud.md).
+`make_picture`, `retouch_picture` and `make_song` send a description (and maybe pictures) to Kyro Cloud, off this computer: they are judged as the web is, allowed in Auto, asked in Ask. Each picture a call sends (`images`, `mask`, `image`) is judged as `read_file` reads it, so a secret file such as `.env` is never sent unasked; `save_as` is judged as `write_file` writes the files the tool writes: the file with its real extension, and an animation's WebP and still or a song's `.txt` beside it (in the project, an edit; outside it, a write outside the project). A `save_as` that names a folder writes nothing: the tool refuses it before it sends anything. The worst of these decides. Kyro's own folder for them, `~/.kyro/media/<project>/`, is the tool's own write. Rules may name them: `"allow": ["make_picture"]`. See [kyro-cloud.md](kyro-cloud.md).
 
 ## Always
 

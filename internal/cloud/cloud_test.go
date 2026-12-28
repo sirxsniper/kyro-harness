@@ -328,6 +328,56 @@ func TestNamesAndSaveAs(t *testing.T) {
 	}
 }
 
+// A save_as that names a folder is refused before anything is sent: "."
+// and "assets/.." would have written <project>.png beside the project,
+// "assets/" and the folder assets an assets.png beside the folder.
+func TestSaveAsFolderRefused(t *testing.T) {
+	f := newFake(t)
+	svc := f.service(nil)
+	root := filepath.Join(t.TempDir(), "proj")
+	os.MkdirAll(filepath.Join(root, "assets"), 0o755)
+	os.WriteFile(filepath.Join(root, "face.png"), pngOf(64, 64), 0o644)
+	for _, c := range []struct{ tool, saveAs, example string }{
+		{"make_picture", ".", "picture.png"},
+		{"make_picture", "assets/..", "picture.png"},
+		{"make_picture", "assets/", "assets/picture.png"},
+		{"make_picture", `assets\`, "assets/picture.png"},
+		{"make_picture", "assets", "assets/picture.png"},
+		{"make_picture", root, filepath.ToSlash(filepath.Join(root, "picture.png"))},
+		{"retouch_picture", ".", "picture.gif"},
+		{"make_song", "assets/x/..", "assets/song.mp3"},
+	} {
+		args := map[string]any{"prompt": "a fox", "save_as": c.saveAs}
+		if c.tool == "retouch_picture" {
+			args = map[string]any{"image": "face.png", "action": "animate", "save_as": c.saveAs}
+		}
+		res, _ := runTool(t, liveOn(svc), c.tool, root, args)
+		if want := "save_as " + c.saveAs + " is a folder: give it a file name, such as " + c.example + "."; !res.IsError || res.Content != want {
+			t.Errorf("%s %q: %+v, want %q", c.tool, c.saveAs, res, want)
+		}
+	}
+	if n := len(f.requests()); n != 0 {
+		t.Fatalf("%d requests were sent", n)
+	}
+	for _, p := range []string{root + ".png", root + ".gif", root + ".mp3", filepath.Join(root, "assets.png")} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s was written", p)
+		}
+	}
+	// A file in the folder is fine, its extension the file's own.
+	if res, _ := runTool(t, liveOn(svc), "make_picture", root, map[string]any{"prompt": "a fox", "save_as": "assets/fox.jpg"}); res.IsError || res.Link != filepath.Join(root, "assets", "fox.png") {
+		t.Fatalf("a file: %+v", res)
+	}
+	// A refused save_as makes no folder.
+	os.WriteFile(filepath.Join(root, "x.png"), []byte("mine"), 0o644)
+	if res, _ := runTool(t, liveOn(svc), "make_picture", root, map[string]any{"prompt": "a fox", "save_as": "x.png"}); !res.IsError {
+		t.Fatalf("taken: %+v", res)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "x.png")); string(b) != "mine" {
+		t.Fatal("the user's x.png was written over")
+	}
+}
+
 // Upscaling a 1024×1024 picture 4× would pass 4 MP: Kyro sends 2× and the
 // result says so. A small one goes 4×.
 func TestUpscaleStaysWithin4MP(t *testing.T) {
@@ -381,6 +431,30 @@ func TestAnimateSavesBoth(t *testing.T) {
 	}
 	if got := f.requests()[0]; got.fields["motion"] != "wink" {
 		t.Fatalf("motion: %+v", got)
+	}
+	// With save_as the WebP and the still go beside the GIF, never over a
+	// file that is there: the user's own anim.poster.png stays.
+	mine := filepath.Join(root, "anim.poster.png")
+	os.WriteFile(mine, []byte("mine"), 0o644)
+	res, _ = runTool(t, liveOn(svc), "retouch_picture", root, map[string]any{"image": "face.png", "action": "animate", "save_as": "anim.gif"})
+	if res.IsError || len(res.Media) != 1 {
+		t.Fatalf("save_as: %+v", res)
+	}
+	m = res.Media[0]
+	if m.Path != filepath.Join(root, "anim.gif") || len(m.Also) != 1 || m.Also[0] != filepath.Join(root, "anim.webp") {
+		t.Fatalf("save_as: %s %v", m.Path, m.Also)
+	}
+	if b, _ := os.ReadFile(mine); string(b) != "mine" {
+		t.Fatal("the user's anim.poster.png was written over")
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "anim.poster-2.png")); err != nil || picture.Sniff(b) != "image/png" {
+		t.Fatalf("the still: %v", err)
+	}
+	// Again with anim.gif's name free but the WebP's taken: anim-2.webp.
+	os.Rename(filepath.Join(root, "anim.gif"), filepath.Join(root, "moved.gif"))
+	res, _ = runTool(t, liveOn(svc), "retouch_picture", root, map[string]any{"image": "face.png", "action": "animate", "save_as": "anim.gif"})
+	if res.IsError || res.Media[0].Also[0] != filepath.Join(root, "anim-2.webp") {
+		t.Fatalf("webp taken: %+v", res)
 	}
 }
 

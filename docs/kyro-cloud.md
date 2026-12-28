@@ -16,7 +16,7 @@ A saved Kyro Cloud model is kept whatever a start finds. Signed out, the start s
 
 ## The three tools
 
-With Kyro Cloud on, every chat model gets three tools, local models included:
+With Kyro Cloud on, every chat model gets three tools, local models included (`retouch_picture` while the console has picture tools, `make_song` while it has a song model; a console answering that its service is down keeps the tools it had):
 
 | Tool | Does | Takes |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ The tools are decided when a conversation starts afresh (a new process, `/new`, 
 
 ## Where the files go
 
-`~/.kyro/media/<project>/` (Kyro Desktop: its own home's `media`), outside git, named `2026-12-28-153012-red-fox-sitting-in-snow.png` (the date, the time and the first words); a clash gets `-2`. `save_as` puts it in the project (its extension is the file's real one), and never over a file that is there: `There is already a file at <path>. Give another save_as.` `"kyro_cloud": {"folder": "D:/Made/{project}"}` changes the folder. A song has a `.txt` beside it with its title, style, where it was made, its licence and its lyrics. An animation keeps its GIF, its WebP and a still PNG (`<name>.poster.png`). Kyro never deletes anything there.
+`~/.kyro/media/<project>/` (Kyro Desktop: its own home's `media`), outside git, named `2026-12-28-153012-red-fox-sitting-in-snow.png` (the date, the time and the first words); a clash gets `-2`. `save_as` puts it in the project (its extension is the file's real one), and never over a file that is there: `There is already a file at <path>. Give another save_as.` A `save_as` that names a folder (`.`, `assets/`, `assets/..`, a folder that is there) is refused before anything is sent: `save_as assets/ is a folder: give it a file name, such as assets/picture.png.` `"kyro_cloud": {"folder": "D:/Made/{project}"}` changes the folder. A song has a `.txt` beside it with its title, style, where it was made, its licence and its lyrics. An animation keeps its GIF, its WebP and a still PNG (`<name>.poster.png`), side by side wherever the GIF goes; a file of those names that is there already stays, and Kyro's takes `-2` (`<name>-2.webp`, `<name>.poster-2.png`). Kyro never deletes anything there.
 
 In the terminal each file gets a line under its call, linked to the file: `⎿ saved …\2026-12-28-153012-red-fox.png · 1024×1024 · 2.1 MB`, a song `· 2:00 · 4.6 MB · lyrics: ….txt`. Pictures are also drawn where the terminal draws pictures (see [pictures.md](pictures.md)). `kyro -p` says each on stderr and lists them in `--output json`'s `media` (see [headless.md](headless.md#output)). Kyro Desktop shows pictures and plays songs in the conversation.
 
@@ -64,7 +64,7 @@ Each is one plain line, for you and the model:
 
 ## Permissions
 
-A call sends words, and maybe pictures, off this computer: it is judged as the web is, allowed in Auto, asked in Ask. Each picture it sends is judged as `read_file` reads it, so a secret file is never sent unasked; `save_as` as `write_file` writes. Rules may name the tools (`"allow": ["make_picture"]`). A run without the screen needs `--mode auto` or `--allow make_picture` (and the others). See [permissions.md](permissions.md).
+A call sends words, and maybe pictures, off this computer: it is judged as the web is, allowed in Auto, asked in Ask. Each picture it sends is judged as `read_file` reads it, so a secret file is never sent unasked; `save_as` as `write_file` writes the file the tool writes (its extension the file's, and an animation's WebP and still or a song's `.txt` beside it). Rules may name the tools (`"allow": ["make_picture"]`). A run without the screen needs `--mode auto` or `--allow make_picture` (and the others). See [permissions.md](permissions.md).
 
 ## Licence
 
