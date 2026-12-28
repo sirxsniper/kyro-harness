@@ -21,6 +21,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
+	"github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/sandbox"
 )
@@ -51,6 +52,9 @@ type Result struct {
 	// Link is a file or an address the screen's line for the call links
 	// to, such as the picture a screenshot saved ("" for none).
 	Link string
+	// Exit is run_shell_command's exit code: -1 when the command was
+	// stopped, timed out or left running; 0 for every other tool.
+	Exit int
 }
 
 // FileChange is one file as it was before a tool changed it and after.
@@ -209,7 +213,30 @@ type Env struct {
 	// works on a record of its own, so what it finds goes there through
 	// this. nil on the main agent, whose own record holds the workflow.
 	ReviewFails func(where string, failed map[string]string)
+
+	// Memory is the memory between conversations (nil: none here, as in
+	// a bench run), MemProject this project's name in it (the slug of its
+	// folder), and MemoryMode whether memory is on and whether it saves by
+	// itself (nil: both on).
+	Memory     *memory.Store
+	MemProject string
+	MemoryMode func() (on, auto bool)
+	// UserSaid reports whether the user's own words in this conversation
+	// hold a link or folder (any case; a trailing / or .git aside; owner/repo
+	// for its GitHub address): a skill to install that the model found
+	// itself is asked about first. nil: nothing counts as said.
+	UserSaid func(source string) bool
+	// Bypass reports whether the session's permission mode is Bypass (nil:
+	// it is not).
+	Bypass func() bool
+	// ReadOnly: the turn runs a command that changes no files (/ask, /plan's
+	// reading), so nothing is installed.
+	ReadOnly bool
 }
+
+// MemoryGuard refuses text memory must never keep (a password, key or
+// token). The memory tool sets it; until then it lets everything through.
+var MemoryGuard = func(text string) error { return nil }
 
 // Tool is one callable tool.
 type Tool interface {

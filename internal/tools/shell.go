@@ -403,6 +403,7 @@ func leftRunning(pid int, took time.Duration) Result {
 		Content: fmt.Sprintf("exit_code: -1\n%s after %s and left this command running: PID %d. Its output from here on is not read.", appStopWords(), Took(took), pid),
 		Display: fmt.Sprintf("left running · PID %d", pid),
 		IsError: true,
+		Exit:    -1,
 	}
 }
 
@@ -447,13 +448,14 @@ func commandResult(ctx context.Context, env *Env, command string, code int, stdo
 	}
 	// The screen already shows the command; the result line adds only the outcome.
 	disp := fmt.Sprintf("exit %d · %s", code, Took(took))
+	exit := code
 	switch {
 	case ctx.Err() != nil:
-		disp = "stopped · " + Took(took)
+		disp, exit = "stopped · "+Took(took), -1
 	case timedOut:
-		disp = "timed out · " + Took(timeout)
+		disp, exit = "timed out · "+Took(timeout), -1
 	}
-	return Result{Content: out.String(), Display: disp, IsError: code != 0}
+	return Result{Content: out.String(), Display: disp, IsError: code != 0, Exit: exit}
 }
 
 // capped stops buffering past max bytes but keeps draining.
