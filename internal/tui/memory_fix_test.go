@@ -126,3 +126,13 @@ func TestMemorySwitchNoMemorySession(t *testing.T) {
 		t.Fatalf("not said: %q", lastSaid(m))
 	}
 }
+
+// A conversation reopened from before the memory tool's rename shows its
+// save_memory calls as the memory tool's: the same label and mark, and no
+// look at git after one.
+func TestOldMemoryToolLabel(t *testing.T) {
+	icon, _ := toolLook("save_memory")
+	if toolLabel["save_memory"] != toolLabel["memory"] || icon != "✦" || !readOnlyTools["save_memory"] {
+		t.Fatalf("save_memory: label %q, mark %q, read-only %v", toolLabel["save_memory"], icon, readOnlyTools["save_memory"])
+	}
+}
