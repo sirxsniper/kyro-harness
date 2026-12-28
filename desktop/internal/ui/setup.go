@@ -138,8 +138,8 @@ func (d *Desktop) OpenEngineFile(req api.EngineFileRequest) (string, error) {
 		return "", errors.New("the engine gave no file")
 	}
 	how := "editor"
-	if got.Dir && req.Which == "home" {
-		how = "default" // the folder in Explorer
+	if got.Dir {
+		how = "default" // a folder (the home, memory's) in Explorer
 	}
 	return got.Path, d.OpenPath(api.OpenPathRequest{Path: got.Path, How: how})
 }
@@ -165,7 +165,10 @@ func (d *Desktop) Skill(req api.SkillRequest) (api.SetupResult, error) {
 	if !slices.Contains(api.SkillActions, req.Action) {
 		return out, fmt.Errorf("unknown skill action %q", req.Action)
 	}
-	if req.Project && strings.TrimSpace(req.Folder) == "" {
+	if !slices.Contains(api.SkillScopes, req.Scope) {
+		return out, fmt.Errorf("unknown scope %q: user, shared or project", req.Scope)
+	}
+	if (req.Project || req.Scope == "project") && strings.TrimSpace(req.Folder) == "" {
 		return out, errors.New("a project's skills need the project's folder")
 	}
 	f, err := d.setupFolder(req.Folder)
@@ -229,8 +232,34 @@ func (d *Desktop) Memory(req api.MemoryRequest) (api.MemoryResult, error) {
 	if !slices.Contains(api.MemoryActions, req.Action) {
 		return out, fmt.Errorf("unknown memory action %q", req.Action)
 	}
-	if req.Scope == "project" && strings.TrimSpace(req.Folder) == "" && (req.Action == "add" || req.Action == "move") {
-		return out, errors.New("a project's note needs the project's folder")
+	// The scope each action takes: list and search "" (yours and this
+	// project's), user, project or all; add and move user or project.
+	// Without a project open the folder sent is the app's own home, which
+	// is no project: its notes are yours, so a note is never saved as
+	// that folder's (where no list shows it).
+	noProject := strings.TrimSpace(req.Folder) == ""
+	switch req.Action {
+	case "add", "move":
+		if req.Scope == "" && req.Action == "add" && noProject {
+			req.Scope = "user"
+		}
+		if req.Scope != "user" && req.Scope != "project" {
+			return out, fmt.Errorf("a note goes to user (yours) or project (this project's), not %q", req.Scope)
+		}
+		if req.Scope == "project" && noProject {
+			return out, errors.New("a project's note needs the project's folder")
+		}
+	case "list", "search":
+		if !slices.Contains(api.MemoryScopes, req.Scope) {
+			return out, fmt.Errorf("unknown scope %q: user, project or all", req.Scope)
+		}
+		if req.Scope == "project" && noProject {
+			return out, errors.New("a project's notes need the project's folder")
+		}
+	default:
+		if req.Scope != "" {
+			return out, fmt.Errorf("%s takes no scope", req.Action)
+		}
 	}
 	switch req.Action {
 	case "change", "move", "undo", "delete", "host_forget":

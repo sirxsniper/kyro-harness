@@ -87,6 +87,9 @@ type ImportInfo struct {
 	Source  string `json:"source"`  // where it came from
 	Link    string `json:"link"`    // what the user typed
 	Commit  string `json:"commit"`
+	// Runs is what its hooks and MCP servers run, as one hash
+	// (skillimport.RunsHash): a yes to its programs is for this.
+	Runs string `json:"runs"`
 }
 
 // Imported reports whether the plugin is an import (kyro skill add), whose
@@ -420,6 +423,19 @@ func findPlugins(shared, userDir, projectDir string, disabled []string) []Plugin
 	return out
 }
 
+// serversOn is a plugin's MCP servers, each on.
+func serversOn(m map[string]config.MCPServer) map[string]config.MCPServer {
+	if len(m) == 0 {
+		return m
+	}
+	out := make(map[string]config.MCPServer, len(m))
+	for k, s := range m {
+		s.Enabled = nil
+		out[k] = s
+	}
+	return out
+}
+
 // Plugins is the session's set of plugins; it grows once a folder is trusted.
 type Plugins struct {
 	mu      sync.Mutex
@@ -444,6 +460,9 @@ type LoadOptions struct {
 	// ProgramsOn reports whether an imported plugin's hooks and MCP servers
 	// may run (plugin_programs_on); nil: none may.
 	ProgramsOn func(name string) bool
+	// ProgramsFor, when set, says it for what the import runs now (its
+	// record's runs: config.Settings.ProgramsOnFor), in place of ProgramsOn.
+	ProgramsFor func(name, runs string) bool
 }
 
 // LoadWith loads the plugins as o says: Kyro Code's imports from Shared
@@ -457,8 +476,23 @@ func (ps *Plugins) LoadWith(o LoadOptions) {
 	}
 	list := findPlugins(o.Shared, o.UserDir, o.ProjectDir, o.Disabled)
 	for i := range list {
-		if list[i].Imported() && list[i].RunsPrograms() {
-			list[i].ProgramsOff = o.ProgramsOn == nil || !o.ProgramsOn(list[i].Bundle())
+		p := &list[i]
+		if !p.Imported() || !p.RunsPrograms() {
+			continue
+		}
+		on := false
+		switch {
+		case o.ProgramsFor != nil:
+			on = o.ProgramsFor(p.Bundle(), p.Import.Runs)
+		case o.ProgramsOn != nil:
+			on = o.ProgramsOn(p.Bundle())
+		}
+		p.ProgramsOff = !on
+		if on {
+			// This app's yes runs its servers: an import's plugin.json
+			// keeps them off until a yes, and in the folder Kyro Desktop
+			// shares with Kyro Code that file says Kyro Code's own.
+			p.MCPServers = serversOn(p.MCPServers)
 		}
 	}
 	ps.mu.Lock()

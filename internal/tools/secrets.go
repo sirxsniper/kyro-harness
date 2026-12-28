@@ -44,7 +44,19 @@ var (
 	reEnvLike    = regexp.MustCompile(`\b[A-Za-z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_KEY|APIKEY)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
 	rePassword   = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pass|pwd|parola|parolă)(\s*[:=]\s*|\s+(?:is|was|=|:|-)\s+|\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
 	reKeyWord    = regexp.MustCompile(`(?i)\b(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|token|secret)(\s*[:=]\s*|\s+is\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// rePasswordFar is "password" with a few words before its value: "my
+	// root password there is Hunter2-xyz9", "the password on 192.0.2.4 is
+	// …". The value must look like a password (passwordLike), as words
+	// stand there more often than not.
+	rePasswordFar = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pwd|parola|parolă)((?:[ \t]+[^\s:=]+){1,4}?)(?:[ \t]*[:=][ \t]*|[ \t]+(?:is|was|-)[ \t]+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// reSlashLogin is a login written "user / password" after the word:
+	// "pve login root / Hunter2-xyz9", "credentials: admin/S3cret-pw".
+	reSlashLogin = regexp.MustCompile(`(?i)\b(?:login|logon|log in|sign[ -]?in|credentials|creds)\b[ \t]*:?[ \t]*[^\s/:@]+[ \t]*/[ \t]*(\S+)`)
 )
+
+// keyKind are the names of kinds of key that "login root / ed25519" names
+// (how to get in, not a password).
+var keyKind = map[string]bool{"ed25519": true, "ed448": true, "x25519": true, "rsa2048": true, "rsa3072": true, "rsa4096": true, "ecdsa256": true, "ecdsa384": true, "nistp256": true, "nistp384": true, "sha256": true, "sha512": true}
 
 // Words that follow "password is" or "password:" without being one.
 var notSecret = map[string]bool{}
@@ -130,6 +142,19 @@ func findSecrets(text string) []secretSpan {
 				continue
 			}
 			add(m[4], m[5], kindOf(text[m[0]:m[2]]))
+		}
+	}
+	for _, m := range rePasswordFar.FindAllStringSubmatchIndex(text, -1) {
+		if m[0] > 0 && !strings.ContainsRune(" \t\n\"'(,;[{", rune(text[m[0]-1])) {
+			continue
+		}
+		if v := strings.Trim(text[m[4]:m[5]], `"'.,;)`); passwordLike(v) && plausibleSecret(text[m[4]:m[5]], false) {
+			add(m[4], m[5], "password")
+		}
+	}
+	for _, m := range reSlashLogin.FindAllStringSubmatchIndex(text, -1) {
+		if v := strings.Trim(text[m[2]:m[3]], `"'.,;)`); passwordLike(v) && plausibleSecret(text[m[2]:m[3]], false) && !strings.Contains(v, "/") && !keyKind[strings.ToLower(v)] {
+			add(m[2], m[3], "password")
 		}
 	}
 	// In order, without overlaps: the first (widest) found wins.

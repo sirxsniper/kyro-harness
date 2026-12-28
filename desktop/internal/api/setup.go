@@ -168,6 +168,10 @@ type SkillRequest struct {
 	Project bool `json:"project,omitempty"`
 	// Bundle: on and off turn the bundle of that name on or off.
 	Bundle bool `json:"bundle,omitempty"`
+	// Scope is the copy of a bundle that update, rollback, remove and
+	// programs_* act on, as SkillBundle.Scope gives it: user (Kyro
+	// Desktop's own), shared (Kyro Code's, shared with it), project.
+	Scope string `json:"scope,omitempty"`
 	// Yes, Answers, Asked, Picks and PicksFor answer the questions the
 	// calls before returned (CONTRACT.md 4b): Answers are the options
 	// chosen in the order the questions came, Asked the ask.id of each
@@ -226,13 +230,16 @@ type SkillRow struct {
 // project, shared (Kyro Code's imports, for Kyro Desktop). State: on, off,
 // problem, replaced.
 type SkillBundle struct {
-	Name         string   `json:"name"`
-	Scope        string   `json:"scope"`
-	From         string   `json:"from"`
-	Commit       string   `json:"commit"`
-	Format       string   `json:"format"`
-	Harness      string   `json:"harness"`
-	State        string   `json:"state"`
+	Name    string `json:"name"`
+	Scope   string `json:"scope"`
+	From    string `json:"from"`
+	Commit  string `json:"commit"`
+	Format  string `json:"format"`
+	Harness string `json:"harness"`
+	State   string `json:"state"`
+	// ReplacedBy says whose copy is used instead of a replaced one: "the
+	// project's", "Kyro Desktop's own".
+	ReplacedBy   string   `json:"replacedBy,omitempty"`
 	ProgramsOn   bool     `json:"programsOn"`
 	RunsPrograms bool     `json:"runsPrograms"`
 	Skills       []string `json:"skills"`
@@ -247,13 +254,17 @@ type SkillHarness struct {
 	Folders []string `json:"folders"`
 	Count   int      `json:"count"`
 	Skills  []string `json:"skills"`
-	Note    string   `json:"note,omitempty"`
+	// Descriptions are the skills' lines, in Skills' order.
+	Descriptions []string `json:"descriptions"`
+	Note         string   `json:"note,omitempty"`
 }
 
-// SkillFolder is a folder of other_skills and how many skills Kyro found in it.
+// SkillFolder is a folder of other_skills and how many skills Kyro found in
+// it (Count), Hidden of them by a skill of the same name (yours, an import's).
 type SkillFolder struct {
-	Dir   string `json:"dir"`
-	Count int    `json:"count"`
+	Dir    string `json:"dir"`
+	Count  int    `json:"count"`
+	Hidden int    `json:"hidden,omitempty"`
 }
 
 // ---- memory ----
@@ -361,8 +372,14 @@ var (
 	PluginActions = []string{"add", "update", "remove", "enable", "disable"}
 	MCPActions    = []string{"add", "remove", "doctor"}
 	EngineFiles   = []string{"instructions", "project_instructions", "settings", "project_settings", "memory", "home"}
+	// SkillScopes are the copies of a bundle a Skill request names ("" for
+	// the engine's own folder).
+	SkillScopes = []string{"", "user", "shared", "project"}
 	// SkillActions are Skill's (SkillList is the list).
 	SkillActions = []string{"add", "update", "remove", "rollback", "on", "off", "programs_on", "programs_off", "link", "unlink"}
+	// MemoryScopes are the scopes list and search take ("": yours and this
+	// project's).
+	MemoryScopes = []string{"", "user", "project", "all"}
 	// MemoryActions are Memory's.
 	MemoryActions = []string{"list", "search", "add", "change", "move", "undo", "delete", "hosts", "host_forget", "get_settings", "set_settings"}
 	// MemoryKinds are the kinds of note.

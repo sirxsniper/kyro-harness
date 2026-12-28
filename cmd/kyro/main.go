@@ -751,7 +751,7 @@ func start(f *startFlags) (err error) {
 			projAgents = filepath.Join(root, ".kyro", "agents")
 		}
 		ex.Plugins.LoadWith(ext.LoadOptions{UserDir: config.PluginsDir(), ProjectDir: projPlugins, Shared: config.SharedPluginsDir(s),
-			Disabled: s.PluginsDisabled, ProgramsOn: s.ProgramsOn})
+			Disabled: s.PluginsDisabled, ProgramsOn: s.ProgramsOn, ProgramsFor: s.ProgramsOnFor})
 		// Skills in the shared .agents/ folder of a trusted project load
 		// too, below Kyro's own.
 		cmdDirs := ex.Plugins.CommandDirs()

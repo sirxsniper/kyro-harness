@@ -26,7 +26,11 @@ type ImportOffer struct {
 	// is on and Kyro Code's home is on this computer), so memory is never
 	// copied: Memory still counts Kyro Code's notes folders.
 	MemoryShared bool `json:"memory_shared"`
-	ExaKey       bool `json:"exaKey"` // the web search key
+	// PluginsShared counts Kyro Code's imports Kyro Desktop shares with it
+	// (loaded from Kyro Code's folder): never copied; Plugins counts the
+	// others.
+	PluginsShared int  `json:"plugins_shared,omitempty"`
+	ExaKey        bool `json:"exaKey"` // the web search key
 	// Settings: its other settings (mode, effort, models, rules, …).
 	Settings bool `json:"settings"`
 }

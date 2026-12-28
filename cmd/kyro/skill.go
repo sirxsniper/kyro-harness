@@ -323,13 +323,25 @@ func installedLine(res skillimport.Result) string {
 // it shares, Kyro Code's). It says nothing by itself; the screens that use
 // it set where its progress goes (SetOut).
 func newImporter(s *config.Settings) *skillimport.Engine {
+	return newImporterIn(s, config.ImportsDir(s))
+}
+
+// newImporterIn is the import engine for the plugins folder dir: this
+// app's own (config.PluginsDir) or, for Kyro Desktop when it shares, Kyro
+// Code's (config.ImportsDir).
+func newImporterIn(s *config.Settings, dir string) *skillimport.Engine {
 	home, _ := os.UserHomeDir()
 	o := skillimport.Options{
-		Settings: s, UserDir: config.ImportsDir(s), ProjectDir: config.ProjectPluginsDir, Trusted: config.IsTrusted,
+		Settings: s, UserDir: dir, ProjectDir: config.ProjectPluginsDir, Trusted: config.IsTrusted,
 		Home: home, Git: "git", HTTP: http.DefaultClient,
 	}
-	if own := config.PluginsDir(); filepath.Clean(own) != filepath.Clean(o.UserDir) {
+	own, shared := config.PluginsDir(), config.SharedPluginsDir(s)
+	switch {
+	case filepath.Clean(own) != filepath.Clean(dir):
 		o.Others = []string{own} // Kyro Desktop's own plugins: a shared import's name must not clash with one
+		o.Shared = true          // Kyro Code's folder: its plugin.json files are Kyro Code's
+	case shared != "":
+		o.Others = []string{shared} // Kyro Desktop's own folder: nor with a shared one
 	}
 	other, otherID := product.KyroDesktop, "desktop"
 	if product.Get().ID == product.KyroDesktop.ID {
@@ -456,7 +468,7 @@ func loadedSkills(s *config.Settings, root string) skillSet {
 		projPlugins, projSkills = config.ProjectPluginsDir(root), filepath.Join(root, ".kyro", "skills")
 	}
 	var ps ext.Plugins
-	ps.LoadWith(ext.LoadOptions{UserDir: config.PluginsDir(), ProjectDir: projPlugins, Shared: config.SharedPluginsDir(s), Disabled: s.PluginsDisabled, ProgramsOn: s.ProgramsOn})
+	ps.LoadWith(ext.LoadOptions{UserDir: config.PluginsDir(), ProjectDir: projPlugins, Shared: config.SharedPluginsDir(s), Disabled: s.PluginsDisabled, ProgramsOn: s.ProgramsOn, ProgramsFor: s.ProgramsOnFor})
 	srcs := ps.SkillSources()
 	if trusted {
 		srcs = append([]ext.SkillSource{{Dir: filepath.Join(root, ".agents", "skills"), Source: "project (.agents)"}}, srcs...)

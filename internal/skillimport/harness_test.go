@@ -72,10 +72,11 @@ func TestLocalHarnesses(t *testing.T) {
 	if _, err := env.add(Request{Source: "dsh:nothing", Yes: true}, nil); Code(err) != "E5" {
 		t.Fatalf("no such skill: %v", err)
 	}
-	// Empty here: the note says where the owner's DeepSeek Harness is.
+	// Empty here: the note says how to get its skills, in words for anyone
+	// (no one's own machine named).
 	bare := newEnv(t)
 	for _, h := range bare.e.Local("") {
-		if h.ID == "dsh" && !strings.Contains(h.Note, "CT 118") {
+		if h.ID == "dsh" && (!strings.Contains(h.Note, "git link") || strings.Contains(h.Note, "CT 118") || strings.Contains(h.Note, "owner")) {
 			t.Fatalf("dsh note: %+v", h)
 		}
 	}

@@ -124,6 +124,19 @@ type deskRun struct {
 	changed  bool
 	lines    []deskLine
 	ask      *deskAsk
+	// words says a line of the command's in the window's words (deskWords
+	// when nil); same: it was done and nothing changed (an update that
+	// found none, a No), so an open session has nothing to reload.
+	words func(string) string
+	same  bool
+}
+
+// say is a line of the command's in the window's words.
+func (r *deskRun) say(s string) string {
+	if r.words != nil {
+		return r.words(s)
+	}
+	return deskWords(s)
 }
 
 var reANSI = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
@@ -158,6 +171,39 @@ func deskWords(s string) string {
 	return product.Say(s)
 }
 
+// deskSkillWordsFor are kyro skill's own words for its commands, said as
+// the window's controls for them (Settings › Skills).
+var deskSkillWordsFor = []struct {
+	re *regexp.Regexp
+	to string
+}{
+	{regexp.MustCompile(`;? ?\(?/reload or /skills applies it at once\)?`), ""},
+	{regexp.MustCompile(`Its hooks and servers stop at /reload\.`), "Its hooks and servers stop once the session reloads its extensions."},
+	{regexp.MustCompile(`\(off until you turn them on: kyro skill programs on \S+\)`), "(off until you turn them on with Turn on… in its row)"},
+	{regexp.MustCompile(` \(kyro skill programs on \S+ turns them on\)`), ": Turn on… in its row turns them on"},
+	{regexp.MustCompile(`: kyro skill programs on \S+ turns them on`), ": Turn on… in its row turns them on"},
+	{regexp.MustCompile(`, or install for yourself without --project`), ", or untick This project only"},
+	{regexp.MustCompile(`kyro plugin remove \S+ removes it`), "remove it in Settings › Extensions › Plugins"},
+	{regexp.MustCompile(`kyro plugin update \S+ updates a plugin added the old way`), "Settings › Extensions › Plugins updates a plugin added there"},
+	{regexp.MustCompile(` ?\(kyro skill (?:list|find(?: \S+)?) (?:shows|lists) them\)`), ""},
+	{regexp.MustCompile(`; kyro skill update \S+ --ref \S+ follows \S+`), ""},
+	{regexp.MustCompile(` Turn it off with kyro skill off \S+\.`), ""},
+	{regexp.MustCompile(`A running Kyro Code (loads|drops)`), "An open session $1"},
+	{regexp.MustCompile(`was not added with kyro skill add`), "was not added from a link or another app"},
+}
+
+// deskSkillWords is a line of kyro skill's in the window's words. Unlike
+// deskWords it keeps "Kyro Code" as it is: there it names the other app
+// (Found on this computer, the shared imports), and a skill's own words
+// (its description in a preview) are its own.
+func deskSkillWords(s string) string {
+	s = plain(s)
+	for _, w := range deskSkillWordsFor {
+		s = w.re.ReplaceAllString(s, w.to)
+	}
+	return s
+}
+
 // run runs f with what it says kept as lines and its questions answered by
 // the request (or the first one kept as ask, f stopping there).
 func (r *deskRun) run(f func() error) error {
@@ -175,7 +221,7 @@ func (r *deskRun) run(f func() error) error {
 		}
 		for _, l := range strings.Split(strings.TrimRight(string(b[read:]), "\r\n"), "\n") {
 			if l = strings.TrimRight(plain(l), " \r\t"); strings.TrimSpace(l) != "" {
-				r.lines = append(r.lines, deskLine{"text", deskWords(strings.TrimPrefix(l, "  "))})
+				r.lines = append(r.lines, deskLine{"text", r.say(strings.TrimPrefix(l, "  "))})
 			}
 		}
 		read = len(b)
@@ -189,11 +235,11 @@ func (r *deskRun) run(f func() error) error {
 			kind = "info"
 		}
 		if text = strings.TrimSpace(text); text != "" && !strings.Contains(text, errAsked.Error()) {
-			r.lines = append(r.lines, deskLine{kind, deskWords(text)})
+			r.lines = append(r.lines, deskLine{kind, r.say(text)})
 		}
 	}
 	question := func(title, detail string, options []string) {
-		r.ask = &deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: options}
+		r.ask = &deskAsk{Title: r.say(title), Detail: r.say(detail), Options: options}
 	}
 	confirm = func(title, detail, yes, no string) (bool, error) {
 		if r.yes {
@@ -218,13 +264,13 @@ func (r *deskRun) run(f func() error) error {
 		return nil // asked: nothing was done yet
 	}
 	if err != nil {
-		return errors.New(deskWords(err.Error()))
+		return errors.New(r.say(err.Error()))
 	}
 	return nil
 }
 
 func (r *deskRun) result() deskSetup {
-	return deskSetup{Done: r.ask == nil, Lines: nonNilLines(r.lines), Ask: r.ask, Reload: r.ask == nil}
+	return deskSetup{Done: r.ask == nil, Lines: nonNilLines(r.lines), Ask: r.ask, Reload: r.ask == nil && !r.same}
 }
 
 func nonNilLines(l []deskLine) []deskLine {
@@ -675,6 +721,11 @@ type deskSkillRequest struct {
 	Project bool   `json:"project"`
 	// Bundle: on and off turn the bundle of that name on or off.
 	Bundle bool `json:"bundle"`
+	// Scope is the copy a bundle's update, rollback, remove and programs
+	// mean, as skill list gives it: user (Kyro Desktop's own, in its own
+	// folder when it shares Kyro Code's), shared (Kyro Code's, which Kyro
+	// Desktop shares), project; "" for the engine's own folder.
+	Scope string `json:"scope"`
 	// Yes, Answer, Answers and Picks answer the questions a call before
 	// returned: Answers are the options chosen, in the order the questions
 	// came (Answer is the first when Answers is empty), with Asked the id
@@ -724,13 +775,16 @@ type deskSkillRow struct {
 
 // deskSkillBundle is one plugin: an import (Format set) or a Kyro plugin.
 type deskSkillBundle struct {
-	Name         string   `json:"name"`
-	Scope        string   `json:"scope"` // user, project, shared (Kyro Code's, for Kyro Desktop)
-	From         string   `json:"from"`
-	Commit       string   `json:"commit"`
-	Format       string   `json:"format"`
-	Harness      string   `json:"harness"`
-	State        string   `json:"state"` // on, off, problem, replaced
+	Name    string `json:"name"`
+	Scope   string `json:"scope"` // user, project, shared (Kyro Code's, for Kyro Desktop)
+	From    string `json:"from"`
+	Commit  string `json:"commit"`
+	Format  string `json:"format"`
+	Harness string `json:"harness"`
+	State   string `json:"state"` // on, off, problem, replaced
+	// ReplacedBy: a replaced bundle's, whose copy is used instead (the
+	// project's, Kyro Desktop's own).
+	ReplacedBy   string   `json:"replacedBy,omitempty"`
 	ProgramsOn   bool     `json:"programsOn"`
 	RunsPrograms bool     `json:"runsPrograms"`
 	Skills       []string `json:"skills"`
@@ -744,13 +798,18 @@ type deskSkillHarness struct {
 	Folders []string `json:"folders"`
 	Count   int      `json:"count"`
 	Skills  []string `json:"skills"`
-	Note    string   `json:"note,omitempty"`
+	// Descriptions are the skills' lines, in Skills' order.
+	Descriptions []string `json:"descriptions"`
+	Note         string   `json:"note,omitempty"`
 }
 
-// deskSkillFolder is a folder of other_skills and the skills found in it.
+// deskSkillFolder is a folder of other_skills and the skills found in it:
+// Count those there, Hidden those of them a skill of the same name hides
+// (yours, an import's).
 type deskSkillFolder struct {
-	Dir   string `json:"dir"`
-	Count int    `json:"count"`
+	Dir    string `json:"dir"`
+	Count  int    `json:"count"`
+	Hidden int    `json:"hidden,omitempty"`
 }
 
 // deskSkillBudget is the most the prompt's list of skills takes (ext's).
@@ -769,6 +828,7 @@ type deskAsker struct {
 	r       *deskRun
 	n       int    // the answers taken
 	fetched string // what the engine fetched for the next question
+	verb    string // what the pick list's yes does: Install, Update
 }
 
 // Fetched is told what the engine fetched (skillimport.Pinner).
@@ -820,12 +880,17 @@ func (a *deskAsker) Confirm(title, detail, yes, no string) (bool, error) {
 	if v, ok := a.next(id); ok {
 		return v == 0, nil
 	}
-	return false, a.ask(&deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: []string{yes, no}, ID: id})
+	return false, a.ask(&deskAsk{Title: a.r.say(title), Detail: a.r.say(detail), Options: []string{yes, no}, ID: id})
 }
 
 func (a *deskAsker) Choose(title, detail string, options []string) (int, error) {
 	if len(options) == 3 && options[1] == "Choose" {
-		// "All N / Choose / No": the window's pick list has All itself.
+		// "All N / Choose / No": the window's pick list has All itself;
+		// its yes installs, or updates ("Update all N").
+		a.verb = "Install"
+		if strings.HasPrefix(options[0], "Update") {
+			a.verb = "Update"
+		}
 		return 1, nil
 	}
 	id := a.id("choose", title, detail, options, nil)
@@ -835,7 +900,7 @@ func (a *deskAsker) Choose(title, detail string, options []string) (int, error) 
 		}
 		return v, nil
 	}
-	return 0, a.ask(&deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: options, ID: id})
+	return 0, a.ask(&deskAsk{Title: a.r.say(title), Detail: a.r.say(detail), Options: options, ID: id})
 }
 
 func (a *deskAsker) ChooseMany(title, detail string, items []skillimport.Item) ([]int, error) {
@@ -852,9 +917,13 @@ func (a *deskAsker) ChooseMany(title, detail string, items []skillimport.Item) (
 		}
 		a.r.changed = a.r.changed || a.r.picksFor != ""
 	}
-	ask := &deskAsk{Title: deskWords(title), Detail: deskWords(detail), Options: []string{"Install", "No"}, Multi: true, ID: id}
+	verb := a.verb
+	if verb == "" {
+		verb = "Install"
+	}
+	ask := &deskAsk{Title: a.r.say(title), Detail: a.r.say(detail), Options: []string{verb, "No"}, Multi: true, ID: id}
 	for _, it := range items {
-		ask.Items = append(ask.Items, deskAskItem{Label: it.Label, Detail: it.Detail, On: it.On})
+		ask.Items = append(ask.Items, deskAskItem{Label: it.Label, Detail: a.r.say(it.Detail), On: it.On})
 	}
 	return nil, a.ask(ask)
 }
@@ -875,24 +944,40 @@ func deskSkill(raw json.RawMessage) (any, error) {
 	case "list", "find":
 		return deskSkills(s, folder), nil
 	}
-	r := &deskRun{yes: req.Yes, answers: req.Answers, asked: req.Asked, picks: req.Picks, picksFor: req.PicksFor}
+	switch req.Scope {
+	case "", "user", "shared":
+	case "project":
+		req.Project = true
+	default:
+		return nil, fmt.Errorf("unknown scope %q: user, shared or project", req.Scope)
+	}
+	r := &deskRun{yes: req.Yes, answers: req.Answers, asked: req.Asked, picks: req.Picks, picksFor: req.PicksFor, words: deskSkillWords}
 	if req.Yes && len(r.answers) == 0 {
 		r.answers = []int{req.Answer}
 	}
 	e := newImporter(s)
-	e.SetOut(func(kind, text string) {
+	if own := config.PluginsDir(); !req.Project && config.SharedPluginsDir(s) != "" &&
+		(req.Scope == "user" || req.Action == "add" && strings.HasPrefix(strings.ToLower(src), "kyro:")) {
+		// Kyro Desktop's own copy of a bundle is in its own folder, not
+		// in Kyro Code's that it shares; and a skill of Kyro Code's own
+		// is copied there too, never into Kyro Code's folder beside the
+		// one Kyro Code has.
+		e = newImporterIn(s, own)
+	}
+	out := func(kind, text string) {
 		level := map[string]string{"ok": "ok", "warn": "warn"}[kind]
 		if level == "" {
 			level = "info"
 		}
 		if strings.Contains(strings.TrimSpace(text), "\n") {
 			for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-				r.lines = append(r.lines, deskLine{"text", deskWords(l)})
+				r.lines = append(r.lines, deskLine{"text", r.say(l)})
 			}
 			return
 		}
-		r.lines = append(r.lines, deskLine{level, deskWords(text)})
-	})
+		r.lines = append(r.lines, deskLine{level, r.say(text)})
+	}
+	e.SetOut(out)
 	ask := &deskAsker{r: r}
 	ctx := context.Background()
 	need := func(what string) error {
@@ -901,10 +986,11 @@ func deskSkill(raw json.RawMessage) (any, error) {
 		}
 		return nil
 	}
-	said := func(level, text string) { r.lines = append(r.lines, deskLine{level, deskWords(text)}) }
+	said := func(level, text string) { r.lines = append(r.lines, deskLine{level, r.say(text)}) }
 	declined := func(err error) error {
 		if errors.Is(err, skillimport.ErrDeclined) && r.ask == nil {
 			said("info", "Nothing changed.")
+			r.same = true
 			return nil
 		}
 		return err
@@ -923,11 +1009,32 @@ func deskSkill(raw json.RawMessage) (any, error) {
 			if !res.Already {
 				said("ok", skillimport.ResultText(res, false))
 			}
+			r.same = res.Already
 			return nil
 		}
 	case "update":
+		applied := func(res []skillimport.Result) bool {
+			return slices.ContainsFunc(res, func(x skillimport.Result) bool { return !x.Already })
+		}
+		// Check for updates with sharing: Kyro Desktop's own imports too (a
+		// skill of Kyro Code's own is copied there), once the shared ones
+		// had nothing new: one question at a time.
+		var own *skillimport.Engine
+		if dir := config.PluginsDir(); name == "" && !req.Project && req.Scope == "" && config.SharedPluginsDir(s) != "" {
+			if o := newImporterIn(s, dir); len(o.Installed(false, "")) > 0 {
+				own = o
+				own.SetOut(out)
+			}
+		}
 		f = func() error {
-			_, err := e.Update(ctx, name, skillimport.UpdateOptions{Ref: req.Ref, Project: req.Project, Root: folder}, ask)
+			res, err := e.Update(ctx, name, skillimport.UpdateOptions{Ref: req.Ref, Project: req.Project, Root: folder}, ask)
+			did := applied(res)
+			if err == nil && r.ask == nil && !did && own != nil {
+				res, err = own.Update(ctx, "", skillimport.UpdateOptions{Root: folder}, ask)
+				did = applied(res)
+			}
+			// only up to date: nothing for an open session to reload
+			r.same = !did
 			return declined(err)
 		}
 	case "remove", "rollback":
@@ -957,7 +1064,7 @@ func deskSkill(raw json.RawMessage) (any, error) {
 		}
 		on := req.Action == "programs_on"
 		f = func() error {
-			err := e.SetPrograms(name, on, ask)
+			err := e.SetProgramsIn(name, req.Project, folder, on, ask)
 			if err == nil {
 				said("ok", name+"'s hooks and MCP servers are "+map[bool]string{true: "on", false: "off"}[on]+": they "+map[bool]string{true: "start", false: "stop"}[on]+" when the session reloads its extensions.")
 			}
@@ -988,6 +1095,7 @@ func deskSkill(raw json.RawMessage) (any, error) {
 			}
 			if len(dirs) == 0 {
 				said("info", "Nothing changed.")
+				r.same = true
 			}
 			return nil
 		}
@@ -1044,34 +1152,53 @@ func deskSkills(s *config.Settings, folder string) deskSkillList {
 		}
 		b := deskSkillBundle{Name: p.Name, Scope: p.Scope, From: firstNonBlank(p.Import.Link, p.Import.Source), Commit: p.Import.Commit, Format: p.Import.Format,
 			Harness: p.Import.Harness, State: state, ProgramsOn: p.RunsPrograms() && !p.ProgramsOff, RunsPrograms: p.RunsPrograms(), Skills: []string{}, Problem: p.Problem}
+		if p.Replaced {
+			b.ReplacedBy = p.ReplacedBy
+		}
 		for _, sk := range p.Skills {
 			b.Skills = append(b.Skills, sk.Name)
 		}
 		out.Bundles = append(out.Bundles, b)
 		if p.Disabled { // a bundle turned off: its skills are listed off
 			for _, sk := range p.Skills {
-				out.Skills = append(out.Skills, deskSkillRow{Name: sk.Name, Description: sk.Description, Source: p.Source(), Bundle: p.Name, State: "off", Dir: sk.Dir})
+				out.Skills = append(out.Skills, deskSkillRow{Name: sk.Name, Description: sk.Description, Source: p.Source(), Bundle: p.Name, State: "off", Dir: sk.Dir,
+					OffInCode: p.Scope == "shared" && codeOff[strings.ToLower(sk.Name)]})
 			}
 		}
 	}
 	out.PromptBytes = len(ext.SkillsPrompt(active))
 	for _, h := range newImporter(s).Local(folder) {
-		fh := deskSkillHarness{ID: h.ID, Title: h.Title, Folders: append([]string{}, h.Folders...), Count: len(h.Skills), Skills: []string{}, Note: h.Note}
+		fh := deskSkillHarness{ID: h.ID, Title: h.Title, Folders: append([]string{}, h.Folders...), Count: len(h.Skills), Skills: []string{}, Descriptions: []string{}, Note: h.Note}
 		for _, sk := range h.Skills {
 			fh.Skills = append(fh.Skills, sk.Name)
+			fh.Descriptions = append(fh.Descriptions, ext.PromptLine(sk.Description))
 		}
 		out.Found = append(out.Found, fh)
 	}
 	for _, d := range s.OtherSkills {
-		n := 0
+		// Every skill in the folder, also one a skill of the same name
+		// hides: "empty" is for a folder with none.
+		f := deskSkillFolder{Dir: d}
 		for _, src := range ext.OtherSkillSources([]string{d}) {
+			loaded := 0
 			for _, sk := range set.skills {
 				if sk.Source == src.Source {
-					n++
+					loaded++
 				}
 			}
+			there := 0
+			for _, sk := range ext.FindSkills("", "", src) {
+				if sk.Source == src.Source || slices.Contains(sk.Hides, src.Source) {
+					there++
+				}
+			}
+			if there < loaded {
+				there = loaded
+			}
+			f.Count += there
+			f.Hidden += there - loaded
 		}
-		out.Folders = append(out.Folders, deskSkillFolder{Dir: d, Count: n})
+		out.Folders = append(out.Folders, f)
 	}
 	return out
 }
@@ -1361,7 +1488,7 @@ func deskMemory(raw json.RawMessage) (any, error) {
 		}
 		var said []string
 		if v.On != nil || v.Auto != nil {
-			said = append(said, "Sessions take it at their next new conversation; the start of the prompt does not change.")
+			said = append(said, "Sessions take it at their next new conversation.")
 		}
 		if v.Shared != nil && *v.Shared != sharedBefore {
 			// Each session's core takes its memory folder once, as it
@@ -1409,11 +1536,20 @@ func deskMemory(raw json.RawMessage) (any, error) {
 	}
 	u, p, h := st.Count(slug)
 	res.Counts = deskMemoryCounts{Yours: u, Project: p, Machines: h}
-	_, codeOK := config.CodeHome()
+	code, codeOK := config.CodeHome()
 	res.Settings = deskMemorySettings{On: s.MemoryOn(), Auto: s.MemoryAutoOn(), Shared: s.SharesWithCode() && codeOK,
-		SharedAvailable: product.Get().ID == product.KyroDesktop.ID && codeOK, Where: config.MemoryRoot(s)}
-	res.Line = deskWords(res.Line)
+		SharedAvailable: product.Get().ID == product.KyroDesktop.ID && codeOK && dirThere(code), Where: config.MemoryRoot(s)}
+	// The line is the window's own words, a note's text the user's: neither
+	// is the command line's (deskWords would make "Kyro Code" Kyro Desktop).
+	res.Line = plain(res.Line)
 	return res, nil
+}
+
+// dirThere reports a folder that is there (Kyro Code's home: Kyro Code is
+// on this computer, or has been).
+func dirThere(dir string) bool {
+	fi, err := os.Stat(dir)
+	return err == nil && fi.IsDir()
 }
 
 // deskHost is a machine as the window shows it.

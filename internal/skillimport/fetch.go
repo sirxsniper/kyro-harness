@@ -91,6 +91,22 @@ func (st *stage) root() string {
 	return filepath.Join(st.src, filepath.FromSlash(st.path))
 }
 
+// at is what was fetched, as a preview says it after the source: the ref
+// asked for (not a commit), the commit, its date.
+func (st *stage) at(string) []string {
+	var at []string
+	if st.ref != "" && !isFullSHA(st.ref) {
+		at = append(at, st.ref)
+	}
+	if h := shortHash(st.commit); h != "" {
+		at = append(at, h)
+	}
+	if !st.date.IsZero() {
+		at = append(at, st.date.Format("2 Jan 2006"))
+	}
+	return at
+}
+
 // names are the files under root, relative to it, with forward slashes,
 // sorted: what Detect is given.
 func (st *stage) names() []string {
@@ -184,7 +200,33 @@ func (st *stage) fetchLocal(dir string) error {
 	}
 	st.links = skipped
 	st.kind, st.source = "folder", dir
+	st.commit, st.date = st.folderCommit(dir)
 	return nil
+}
+
+// folderCommit is the commit a folder that is a git repository is at (its
+// own .git, never a repository above it), and that commit's date: what its
+// row and an update show as its version. "" when it is not one, or git
+// cannot say; nothing is fetched and nothing in it runs (no hooks).
+func (st *stage) folderCommit(dir string) (string, time.Time) {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil || st.e.o.Git == "" {
+		return "", time.Time{}
+	}
+	out, err := st.run("", "-C", dir, "log", "-1", "--format=%H %ct", "HEAD")
+	if err != nil {
+		return "", time.Time{}
+	}
+	f := strings.Fields(out)
+	if len(f) < 1 || !isFullSHA(f[0]) {
+		return "", time.Time{}
+	}
+	var when time.Time
+	if len(f) > 1 {
+		if n, err := strconv.ParseInt(f[1], 10, 64); err == nil {
+			when = time.Unix(n, 0)
+		}
+	}
+	return f[0], when
 }
 
 // ---- git --------------------------------------------------------------------

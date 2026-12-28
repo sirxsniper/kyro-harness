@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sirxsniper/kyro-harness/desktop/internal/api"
 )
@@ -160,5 +161,51 @@ func TestSkillAndMemoryRequests(t *testing.T) {
 		if _, err := d.Memory(bad); err == nil {
 			t.Errorf("refused nothing for %+v", bad)
 		}
+	}
+}
+
+// A request names its scope as each action takes it: a memory note goes to
+// yours or this project's (with no project open it is yours, never the
+// app's own home's "project", where no list shows it), a list asks for
+// "", user, project or all, and anything else is refused before the core
+// is asked; a skill request's bundle copy is user, shared or project. A
+// skill request may take longer than the engine's 3 minutes to fetch.
+func TestRequestScopes(t *testing.T) {
+	var got map[string]any
+	d := testDesktop(t, func(req map[string]any, out any) error {
+		got = req
+		return json.Unmarshal([]byte(`{"notes":[],"hosts":[],"settings":{"on":true},"counts":{},"done":true,"lines":[]}`), out)
+	})
+	text := "The page runs in CT 132."
+	if _, err := d.Memory(api.MemoryRequest{Action: "add", Text: &text}); err != nil || got["scope"] != "user" {
+		t.Fatalf("a note added with no project: %v %v", got, err)
+	}
+	if _, err := d.Memory(api.MemoryRequest{Action: "add", Text: &text, Folder: `C:\work\shop`, Scope: "project"}); err != nil || got["scope"] != "project" {
+		t.Fatalf("this project's: %v %v", got, err)
+	}
+	for _, bad := range []api.MemoryRequest{
+		{Action: "add", Text: &text, Scope: "../../x"},
+		{Action: "add", Text: &text, Scope: "project"},
+		{Action: "add", Text: &text, Folder: `C:\work\shop`},
+		{Action: "move", ID: "u-1", Scope: ""},
+		{Action: "move", ID: "u-1", Scope: "all"},
+		{Action: "list", Scope: "everyone"},
+		{Action: "list", Scope: "project"},
+		{Action: "delete", ID: "u-1", Scope: "user"},
+	} {
+		if _, err := d.Memory(bad); err == nil {
+			t.Errorf("refused nothing for %+v (sent %v)", bad, got)
+		}
+	}
+	if _, err := d.Skill(api.SkillRequest{Action: "remove", Name: "pdf", Scope: "shared"}); err != nil || got["scope"] != "shared" {
+		t.Fatalf("a shared bundle's remove: %v %v", got, err)
+	}
+	for _, bad := range []api.SkillRequest{{Action: "remove", Name: "pdf", Scope: "everyone"}, {Action: "remove", Name: "pdf", Scope: "project"}} {
+		if _, err := d.Skill(bad); err == nil {
+			t.Errorf("refused nothing for %+v", bad)
+		}
+	}
+	if toolWaitFor("skill") <= 3*time.Minute || toolWaitFor("memory") != toolWait {
+		t.Fatalf("waits %v, %v", toolWaitFor("skill"), toolWaitFor("memory"))
 	}
 }
