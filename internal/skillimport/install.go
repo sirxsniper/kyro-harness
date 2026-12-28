@@ -147,7 +147,9 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 	}
 	withPrograms := r.WithPrograms && !ask
 	if r.Native {
+		// kyro plugin add shows what it adds, as it always did.
 		withPrograms = true
+		e.out("info", detail)
 	}
 	if ask {
 		if a == nil {
@@ -169,7 +171,7 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 			return Result{}, ErrDeclined
 		}
 		withPrograms = r.Native || programs && i == 1
-	} else {
+	} else if !r.Native {
 		e.out("info", detail)
 	}
 	for _, b := range fresh {
@@ -964,6 +966,17 @@ func (e *Engine) build(b *bundle) error {
 	switch b.kind {
 	case "kyro-plugin":
 		b.addTree("", "", nil)
+		// Its own hooks and MCP servers, as its plugin.json has them.
+		if p, err := ext.ReadPlugin(b.root); err == nil {
+			b.hooks, b.servers = p.Hooks, p.MCPServers
+			b.hookLines = HookLines(p.Hooks)
+			for _, c := range p.Commands {
+				b.commands = append(b.commands, converted{name: c.Name, desc: c.Description})
+			}
+			for _, w := range p.Warnings {
+				b.others = append(b.others, w)
+			}
+		}
 		return nil
 	case "claude-plugin":
 		skillDirs := map[string]bool{}
@@ -1287,6 +1300,9 @@ func (e *Engine) write(b *bundle, programsOn bool) error {
 		}
 	}
 	for _, c := range b.commands {
+		if c.text == "" {
+			continue // a Kyro plugin's own, copied as it is
+		}
 		if err := writeText(filepath.Join(tmp, "commands", c.name+".md"), c.text); err != nil {
 			return err
 		}

@@ -2,76 +2,36 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/skillimport"
 )
 
-// Fetching, copying and comparing plugin folders for kyro plugin.
+// Fetching, copying and comparing plugin folders for kyro plugin: thin
+// wrappers over the import engine's (internal/skillimport/files.go).
 
 const (
-	recordFile     = ".kyro-source.json" // where an installed plugin came from
+	recordFile     = skillimport.RecordFile // where an installed plugin came from
 	maxPluginFiles = 5000
 	maxPluginBytes = 100 << 20
 )
 
 // pluginRecord says where an installed plugin came from, so it can be
-// updated from there.
-type pluginRecord struct {
-	Kind   string `json:"kind"`             // "git" or "folder"
-	Source string `json:"source"`           // the git address or the folder
-	Commit string `json:"commit,omitempty"` // for git: the commit installed
-	Added  string `json:"added,omitempty"`
-}
+// updated from there: the import engine's record.
+type pluginRecord = skillimport.Record
 
-func readRecord(dir string) (pluginRecord, bool) {
-	var r pluginRecord
-	b, err := os.ReadFile(filepath.Join(dir, recordFile))
-	if err != nil || json.Unmarshal(b, &r) != nil || r.Source == "" {
-		return pluginRecord{}, false
-	}
-	return r, true
-}
+func readRecord(dir string) (pluginRecord, bool) { return skillimport.ReadRecord(dir) }
 
-func writeRecord(dir string, r pluginRecord) error {
-	if r.Added == "" {
-		r.Added = time.Now().Format(time.RFC3339)
-	}
-	b, _ := json.MarshalIndent(r, "", "  ")
-	if err := os.WriteFile(filepath.Join(dir, recordFile), append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	// In a git clone the record stays out of git status.
-	if fi, err := os.Stat(filepath.Join(dir, ".git")); err == nil && fi.IsDir() {
-		exclude := filepath.Join(dir, ".git", "info", "exclude")
-		old, _ := os.ReadFile(exclude)
-		if !strings.Contains(string(old), recordFile) {
-			os.MkdirAll(filepath.Dir(exclude), 0o755)
-			f, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-			if err == nil {
-				if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
-					f.WriteString("\n")
-				}
-				f.WriteString(recordFile + "\n")
-				f.Close()
-			}
-		}
-	}
-	return nil
-}
+func writeRecord(dir string, r pluginRecord) error { return skillimport.WriteRecord(dir, r) }
 
 var reSCP = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:`)
 
@@ -135,119 +95,20 @@ func gitClone(url, dir string) error {
 // copyTree copies a plugin folder: regular files keep their modes, .git and
 // the install record are left out, and so are links (counted in skipped).
 func copyTree(src, dst string) (skipped int, err error) {
-	files, size := 0, int64(0)
-	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(src, path)
-		if rel == "." {
-			return nil
-		}
-		if d.Name() == ".git" || rel == recordFile {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		target := filepath.Join(dst, rel)
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		switch {
-		case d.IsDir():
-			return os.MkdirAll(target, 0o755)
-		case !info.Mode().IsRegular():
-			skipped++
-			return nil
-		}
-		files++
-		size += info.Size()
-		if files > maxPluginFiles || size > maxPluginBytes {
-			return fmt.Errorf("%s is too big for a plugin (more than %d files or %d MB)", src, maxPluginFiles, maxPluginBytes>>20)
-		}
-		return copyFile(path, target, info.Mode().Perm())
-	})
-	return skipped, err
+	return skillimport.CopyTree(src, dst, maxPluginFiles, maxPluginBytes)
 }
 
-func copyFile(from, to string, perm fs.FileMode) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm|0o200)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
-}
+func copyFile(from, to string, perm fs.FileMode) error { return skillimport.CopyFile(from, to, perm) }
 
 // fileChange is one file that differs between two versions of a plugin.
-type fileChange struct {
-	Kind string // "added", "changed" or "removed"
-	Path string // relative, with forward slashes
-}
+type fileChange = skillimport.FileChange
 
-// treeHashes maps each regular file of a plugin folder (.git and the record
-// left out) to a hash of its content and whether it may be run.
-func treeHashes(dir string) map[string]string {
-	out := map[string]string{}
-	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		rel, _ := filepath.Rel(dir, path)
-		if d.Name() == ".git" && d.IsDir() {
-			return filepath.SkipDir
-		}
-		if d.IsDir() || rel == recordFile || !d.Type().IsRegular() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			return nil
-		}
-		defer f.Close()
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			return nil
-		}
-		out[filepath.ToSlash(rel)] = hex.EncodeToString(h.Sum(nil)) + fmt.Sprint(info.Mode().Perm()&0o111 != 0)
-		return nil
-	})
-	return out
-}
+// treeHashes maps each regular file of a plugin folder to a hash of its
+// content and whether it may be run.
+func treeHashes(dir string) map[string]string { return skillimport.TreeHashes(dir) }
 
 // diffTrees lists the files that differ between two plugin folders.
-func diffTrees(oldDir, newDir string) []fileChange {
-	a, b := treeHashes(oldDir), treeHashes(newDir)
-	var out []fileChange
-	for p, h := range b {
-		if old, ok := a[p]; !ok {
-			out = append(out, fileChange{"added", p})
-		} else if old != h {
-			out = append(out, fileChange{"changed", p})
-		}
-	}
-	for p := range a {
-		if _, ok := b[p]; !ok {
-			out = append(out, fileChange{"removed", p})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out
-}
+func diffTrees(oldDir, newDir string) []fileChange { return skillimport.DiffTrees(oldDir, newDir) }
 
 // gitChanges reads `git diff --name-status` between two commits.
 func gitChanges(dir, from, to string) ([]fileChange, error) {
@@ -268,7 +129,7 @@ func gitChanges(dir, from, to string) ([]fileChange, error) {
 		case "D":
 			kind = "removed"
 		}
-		list = append(list, fileChange{kind, path})
+		list = append(list, fileChange{Kind: kind, Path: path})
 	}
 	return list, nil
 }
@@ -291,15 +152,12 @@ func mayRun(path string) bool {
 
 // moveInto replaces dest with the folder at stage, keeping the old one
 // until the new one is in place.
-func moveInto(stage, dest string) error {
-	old := filepath.Join(filepath.Dir(dest), ".old-"+filepath.Base(dest)+fmt.Sprintf("-%d", time.Now().UnixNano()))
-	if err := os.Rename(dest, old); err != nil {
-		return err
-	}
-	if err := os.Rename(stage, dest); err != nil {
-		os.Rename(old, dest)
-		return err
-	}
-	os.Chmod(dest, 0o755)
-	return os.RemoveAll(old)
+func moveInto(stage, dest string) error { return skillimport.MoveInto(stage, dest) }
+
+// fetchRecord fetches the folder a plugin's record names (its ref and its
+// folder inside the repository, as kyro plugin add took them) into a new
+// folder beside dir; the caller removes it.
+func fetchRecord(rec pluginRecord, dir string) (stage, commit string, err error) {
+	e := skillimport.New(skillimport.Options{UserDir: filepath.Dir(dir)})
+	return e.FetchInto(context.Background(), rec, filepath.Dir(dir))
 }

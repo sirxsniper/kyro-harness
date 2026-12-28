@@ -418,6 +418,9 @@ func (e *Engine) writeInto(b *bundle, dir string, _ bool) error {
 		}
 	}
 	for _, c := range b.commands {
+		if c.text == "" {
+			continue
+		}
 		if err := writeText(filepath.Join(dir, "commands", c.name+".md"), c.text); err != nil {
 			return err
 		}
@@ -708,4 +711,33 @@ func setServersEnabled(dir string, on bool) error {
 		return err
 	}
 	return os.WriteFile(path, append(data, '\n'), 0o644)
+}
+
+// FetchInto fetches all of the folder a record names (its source, ref and
+// folder) and moves it to a new folder in dir, .update-<random>, for kyro
+// plugin update; it returns that folder (the caller removes it) and the
+// commit.
+func (e *Engine) FetchInto(ctx context.Context, rec Record, dir string) (string, string, error) {
+	l, err := recordLink(rec)
+	if err != nil {
+		return "", "", err
+	}
+	st, err := e.fetch(ctx, l, dir)
+	if err != nil {
+		return "", "", err
+	}
+	defer st.cleanup()
+	if err := st.take(""); err != nil {
+		return "", "", err
+	}
+	out, err := os.MkdirTemp(dir, ".update-")
+	if err != nil {
+		return "", "", err
+	}
+	os.Remove(out)
+	if err := os.Rename(st.root(), out); err != nil {
+		return "", "", err
+	}
+	os.RemoveAll(filepath.Join(out, ".git"))
+	return out, st.commit, nil
 }

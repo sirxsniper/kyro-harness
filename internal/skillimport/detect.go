@@ -27,10 +27,15 @@ func Detect(root string, names []string) (Layout, error) {
 	switch {
 	case have[".claude-plugin/marketplace.json"]:
 		return detectMarketplace(root, names, lay)
-	case have[".claude-plugin/plugin.json"] || claudeShaped(have, names):
+	case have[".claude-plugin/plugin.json"]:
 		return detectClaudePlugin(root, names, have, lay)
 	case have["plugin.json"] && kyroManifest(filepath.Join(root, "plugin.json")):
+		// A Kyro plugin's manifest is at its top (a Claude plugin's is in
+		// .claude-plugin/), so its commands/ beside skills/ make it no
+		// Claude plugin.
 		return detectKyroPlugin(root, names, lay)
+	case claudeShaped(have, names):
+		return detectClaudePlugin(root, names, have, lay)
 	}
 	if have["package.json"] {
 		pkg := readPackage(filepath.Join(root, "package.json"))

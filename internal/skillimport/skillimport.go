@@ -261,3 +261,6 @@ func (e *Engine) out(kind, text string) {
 		e.o.Out(kind, text)
 	}
 }
+
+// SetOut sets where the engine's progress lines go (nil: nowhere).
+func (e *Engine) SetOut(f func(kind, text string)) { e.o.Out = f }

@@ -22,8 +22,9 @@ func TestSkillAndMemoryCommands(t *testing.T) {
 			t.Fatalf("kyro %s help: %v", name, err)
 		}
 	}
-	if cmd, _ := subcommand("skill", []string{"add", "o/r"}); cmd() == nil {
-		t.Fatal("kyro skill add says it is not available yet")
+	// A link refused before anything is fetched (never the network here).
+	if cmd, _ := subcommand("skill", []string{"add", "http://example.com/o/r"}); cmd() == nil {
+		t.Fatal("kyro skill add refuses an http link")
 	}
 	if !strings.Contains(skillUsage, "kyro skill add <link|folder|harness:name>") || !strings.Contains(memoryUsage, "kyro memory search <words>") {
 		t.Fatal("usage")
@@ -32,8 +33,8 @@ func TestSkillAndMemoryCommands(t *testing.T) {
 	if err != nil || !f.noMemory {
 		t.Fatalf("--no-memory: %+v %v", f, err)
 	}
-	if skillInstaller(newImporter(nil)) != nil {
-		t.Fatal("no installer until the import engine is in")
+	if skillInstaller(newImporter(nil)) == nil {
+		t.Fatal("the import engine is the skill tool's installer")
 	}
 }
 
