@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 )
 
 // Custom agents: a Markdown file per agent in ~/.kyro/agents/ (yours) or
@@ -94,7 +96,9 @@ func parseAgent(path string) (CustomAgent, error) {
 			case "name":
 				c.Name = v
 			case "description":
-				c.Description = v
+				// It goes into the system prompt (# More agents): one plain
+				// line, chat-template texts out, as a skill's description.
+				c.Description = ext.PromptLine(v)
 			case "tools":
 				c.Tools = agentTools(v)
 			case "model":
