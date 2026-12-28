@@ -151,7 +151,13 @@ first line, its home; no item or command says Kyro Code); `desktop.changes`,
 `desktop.copy` (reply and code), `desktop.settings` and a row's own picker
 (a hidden row refused), `desktop.context`, `desktop.state` and the `desktop`
 part; a session the window does not show sending about 2 frames a second
-(28 when shown).
+(28 when shown). The setup tool (`tool_test.go`,
+`TestTheSetupToolSpeaksTheWindowsTypes`) decodes the real core's answers
+strictly into the window's types: the doctor, the ports, `mcp doctor`,
+`skill list`, a `skill add` of a local folder (asked first with its
+question's id; a yes sent for another id asked again; the yes for this one
+installs, the list then has it on in its bundle), `skill off`, and
+`memory` add, list, a search for "CT 132" and `set_settings`.
 
 A test in short:
 
@@ -347,6 +353,46 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
 - `specs/cloud/mock-live-signout.spec.ts` (no page): the live Kyro Cloud
   spec signs the device out in a `finally` around its steps, so a failed
   step never leaves the owner's approved device signed in on the console.
+- `specs/settings-app-skills.spec.ts`, Settings › Skills in the real window
+  against local git repositories made in the run folder
+  (`lib/home.ts` `makeSkillRepo(dir, files)` and `commitSkillRepo`: absolute
+  paths, a throwaway git identity, never `~`, never the network): a
+  collection pasted, its pick list with two ticked, installed with its
+  commit shown; a skill switched off (`aria-checked` false,
+  `skills_disabled` in the home's settings.json, the next new
+  conversation's request without it in `# Skills`) and on; a commit
+  upstream, Update showing the change, its yes; the bundle removed through
+  the inline confirm; a Claude plugin with a hook and an MCP server asked
+  about with its programs offered off, installed off, "Turn on…" naming the
+  hook command; a link Kyro cannot read (E1); Found on this computer with a
+  fake Kyro Code home (`launch({kyroCode})`) listing and importing its skill.
+- `specs/settings-app-memory.spec.ts`, Settings › Memory in the real
+  window: notes seeded in the memory folder (yours, the project's, a
+  machine's record on a TEST-NET address; the folder read from the
+  backend's `get_settings`: Kyro Code's, as the e2e homes set `KYRO_HOME`)
+  listed with no session; a search for "CT 132" finding the note and the
+  machine; a note changed, moved to yours and deleted, each in its file;
+  the switches writing `memory` and `memory_auto`; a fake-model script
+  calling the `memory` tool ("saved ·" in the conversation, the note in the
+  section on the window's next focus); Share with Kyro Code on.
+- `specs/mock-skills.spec.ts` and `specs/mock-memory.spec.ts`, the two
+  sections against the mock in Edge (`settings-mock-lib.ts`), dark and
+  light at 1440 px and at 390 px (nothing scrolls sideways: the page, the
+  settings' scroller, every card in its section, the offenders named):
+  Skills' lists, a switch off and on, a link added through its one
+  question, a collection's pick list (Install off while nothing is ticked,
+  Cancel installs nothing), a source that changed after its answer (asked
+  again with the engine's warning, then installed), a link Kyro cannot read,
+  a plugin's programs turned on through their question, a bundle turned off
+  (its skills with it), a bundle removed with the inline confirm only, Use
+  in place; Memory's switches and folder, its notes, a search for "CT 132"
+  (note and machine), the chips and the kind filter, a note changed and its
+  change undone, moved to yours, deleted, one added and a password refused
+  in the form, a note saved elsewhere shown on the window's focus, what was
+  done on a machine and one forgotten, the switches; each section's empty,
+  loading and error looks ("skills state …", "memory state …"), the link
+  rows from Extensions and Instructions, and Search settings finding the
+  new rows. `KD_SHOTS=<folder>` saves every state's screenshot.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
 
 ### Adding specs

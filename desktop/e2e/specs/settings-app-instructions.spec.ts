@@ -1,42 +1,20 @@
-// Settings › Instructions and memory, and Updates and about, in the real
-// window: a line added to your instructions and the project's (in their
-// KYRO.md files, and in what the model is given), opened in the editor
-// (an editor that only records what it was asked to open), what Kyro
-// reads; memory notes added, changed and deleted; guides; Kyro Desktop's
+// Settings › Instructions, and Updates and about, in the real window: a
+// line added to your instructions and the project's (in their KYRO.md
+// files, and in what the model is given), opened in the editor (an editor
+// that only records what it was asked to open), what Kyro reads; the row
+// to Settings › Memory (its notes are settings-app-memory's); guides; Kyro Desktop's
 // own update check (Tell me, Install on their own, Off) and an update
 // checked and downloaded from a fake release feed (never run);
 // "Check this setup"; a bug report; the data folder; the import from a
 // fake Kyro Code folder.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "../lib/fixtures.ts";
 import { until } from "../lib/env.ts";
 import { drive, editorOpened, idle, openSettings, readJSON, recordingEditor, releaseFeed, row, said, shot, stub, stubCalls, waitPrefs, waitSettings } from "./settings-lib.ts";
 
-/** Every file under a folder whose text contains s (the window's own
- * folder, logs and caches left out: WebView2 holds files there). */
-function filesWith(dir: string, s: string): string[] {
-  if (!existsSync(dir)) return [];
-  const out: string[] = [];
-  const skip = new Set(["desktop", "logs", "cache", "tmp", "run"]);
-  const walk = (d: string, top: boolean) => {
-    for (const f of readdirSync(d)) {
-      if (top && skip.has(f)) continue;
-      const p = join(d, f);
-      try {
-        if (statSync(p).isDirectory()) walk(p, false);
-        else if (statSync(p).size < 2_000_000 && readFileSync(p, "utf8").includes(s)) out.push(p);
-      } catch {
-        /* held by another process */
-      }
-    }
-  };
-  walk(dir, true);
-  return out;
-}
-
-test("instructions: a line added, opened in the editor, what Kyro reads; memory added, changed, deleted; guides", async ({ launch }) => {
+test("instructions: a line added, opened in the editor, what Kyro reads; the row to Memory; guides", async ({ launch }) => {
   const scratch = join(process.env.KD_RUN_DIR || ".", "editor-" + Date.now().toString(36));
   const ed = recordingEditor(scratch);
   const app = await launch({ prefs: { editor: ed.command }, script: { models: [{ id: "fake-model", context: 131072, loaded: true }], default: { reply: [{ text: "Fake reply to: {{user}}" }] } } });
@@ -44,7 +22,7 @@ test("instructions: a line added, opened in the editor, what Kyro reads; memory 
   const id = (await app.sessions())[0].id;
   mkdirSync(join(app.home.dir, "guides"), { recursive: true });
   writeFileSync(join(app.home.dir, "guides", "kd-deploys.md"), "---\nwhen: prompt\nmatch: [deploy]\n---\nDeploys go through make deploy.\n");
-  const sec = await openSettings(app, "instructions", "Instructions and memory");
+  const sec = await openSettings(app, "instructions", "Instructions");
 
   // Your instructions: a line, through the engine's own field.
   const yours = sec.locator(".group").filter({ has: page.getByRole("heading", { name: "Your instructions" }) });
@@ -67,25 +45,12 @@ test("instructions: a line added, opened in the editor, what Kyro reads; memory 
   await until("the project's KYRO.md written", () => existsSync(join(app.home.project, "KYRO.md")) && readFileSync(join(app.home.project, "KYRO.md"), "utf8").includes("Run make check"));
   await shot(app, "instructions-files");
 
-  // Memory: add, change, delete (asked inline).
+  // Memory has its own section now: the row shows it (its notes: settings-app-memory.spec.ts)
   const memory = sec.locator(".group").filter({ has: page.getByRole("heading", { name: "Memory" }) });
-  await expect(memory).toContainText("Kyro remembers nothing about this project yet.");
-  await memory.getByLabel("A memory").fill("The build uses make, not npm.");
-  await memory.getByRole("button", { name: "Add a memory" }).click();
-  const note = memory.locator(".item.note").filter({ hasText: "The build uses make, not npm." });
-  await expect(note).toBeVisible({ timeout: 20_000 });
-  await until("the note saved", () => filesWith(app.home.dir, "The build uses make, not npm.").length > 0);
-  await note.getByRole("button", { name: "Change" }).click();
-  await memory.getByLabel("The note").fill("The build uses make and Go 1.27.");
-  await memory.getByRole("button", { name: "Save" }).click();
-  const changed = memory.locator(".item.note").filter({ hasText: "The build uses make and Go 1.27." });
-  await expect(changed).toBeVisible({ timeout: 20_000 });
-  await until("the note changed", () => filesWith(app.home.dir, "Go 1.27").length > 0 && filesWith(app.home.dir, "not npm").length === 0);
-  await shot(app, "instructions-memory");
-  await changed.getByRole("button", { name: "Delete" }).click();
-  await memory.getByRole("group", { name: "Delete this memory?" }).getByRole("button", { name: "Delete it" }).click();
-  await expect(memory.locator(".item.note")).toHaveCount(0, { timeout: 20_000 });
-  await until("the note deleted", () => filesWith(app.home.dir, "Go 1.27").length === 0);
+  await memory.getByRole("link", { name: /Memory has its own section/ }).click();
+  await expect(page.locator("section#set-memory").getByRole("heading", { level: 2 })).toBeInViewport();
+  await expect(page.locator("section#set-memory")).toContainText("Kept in", { timeout: 20_000 });
+  await openSettings(app, "instructions", "Instructions");
 
   // Guides: the one written, after Reload extensions.
   await page.getByRole("button", { name: "Reload extensions" }).click();

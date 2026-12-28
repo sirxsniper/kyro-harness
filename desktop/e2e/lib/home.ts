@@ -123,3 +123,38 @@ export function addProject(h: Home, name: string, files: Record<string, string> 
   writeFileSync(p, JSON.stringify(trusted, null, 2) + "\n");
   return dir;
 }
+
+/**
+ * A local git repository of skills for the import specs (settings-app-skills):
+ * files relative to dir (absolute, in the run folder: never ~), committed on
+ * main with a throwaway identity and no user or system git config. Returns
+ * dir; a later commitSkillRepo changes it (an update to fetch).
+ */
+export function makeSkillRepo(dir: string, files: Record<string, string>): string {
+  mkdirSync(dir, { recursive: true });
+  git(dir, ["init", "-q", "-b", "main"]);
+  commitSkillRepo(dir, files, "skills");
+  return dir;
+}
+
+/** Writes files into a skill repository and commits them. */
+export function commitSkillRepo(dir: string, files: Record<string, string>, message = "change"): void {
+  for (const [rel, text] of Object.entries(files)) {
+    const p = join(dir, rel);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, text);
+  }
+  git(dir, ["add", "-A"]);
+  git(dir, ["-c", "user.name=Kyro Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", message]);
+}
+
+function git(dir: string, args: string[]): void {
+  // the repository's own folder as HOME: no ~/.gitconfig, no credential helper, nothing asked
+  const env = { ...process.env, HOME: dir, USERPROFILE: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", MSYS_NO_PATHCONV: "1" };
+  execFileSync("git", ["-c", "core.autocrlf=false", ...args], { cwd: dir, env, stdio: "ignore", windowsHide: true });
+}
+
+/** A SKILL.md with its front matter. */
+export function skillFile(name: string, description: string, body = "Do it.\n"): string {
+  return `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
+}

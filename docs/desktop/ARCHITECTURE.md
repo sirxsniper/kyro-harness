@@ -185,6 +185,7 @@ command (`files`), never copies them through the pipe.
 | Slash commands (C01-C47), skills, your commands | State part `commands` (name, description, group, aliases, choices, refused while working) and `run_command`. The composer turns a typed `/name args` into `run_command`; `send_message` never runs a command (it does run `!command` and `!!command`) |
 | Model, mode, effort, Ultracode, Filter, subagents, subagent model, vision model (C38-C44, S01-S08) | State part `controls` and `set_control`, through the setters the pickers call (a model not loaded asks first, nothing loads without that answer) |
 | Settings (S01-S35) | `/settings` is the engine's picker; the Settings window gets its rows structured (`desktop.settings`, built in S6) and opens a row's own picker or field (`desktop.setting`): the same code changes the same file. The terminal-only rows (screen layout, colours, background, status line's terminal parts) are hidden; the window's own (theme, palette, motion, font size, density, keys, notifications, close behaviour) are prefs |
+| Skills from links, on and off; memory between conversations, its machines and switches (Settings › Skills, Memory) | The backend's `Skill`, `SkillList` and `Memory` (CONTRACT.md 4b), the core's program once per request, no session needed (below); a chat's own `skill install` and `memory` tool calls are tool items and prompts as any other; a session's loaded list is `desktop.extensions` |
 | Sessions: new, resume, fork, rewind (+ note), undo, redo, name, export, search (C09-C24) | Commands and their pickers, inside the core. The rail and the sessions view list conversations from disk (`Projects`, `Conversations`); opening one starts a core with `--resume` or switches the running core with `/resume` |
 | Background jobs and agents, workflow, task list, goal (F02-F06, F10, U09-U10) | Items with `view: "work"` (`agent`, `job`), `workflow`, `workflow_phase`, `todo`, `goal`; state parts `panels`, `live`, and `desktop.goal`; stopping one: `stop` with a target |
 | Compaction, context, weekly allowance (F13, F29) | `status` (context used/max/compact_at, cache, week figures), `live.compaction`, `/compact`, `desktop.context` |
@@ -200,6 +201,41 @@ command (`files`), never copies them through the pipe.
 | Copy, write in your editor, files (C18, K-keys, G) | `desktop.copy`, `EditText`, `Attach`, `AttachData`, `@` completion, `OpenPath` |
 | Updates (F25) | The window's own (S5): Kyro Desktop's releases, never Kyro Code's updater (`product.Updates` is false in the core) |
 | First run (F35) | The engine's own steps (trust, connect, model, first mode) as prompts, plus the window's welcome and the Kyro Code import offer (`ImportOffer`, read-only) |
+
+### Skills and memory, shared with Kyro Code
+
+Settings › Skills and Settings › Memory need no session: each request is
+the core's program run once (`--desktop-tool skill` / `memory`,
+`cmd/kyro/desktop_setup.go`), with the command line's own code (the import
+engine `internal/skillimport`, the memory store `internal/memory`). The
+window always names the folder (the project, else its own home), as that
+program has no working folder of its own.
+
+- **Imports.** A skill from a link is a bundle in the plugins folder
+  `config.ImportsDir`: Kyro Code's (`~/.kyro/plugins`) when Kyro Desktop
+  shares with it, its own otherwise. Kyro Desktop's switches
+  (`skills_disabled`, `plugins_disabled`, `plugin_programs_on`) stay its
+  own; a shared skill Kyro Code has off says so ("off in Kyro Code", read
+  from Kyro Code's settings, never written). A change applies to new
+  conversations; an idle open session reloads it at once.
+- **Questions.** `skill add`, `update`, `remove`, `rollback`,
+  `programs_on` and `link` ask before they write. Each question has an id
+  (what it shows and what its yes would do); the window answers by sending
+  the request again with the ids answered in order (`asked`) and a pick
+  list's (`picksFor`), so a source that changed between the question and
+  the yes is asked again, never installed unseen (CONTRACT.md 4b).
+- **Memory.** One store (`config.MemoryRoot`): `user/` (yours, every
+  project, both apps), `<project-slug>/` (a project's), `hosts/` (the
+  machines Kyro worked on, with what it ran). Kyro Desktop uses Kyro Code's
+  (`~/.kyro/memory`) when sharing (`share_with_kyro_code`, on by default)
+  and Kyro Code's home is there; never when it runs on a portable or test
+  home with `KYRO_DESKTOP_HOME` and no `KYRO_HOME`. The first start of 0.1.3
+  merges Kyro Desktop's own notes into the shared store once. Memory is not
+  in the system prompt (one fixed paragraph says how to use the `memory`
+  tool), so the section's changes need no reload; each session's core takes
+  its memory folder once, as it starts.
+- **First run.** The import offer says `memory_shared` when it is the same
+  memory: nothing to copy, and the form says so.
 
 ## 7. Threading
 

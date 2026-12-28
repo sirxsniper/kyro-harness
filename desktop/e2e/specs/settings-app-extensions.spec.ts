@@ -1,7 +1,8 @@
 // Settings › Extensions, in the real window: an MCP server added from the
 // form (a small stdio server written for the test), its tools listed,
-// turned off and on, checked and removed; skills, hooks, your agents and
-// your commands as the session loaded them; a plugin added from a folder,
+// turned off and on, checked and removed; hooks, your agents and your
+// commands as the session loaded them, and a skill in its own section (the
+// Skills card's row); a plugin added from a folder,
 // turned off and on, updated to a newer version and removed; code
 // intelligence listed. Each change is checked in the engine's files.
 
@@ -123,8 +124,7 @@ test("skills, hooks, your agents, your commands and code intelligence as the ses
   const page = app.page;
   const sec = await openSettings(app, "extensions");
   await page.getByRole("button", { name: "Reload extensions" }).click();
-  await expect(sec.locator(".item").filter({ hasText: "kd-skill" })).toContainText("Checks the E2E skills list", { timeout: 30_000 });
-  await expect(sec.locator(".hook").filter({ hasText: "Before a tool" })).toContainText("echo before-edit");
+  await expect(sec.locator(".hook").filter({ hasText: "Before a tool" })).toContainText("echo before-edit", { timeout: 30_000 });
   await expect(sec.locator(".hook").filter({ hasText: "Before a tool" })).toContainText("edit|write_file");
   await expect(sec.locator(".hook").filter({ hasText: "The turn ended" })).toContainText("echo turn-ended");
   const agent = sec.locator(".item").filter({ hasText: "kd-reviewer" });
@@ -133,6 +133,14 @@ test("skills, hooks, your agents, your commands and code intelligence as the ses
   await expect(sec.locator(".item").filter({ hasText: "/kd-hello" })).toContainText("Says hello for the E2E test");
   await expect(sec.locator("ul.lsp li").first()).toBeVisible();
   await shot(app, "extensions-loaded");
+
+  // Skills have their own section: the card's row shows it, with the skill (the core's own list) and its switch
+  await sec.getByRole("link", { name: /Skills have their own section/ }).click();
+  const skills = page.locator("section#set-skills");
+  await expect(skills.getByRole("heading", { level: 2 })).toBeInViewport();
+  await expect(skills.getByRole("switch", { name: "kd-skill", exact: true })).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await expect(skills).toContainText("Checks the E2E skills list");
+  await openSettings(app, "extensions");
 
   // An agent opens in the editor (the backend's OpenPath, stubbed here).
   await stub(app, { OpenPath: null });
