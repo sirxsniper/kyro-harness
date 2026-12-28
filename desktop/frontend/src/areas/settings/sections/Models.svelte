@@ -158,6 +158,22 @@
       .join("; ");
   });
   const cloudHas = $derived([cloudChat, cloud?.pictures ? "pictures" : "", cloud?.songs ? "songs" : ""].filter(Boolean).join(" · "));
+  /** Show folder: the engine makes Kyro Cloud's folder when nothing was saved in it yet (desktop.cloud_folder), then
+   * the file manager shows it; what went wrong says so in the card. */
+  async function showCloudFolder() {
+    try {
+      let dir = cloud?.folder ?? "";
+      const s = engine.session;
+      if (s) {
+        const ack = await s.send({ type: "desktop.cloud_folder" });
+        if (ack.status === "refused") throw new Error(ack.message || "Kyro Cloud's folder is not there.");
+        dir = (ack.result as { folder?: string } | undefined)?.folder || dir;
+      }
+      await backend.openPath({ path: dir, how: "reveal" });
+    } catch (e) {
+      engine.say("cloud", e instanceof Error ? e.message : String(e), "error");
+    }
+  }
   /** The console's server, for its sign-in (the server's own row when the list is read). */
   const cloudServer = $derived(
     cloud?.console ? (servers.find((x) => x.name === cloud.console) ?? { name: cloud.console, address: "", account: "", kyro: true, local: false }) : undefined,
@@ -287,12 +303,13 @@
                 <span class="item-sub mono">{cloud.folder}</span>
               </div>
               <div class="item-acts">
-                <button type="button" class="btn small" onclick={() => void backend.openPath({ path: cloud.folder!, how: "reveal" }).catch((e) => engine.say("servers", String(e), "error"))}>Show folder</button>
+                <button type="button" class="btn small" onclick={showCloudFolder}>Show folder</button>
               </div>
             </div>
           {/if}
           <div class="foot"><span class="hint">Songs are for personal use only.{cloud.licence && !/^personal use only/i.test(cloud.licence) ? " " + cloud.licence : ""}</span></div>
         {/if}
+        {#if engine.said.cloud}<div class="foot"><span class={["saved", engine.said.cloud.level]} role="status">{engine.said.cloud.text}</span></div>{/if}
       </div>
     </div>
   {/if}

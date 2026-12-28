@@ -278,6 +278,11 @@ export interface HistoryMedia {
   lyrics?: TextOrBlob;
   missing?: boolean;
   not_loaded?: boolean;
+  /** The tool that made it, when (Unix ms, from the log) and in which turn of the history (from 1; none: earlier):
+   * the viewer's When and From. */
+  tool?: string;
+  at?: number;
+  turn?: number;
 }
 
 export interface TurnEndFields {
@@ -749,7 +754,10 @@ export type DesktopCommand =
    * {event, index}, rule_add {pattern, effect allow/ask/deny, scope
    * yours/project}), or how a permission pattern reads (describe, value: the
    * pattern). */
-  | { type: "desktop.config"; id: string; args: "get" | "set" | "describe"; name?: string; value?: unknown };
+  | { type: "desktop.config"; id: string; args: "get" | "set" | "describe"; name?: string; value?: unknown }
+  /** Kyro Cloud's folder for pictures and songs (the desktop part's cloud.folder), made when it is not there yet:
+   * Settings' Show folder before anything was made. Refused when Kyro Cloud is not on. */
+  | { type: "desktop.cloud_folder"; id: string };
 
 /** desktop.config's result: those settings as they are now. */
 export interface DesktopConfig {
@@ -837,6 +845,8 @@ export interface DesktopResults {
   "desktop.rule": { rules: string[]; effect: string; scope: string };
   /** get and set: the settings now; describe: {reads} instead. */
   "desktop.config": DesktopConfig & { reads?: string };
+  /** The folder, there now. */
+  "desktop.cloud_folder": { folder: string };
 }
 
 /** What a session loaded besides the engine (desktop.extensions), as /mcp,

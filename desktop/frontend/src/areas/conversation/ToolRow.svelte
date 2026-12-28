@@ -12,7 +12,7 @@
   import Diff from "./Diff.svelte";
   import Markdown from "./Markdown.svelte";
   import SongCard from "./SongCard.svelte";
-  import { copyOf, picturePaths } from "./media";
+  import { copyOf, picturePaths, rowPicture } from "./media";
   import { blobUrl, commandLines, failLine, linesOf, shown } from "./text";
   import { phaseName } from "../panel/lib/format";
 
@@ -178,14 +178,16 @@
   const moreOut = $derived(Math.max(0, allOut.length - 12));
   const images = $derived((f.images ?? []) as BlobRef[]);
   // What a Kyro Cloud call made (family media): its pictures open in the
-  // viewer (an animation shows its still here and plays there), each with
-  // Open, Save a copy… and Show in folder; its songs play in a card.
+  // viewer over the conversation (an animation shows its still here and
+  // plays there; the conversation stays as it is, a song plays on), each
+  // with Open, Save a copy… and Show in folder; its songs play in a card.
   const media = $derived(f.family === "media");
   const songs = $derived((f.audio ?? []) as AudioClipRef[]);
   const picPaths = $derived(picturePaths(f));
   const moving = (i: number): BlobRef | null | undefined => f.moving?.[i];
-  function openPic(im: BlobRef) {
-    if (media || !f.link) app.openView("pictures", { item: im.blob });
+  function openPic(im: BlobRef, i: number) {
+    if (media) app.openPicture(session, im.blob, rowPicture(f, im, i));
+    else if (!f.link) app.openView("pictures", { item: im.blob });
     else app.openPath(f.link, "default");
   }
   async function saveCopy(im: BlobRef, i: number) {
@@ -244,7 +246,7 @@
     <!-- Settings › Appearance › Pictures in the conversation off: a line of text each -->
     <div class="pic-lines">
       {#each images as im, i (im.blob)}
-        <button type="button" class="pic-line" onclick={() => openPic(im)}>
+        <button type="button" class="pic-line" onclick={() => openPic(im, i)}>
           <Icon name="image" size={12} />{im.name ?? im.alt ?? `Picture ${i + 1}`}{#if moving(i)}<span class="mv">· moving</span>{/if}
         </button>
       {/each}
@@ -253,7 +255,7 @@
     <div class={["pics", app.prefs.pictureSize ?? "medium", { made: media }]}>
       {#each images as im, i (im.blob)}
         <div class="picwrap">
-          <button type="button" class="pic" aria-label="Open the picture{im.name ? ' ' + im.name : ''}{moving(i) ? ' (it moves)' : ''}" onclick={() => openPic(im)}>
+          <button type="button" class="pic" aria-label="Open the picture{im.name ? ' ' + im.name : ''}{moving(i) ? ' (it moves)' : ''}" onclick={() => openPic(im, i)}>
             <img src={blobUrl(im.blob)} alt={im.alt ?? im.name ?? "A picture the tool took"} loading="lazy" decoding="async" />
             {#if moving(i)}<span class="badge" aria-hidden="true">▶ moving</span>{/if}
           </button>
@@ -351,11 +353,12 @@
     flex: none;
   }
   /* what the call worked on keeps its room before the result does: a long
-     result ends in "…" first, then the summary */
+     result ends in "…" first, then the summary (in a phone-narrow window,
+     so the row never runs past the column) */
   .sum {
     font: 400 12.5px var(--mono);
     color: var(--text);
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     max-width: 60%;
     min-width: 0;
     overflow: hidden;

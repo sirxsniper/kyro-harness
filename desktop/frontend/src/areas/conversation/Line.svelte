@@ -13,7 +13,7 @@
   import { DocumentCard, GoalMetCard, NoticeLine, ResolvedPrompt } from "../prompts";
   import Markdown from "./Markdown.svelte";
   import SongCard from "./SongCard.svelte";
-  import { madeParts } from "./media";
+  import { historyPicture, madeParts } from "./media";
   import UserMessage from "./UserMessage.svelte";
   import { blobUrl, guideText, shown, whole, isBlob } from "./text";
   import BenchCard from "../panel/bench/BenchCard.svelte";
@@ -219,16 +219,16 @@
 {/if}
 
 {#snippet made(list: HistoryMedia[])}
-  <!-- What the turn's calls made (Kyro Cloud): pictures that open in the viewer (an animation as its still), songs that play -->
+  <!-- What the turn's calls made (Kyro Cloud): pictures that open in the viewer over the conversation (an animation as its still), songs that play -->
   {const parts = $derived(madeParts(list))}
   {const pics = $derived(parts.pictures)}
   {#if pics.length}
     <div class={["hpics", app.prefs.pictureSize ?? "medium"]}>
       {#each pics as x, k (x.picture!.blob + k)}
         {#if app.prefs.pictures === false}
-          <button type="button" class="pic-line" onclick={() => app.openView("pictures", { item: x.picture!.blob })}><Icon name="image" size={12} />{x.name}{x.moving ? " · moving" : ""}</button>
+          <button type="button" class="pic-line" onclick={() => app.openPicture(session.id, x.picture!.blob, historyPicture(x))}><Icon name="image" size={12} />{x.name}{x.moving ? " · moving" : ""}</button>
         {:else}
-          <button type="button" class="hpic" aria-label="Open the picture {x.name}{x.moving ? ' (it moves)' : ''}" onclick={() => app.openView("pictures", { item: x.picture!.blob })}>
+          <button type="button" class="hpic" aria-label="Open the picture {x.name}{x.moving ? ' (it moves)' : ''}" onclick={() => app.openPicture(session.id, x.picture!.blob, historyPicture(x))}>
             <img src={blobUrl(x.picture!.blob)} alt={x.title || x.name} loading="lazy" decoding="async" />
             {#if x.moving}<span class="badge" aria-hidden="true">▶ moving</span>{/if}
           </button>

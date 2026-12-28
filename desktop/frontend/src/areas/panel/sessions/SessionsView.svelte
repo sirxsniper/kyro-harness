@@ -151,6 +151,12 @@
     media?: TurnMedia[];
   }
 
+  /** A song's length as m:ss, rounded to the second first (119.6 s is 2:00, never 1:60). */
+  function minSec(seconds: number): string {
+    const t = Math.round(seconds);
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+  }
+
   // A conversation not open in a session: its exchanges as its log holds them.
   let turns = $state<ConversationTurn[] | undefined>();
   let turnsFor = "";
@@ -521,7 +527,7 @@
                   {#each m.media ?? [] as md, k (k)}
                     <span class="mmedia">
                       <Icon name={md.kind === "song" ? "music" : "image"} size={12} />
-                      <span class="mname" title={md.path}>{md.title || md.name}{md.kind === "song" && md.seconds ? ` · ${Math.floor(md.seconds / 60)}:${String(Math.round(md.seconds % 60)).padStart(2, "0")}` : ""}</span>
+                      <span class="mname" title={md.path}>{md.title || md.name}{md.kind === "song" && md.seconds ? " · " + minSec(md.seconds) : ""}</span>
                       <button type="button" class="kdp-btn ghost small" onclick={() => openFile(md.path, "default")}>Open</button>
                       <button type="button" class="kdp-btn ghost small" onclick={() => openFile(md.path, "reveal")}>Show in folder</button>
                     </span>

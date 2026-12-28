@@ -35,11 +35,38 @@
     durationMs?: number;
     missing?: boolean;
     notLoaded?: boolean;
-    /** A history's: smaller, and its player reads the file only when played (a reopened conversation with many
-     * songs starts no media pipeline for each; its length comes from the log). */
+    /** A history's: smaller, and its player reads the file's head only once the card comes into view (a reopened
+     * conversation with many songs starts no media pipeline for each one far off; one in view shows its length and
+     * says when its file is gone, unplayed). */
     compact?: boolean;
   } = $props();
   const app = getApp();
+
+  let card = $state<HTMLElement>();
+  let player = $state<HTMLAudioElement>();
+  // In view (or near it): its player reads the file's head (preload metadata, as SPEC 4.5 says). A row's card
+  // (not compact) always does.
+  let seen = $state(false);
+  const near = $derived(!compact || seen);
+  $effect(() => {
+    const el = card;
+    if (near || !el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      seen = true;
+      return;
+    }
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && ((seen = true), io.disconnect()), {
+      root: el.closest("[role=log]"),
+      rootMargin: "300px 0px",
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  });
+  // A player that waited (preload none) reads its head once near; one played already has.
+  $effect(() => {
+    const a = player;
+    if (compact && near && a && a.readyState === 0 && a.paused && a.networkState !== HTMLMediaElement.NETWORK_LOADING) a.load();
+  });
 
   const heading = $derived(title?.trim() || "Song");
   const tags = $derived(styleTags(style));
@@ -76,12 +103,12 @@
   }
 </script>
 
-<div class={["song", { compact }]} data-kind="song" aria-label="Song {heading}" role="group">
+<div class={["song", { compact }]} data-kind="song" aria-label="Song {heading}" role="group" bind:this={card}>
   <div class="head">
     <Icon name="music" size={compact ? 14 : 16} style="color: var(--purple); flex: none" />
     <span class="title">{heading}</span>
     {#if songLength(durationMs)}<span class="len tnum">{songLength(durationMs)}</span>{/if}
-    {#each tags as t (t)}<Chip kind="muted">{t}</Chip>{/each}
+    {#each tags as t, i (i)}<Chip kind="muted" class="tag" title={t}><span class="tagtext">{t}</span></Chip>{/each}
   </div>
   {#if missing || failed === "gone"}
     <p class="line">The song file is no longer at {path || fileName}.</p>
@@ -91,7 +118,7 @@
     {#if failed === "unplayable"}
       <p class="line">Kyro Desktop cannot play this file. {#if path}<button type="button" class="link" onclick={() => app.openPath(path!, "default")}>Open file</button>{/if}</p>
     {:else}
-      <audio controls preload={compact ? "none" : "metadata"} src={blobUrl(clip.blob, mime)} data-kind="song-audio" aria-label="Play {heading}" onerror={onError}></audio>
+      <audio controls preload={near ? "metadata" : "none"} src={blobUrl(clip.blob, mime)} data-kind="song-audio" aria-label="Play {heading}" onerror={onError} bind:this={player}></audio>
     {/if}
     <div class="acts">
       <Button variant="ghost" size="sm" icon="export" onclick={saveCopy} aria-label="Save a copy of {heading}">Save a copy…</Button>
@@ -141,6 +168,18 @@
   .len {
     font-size: 12px;
     color: var(--text-3);
+  }
+  /* a long tag (a style with no comma) shortens with … in the card, never past its edge */
+  .head :global(.kd-chip.tag) {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .tagtext {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   audio {
     width: 100%;

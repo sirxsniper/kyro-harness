@@ -5,7 +5,9 @@
   // and turn it came from, its file and how the model reviewed it. A
   // picture Kyro Cloud made shows whole here (an animation plays: the
   // conversation shows only its still), with Save a copy…. Built when
-  // opened, dropped when closed.
+  // opened, dropped when closed. Opened from the Pictures tab, or over the
+  // conversation (PictureViewer), where a picture the tab does not list
+  // shows on its own.
   import "../panel.css";
   import Icon from "../Icon.svelte";
   import { ago, dayTime } from "../lib/format";
@@ -86,8 +88,10 @@
         </div>
         <h2 class="cap kdp-mono">{caption(p)}</h2>
         <dl>
-          <dt>When</dt>
-          <dd>{dayTime(p.at)} · {ago(p.at)}</dd>
+          {#if p.at > 0}
+            <dt>When</dt>
+            <dd>{dayTime(p.at)} · {ago(p.at)}</dd>
+          {/if}
           <dt>From</dt>
           <dd>{p.kind === "made" ? "Kyro Cloud · " : ""}{p.tool}{p.turn ? " · turn " + p.turn : p.kind === "made" ? " · earlier in this conversation" : " · turn " + p.turn}</dd>
           {#if p.note}

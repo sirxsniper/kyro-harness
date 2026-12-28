@@ -239,7 +239,7 @@ Fields per kind (TS: `ItemFields` in `protocol.ts`; the engine's makers in
 | `user_message` | text, from (terminal/remote), note ("· Kyro reads it at its next step", "· after this turn"), shell, private (`!!`), command_id, attachments[], pastes[] | The user's message |
 | `assistant_message` | text (streamed), done, refusal, draft | A reply; a refusal replaces its text with one line; a draft (Kyro asked about the proof as it would have ended the turn, and the reply after it says it all again) folds to one line |
 | `reasoning` | text (streamed), done, took_ms | Thinking: folded per `prefs.thinking` ("Thought for 12s") |
-| `tool_call` | name, label, icon, family (command/read/edit/write/search/web/agent/mcp/media/other), status (writing → running → done/attention/denied/stopped/error), size (writing: characters so far), summary, model_summary, input, auto (a check Kyro ran), flags (delete, leave, stop, system, discard, secrets, disaster: in every mode), unasked (ran in Bypass where Auto would ask), sub, started_at, progress (last 2 lines), display, result (text or blob), result_format (markdown for agents), diff, diff_format (numbered: each line its number, then + - or space), added, removed, diff_more, path, link (a screenshot's file), images[blob], moving[blob or null] (per images item: the animation a still stands for), audio[AudioClipRef], saved[path] (the files a media call made), duration_ms, exit_code, reason | A tool row: icon, label, summary, figures, flags; folds open to its output, diff and pictures. Family `media` (Kyro Cloud's make_picture, retouch_picture, make_song): its pictures open in the viewer with Open, Save a copy… and Show in folder under them (an animation shows its still with "▶ moving" and plays in the viewer); its songs play in a song card (below) |
+| `tool_call` | name, label, icon, family (command/read/edit/write/search/web/agent/mcp/media/other), status (writing → running → done/attention/denied/stopped/error), size (writing: characters so far), summary, model_summary, input, auto (a check Kyro ran), flags (delete, leave, stop, system, discard, secrets, disaster: in every mode), unasked (ran in Bypass where Auto would ask), sub, started_at, progress (last 2 lines), display, result (text or blob), result_format (markdown for agents), diff, diff_format (numbered: each line its number, then + - or space), added, removed, diff_more, path, link (a screenshot's file), images[blob], moving[blob or null] (per images item: the animation a still stands for), audio[AudioClipRef], saved[path] (the files a media call made), duration_ms, exit_code, reason | A tool row: icon, label, summary, figures, flags; folds open to its output, diff and pictures. Family `media` (Kyro Cloud's make_picture, retouch_picture, make_song): its pictures open in the viewer over the conversation (which stays as it is: a song plays on, the place is kept), with Open, Save a copy… and Show in folder under them (an animation shows its still with "▶ moving" and plays in the viewer); its songs play in a song card (below) |
 | `notice` | text, level (info/warn/error/ok/limit), tag (queued, stopped, taken_back, carry_on, weekly_limit, hook, bypass, mode, no_model, secrets, goal, background), sub, hint, code, action, item (the work item it is about), event | A line from Kyro |
 | `guide` | label, guide, note, sub | "✦ guidance · …" |
 | `command_output` | text (text or blob) | What a command printed (/help, /context, /jobs …) |
@@ -267,17 +267,26 @@ What a Kyro Cloud call made (family `media`):
   still picture).
 - `audio[]` are its songs, `AudioClipRef` {clip (blob, file-backed), mime
   (audio/mpeg, audio/wav), title, duration_ms, style (comma-separated
-  tags), lyrics (text or blob), path}: play `/kd/blob/<clip.blob>?type=<mime>`
-  in an `<audio>` (the page's rules allow same-origin sound only, never
-  data: or blob:).
+  tags; a tag said again, in any case, is shown once), lyrics (text or
+  blob), path}: play `/kd/blob/<clip.blob>?type=<mime>` in an `<audio>`
+  (the page's rules allow same-origin sound only, never data: or blob:),
+  `preload="metadata"`; a history's song card waits (`none`) until it
+  comes into view, so a history of many songs starts no player for each.
 - `saved[]` are the files it made, in order (pictures, then songs).
 - `HistoryMedia` (history turns and earlier_media): {kind picture/song,
   picture (the still for an animation), moving (its GIF), clip, name,
   path, title, mime, duration_ms, width, height, style, lyrics, missing
   (the file is gone or of another size than when made: "The song file is
-  no longer at <path>."), not_loaded (past the newest 200: named only)}.
+  no longer at <path>."), not_loaded (past the newest 200: named only),
+  tool (the tool that made it), at (Unix ms: when, from the log), turn
+  (the history turn it shows under, from 1; none for earlier_media)}.
   No file is read to build it: each blob is the file by the SHA-256 the
   log recorded, which the core copies into the cache checking the hash.
+  A picture of it opens in the viewer over the conversation: among the
+  Pictures tab's when the tab lists it, else on its own (one past the
+  tab's newest 60), with its When and From. A forked conversation (`/fork`,
+  a copy of a session) keeps the media events of the calls it kept, and of
+  those a compaction took, with their time.
 
 ### 5.4 Prompts and how to answer them
 
@@ -352,6 +361,7 @@ them (a console page's are refused). A refusal is `status: refused`,
 | `desktop.rule` | args what the user wrote (a command's start `git push`, a tool `github__create_issue`, a file pattern `.env*`, or a rule as the settings file writes it), name the scope (yours, project: shared in .kyro/settings.json, local: .kyro/settings.local.json), value {effect: allow, ask or deny} | {rules, effect, scope}: the rules saved (a file pattern is one each for read_file, write_file and edit), checked as `kyro -p --allow`/`--deny` check theirs; the running checker takes them at once and the conversation says so |
 | `desktop.job_log` | name: a background job's item (job4) | {lines, earlier}: its log's last 5,000 lines (read from its last 2 MB) and whether the log has lines before them; the work view's OUTPUT. Read in the background; a job of an earlier session is refused |
 | `desktop.resync` | | Accepted at once (the session core answers it itself), then a `snapshot` (reason resync) of the transcript and every state part: a window opened on a session that runs already (the work view's "Open in its own window") starts from it. Every window takes the snapshot |
+| `desktop.cloud_folder` | | {folder}: Kyro Cloud's folder for pictures and songs (the `cloud` part's folder), made when it is not there yet, so Settings › Models' Show folder opens it before the first file. Refused when Kyro Cloud is not on. The window names no path |
 | `desktop.config` | args get; set (name, value): `goal_turns` (0-1000), `codemode` (bool), `formatters` ({".py": "black -q {file}"}), `mcp_tools` (auto/direct/on_demand), `other_skills` ([folder]), `hook_add` ({event, match, command}), `hook_remove` ({event, index}), `rule_add` ({pattern, effect allow/ask/deny, scope yours/project}: project = `.kyro/settings.local.json`); describe (value: a permission pattern) | {goal_turns, codemode, format, formatters, mcp_tools, other_skills[{path, skills (-1: no folder)}], hooks[{event, index, match, command}] (yours), idle_compact_minutes, idle_compact_percent}; describe gives {reads}. The settings Kyro Code sets only in settings.json: saved as /settings saves (merged with the file), the line it said in `lines`; a goal's turns, codemode and the formatters are used at once, hooks, rules and skill folders after `run_command reload`, MCP tools in the list from the next start |
 
 ### 6.2 The `desktop` state part
@@ -368,8 +378,8 @@ the work: number (#N as the model is told it), place, size, reviewed,
 no_proof, review {seen, wrong, missing}: what the model wrote of it, one
 line each as written, once it reviewed it; for a picture Kyro Cloud made:
 kind "made", name, moving (an animation's GIF: the viewer plays it), no
-number (never proof of the work), turn 0 for one of a reopened
-conversation}] (`/kd/blob/<sha>`; "sha", not "blob", as a field named blob
+number (never proof of the work); one of a reopened conversation has the
+turn and time its log says, turn 0 for one a compaction took}] (`/kd/blob/<sha>`; "sha", not "blob", as a field named blob
 is a file reference) · `cloud` {state on/off/off_all/signed_out/key_console/
 not_set_up/unreachable/no_console, console, line, chat[], pictures, songs,
 folder, licence} (Kyro Cloud for this account as the console last said:
@@ -448,8 +458,8 @@ messages in a mock session:
 | anything | A turn: reasoning streamed, a read, an edit with its diff, a streamed reply, the turn's end |
 | `gallery` | One item of every kind |
 | `cloud` | Kyro Cloud: a done make_picture, an animation (its still with `moving`), a done make_song, one being made (its progress), one refused (Kyro Cloud off); the made pictures in `desktop.pictures`; desktop.cloud on with Sparky under "Kyro Cloud" in the picker |
-| `cloud history` | A reopened conversation's history with what its calls made: earlier_media, a picture, a song, a song whose file is gone |
-| `cloud state <state>` | desktop.cloud in that state (on, off, off_all, signed_out, key_console, not_set_up, unreachable, no_console), for the Settings card |
+| `cloud history` | A reopened conversation's history with what its calls made: earlier_media (a picture the Pictures tab does not list), a picture (listed), a song whose style says a tag twice, a song whose file is gone, a song with a long style, an older song (not_loaded), a song the window cannot play; each with its tool, time and turn |
+| `cloud state <state>` | desktop.cloud in that state (on, off, off_all, signed_out, key_console, not_set_up, unreachable, no_console), for the Settings card. Settings' servers (`desktop.setting servers`) are a Kyro console "Kyro" and OpenAI: the Kyro console's Sign in shows the code box, then Kyro Cloud is on; `desktop.cloud_folder` gives the folder while on |
 | `permission`, `question`, `picker`, `field` | That prompt |
 | `/settings` (run_command) | The Settings picker |
 

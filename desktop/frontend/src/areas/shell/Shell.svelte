@@ -9,7 +9,7 @@
   import { Composer, CommandPalette } from "../composer";
   import { ChangesView, PicturesView, RightPanel, SessionsView, WorkView, setPanelHost } from "../panel";
   import { DialogHost, PromptHost, ToastHost, docksCard, trustDeclined } from "../prompts";
-  import { Conversation, FindBar, OutputViewer } from "../conversation";
+  import { Conversation, FindBar, OutputViewer, PictureViewer } from "../conversation";
   import { getApp } from "./app.svelte";
   import Divider from "./Divider.svelte";
   import HeaderBar from "./HeaderBar.svelte";
@@ -158,6 +158,7 @@
         </div>
       {/if}
       {#if app.ui.output}<OutputViewer />{/if}
+      {#if app.ui.picture}{#key app.ui.picture}<PictureViewer />{/key}{/if}
     {/if}
   </div>
   <!-- Settings stands as a window of its own (design spec 8j) and the first

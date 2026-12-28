@@ -2,8 +2,14 @@
 // make (a picture, a song, an animation as its still, a song still being
 // made, a call refused because Kyro Cloud is off), "cloud history" for a
 // reopened conversation's history with what its calls made (earlier ones
-// too), and "cloud state <on|off|off_all|signed_out|key_console|not_set_up|
-// unreachable|no_console>" for the Settings › Models card in each state.
+// too; a song whose style says a tag twice, one with a long style, one past
+// the newest 200, one the window cannot play), and "cloud state <on|off|
+// off_all|signed_out|key_console|not_set_up|unreachable|no_console>" for
+// the Settings › Models card in each state. Settings' servers are a Kyro
+// console ("Kyro", signed in while Kyro Cloud is on) and OpenAI with a key:
+// the card's Sign in goes through the console's sign-in (its code box,
+// confirmed after a moment: Kyro Cloud is on), and Show folder asks for the
+// folder (desktop.cloud_folder).
 //
 // The files are referred to by fixed SHA-256s (cloudShas): the mock has no
 // /kd/blob/ route (no production code serves mock files), so viewing the
@@ -21,6 +27,8 @@ export const cloudShas = {
   song: "c4".repeat(32),
   song2: "c5".repeat(32),
   earlier: "c6".repeat(32),
+  /** A file the window cannot play (the spec serves text as audio/wav). */
+  broken: "c7".repeat(32),
 };
 
 const folder = "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop\\media\\poll-app-1a2b3c4d";
@@ -64,7 +72,99 @@ function made(sha: string, name: string, tool: string, more: Partial<DesktopPict
   return { sha, path: at(name), name, tool, turn: 1, kind: "made", note: name, at: Date.now(), ...more };
 }
 
+/** The mock's servers, as /settings' servers picker lists them: a Kyro console, signed in while Kyro Cloud is on. */
+function servers(core: MockCore) {
+  const on = core.state.desktop.cloud?.state === "on";
+  return [
+    { id: "i0", label: "Kyro", description: "https://kyro.skynest.uk/v1 · " + (on ? "signed in as you (member)" : "not signed in") },
+    { id: "i1", label: "OpenAI", description: "https://api.openai.com/v1 · key sk-…7f2a" },
+    { id: "i2", label: "Add a server", description: "Kyro, a cloud provider, an open-source server or any address" },
+  ];
+}
+
+// The prompts this scenario opened in each session, and what answering each does.
+const opened = new WeakMap<MockCore, Map<string, (option: string) => Promise<void> | void>>();
+function mine(core: MockCore): Map<string, (option: string) => Promise<void> | void> {
+  let m = opened.get(core);
+  if (!m) opened.set(core, (m = new Map()));
+  return m;
+}
+
+function picker(core: MockCore, title: string, options: { id: string; label: string; description?: string }[], then: (label: string) => Promise<void> | void): string {
+  const id = core.add("picker", { title, options, selected: "i0" });
+  mine(core).set(id, (o) => then(options.find((x) => x.id === o)?.label ?? ""));
+  return id;
+}
+
+const signInBox =
+  "Sign in to your Kyro console\n\n╭──────────────────────────────────────────╮\n│  Code     ABCD-EFGH                      │\n│  Address  https://kyro.skynest.uk/device │\n╰──────────────────────────────────────────╯\n\nThe page is open in your browser: check the code matches, then confirm it.\n\n⠋ Waiting for you to confirm · the code works for 9 min";
+
+/** The console's device-code sign-in: its box, confirmed after a moment; Kyro Cloud is on then. */
+async function signIn(core: MockCore): Promise<void> {
+  const id = picker(
+    core,
+    signInBox,
+    [
+      { id: "i0", label: "Open the page again", description: "in your browser" },
+      { id: "i1", label: "Stop", description: "stop waiting; nothing is saved" },
+    ],
+    () => undefined,
+  );
+  await core.wait(1200);
+  if ((core.item(id)?.fields as { resolved?: unknown } | undefined)?.resolved) return; // stopped
+  mine(core).delete(id);
+  core.update(id, { resolved: { by: "cancelled" } });
+  setCloud(core, cloudState("on"));
+  core.add("notice", { text: "Signed in to Kyro as you (member). Kyro Cloud is on: Sparky, pictures and songs.", level: "ok" });
+}
+
+/** Settings' servers row (desktop.setting servers): the list, then a server's actions. */
+function serversSetting(core: MockCore): void {
+  picker(core, "Servers and keys", servers(core), (label) => {
+    if (label !== "Kyro") return;
+    picker(
+      core,
+      "Kyro",
+      [
+        { id: "i0", label: "Sign in with your Kyro account", description: "Recommended · confirm a code in your browser" },
+        { id: "i1", label: "Use an API key", description: "A key from the console's Connect page" },
+        { id: "i2", label: "Sign out", description: "on the console too" },
+        { id: "i3", label: "Change the address" },
+        { id: "i4", label: "Remove this server" },
+      ],
+      async (action) => {
+        if (/^Sign in with/.test(action)) await signIn(core);
+        else if (action === "Sign out") {
+          setCloud(core, cloudState("signed_out"));
+          core.add("notice", { text: "Signed out of Kyro, on the console too.", level: "ok" });
+        }
+      },
+    );
+  });
+}
+
 export const cloudScenario: Scenario = async ({ core, cmd }) => {
+  if (cmd.type === "desktop.setting" && cmd.name === "servers") {
+    serversSetting(core);
+    core.ack(cmd, { status: "prompt", what: "done", prompt_id: "p" });
+    return true;
+  }
+  if (cmd.type === "answer" && mine(core).has(cmd.request_id)) {
+    const then = mine(core).get(cmd.request_id)!;
+    mine(core).delete(cmd.request_id);
+    core.update(cmd.request_id, {
+      resolved: cmd.dismiss ? { by: "remote", command_id: cmd.id, dismissed: true } : { by: "remote", command_id: cmd.id, option_id: cmd.option_id, action: cmd.action },
+    });
+    core.ack(cmd, { status: "accepted", what: "answered" });
+    if (!cmd.dismiss && cmd.option_id) void then(cmd.option_id);
+    return true;
+  }
+  if (cmd.type === "desktop.cloud_folder") {
+    const c = core.state.desktop.cloud;
+    if (c?.state !== "on" || !c.folder) core.ack(cmd, { status: "refused", what: "refused", message: "Kyro Cloud is not on here, so it has no folder yet." });
+    else core.ack(cmd, { status: "accepted", what: "done", result: { folder: c.folder } });
+    return true;
+  }
   if (cmd.type !== "send_message") return false;
   const text = cmd.text.trim().toLowerCase();
   const st = /^cloud state (\w+)$/.exec(text);
@@ -75,22 +175,53 @@ export const cloudScenario: Scenario = async ({ core, cmd }) => {
   }
   if (text === "cloud history") {
     core.ack(cmd, { status: "accepted", what: "started" });
+    const day = 86_400_000;
+    const lighthouse = "2026-12-28-153012-lighthouse-at-dusk.png";
+    // The earlier picture stands for one the Pictures tab does not list (past its newest 60): the viewer shows it alone.
     core.add("history", {
       earlier: 0,
-      earlier_media: [{ kind: "picture", picture: { blob: cloudShas.earlier, name: "2026-12-27-101500-harbour-at-dawn.png" }, name: "2026-12-27-101500-harbour-at-dawn.png", path: at("2026-12-27-101500-harbour-at-dawn.png"), mime: "image/png", width: 1024, height: 1024 }],
+      earlier_media: [
+        {
+          kind: "picture", picture: { blob: cloudShas.earlier, name: "2026-12-27-101500-harbour-at-dawn.png" }, name: "2026-12-27-101500-harbour-at-dawn.png",
+          path: at("2026-12-27-101500-harbour-at-dawn.png"), mime: "image/png", width: 1024, height: 1024, tool: "make_picture", at: Date.now() - 3 * day,
+        },
+      ],
       turns: [
         {
           user: "Make a picture of a lighthouse at dusk, then a short song about it.",
           replies: ["Here is the lighthouse, and a 2-second song to go with it."],
           tools: 2,
           media: [
-            { kind: "picture", picture: { blob: cloudShas.picture, name: "2026-12-28-153012-lighthouse-at-dusk.png" }, name: "2026-12-28-153012-lighthouse-at-dusk.png", path: at("2026-12-28-153012-lighthouse-at-dusk.png"), mime: "image/png", width: 1024, height: 1024 },
-            { kind: "song", clip: { blob: cloudShas.song2, name: "2026-12-28-153512-harbour-lights.wav" }, name: "2026-12-28-153512-harbour-lights.wav", path: at("2026-12-28-153512-harbour-lights.wav"), mime: "audio/wav", title: "Harbour Lights", duration_ms: 2000, style: "acoustic, calm", lyrics },
-            { kind: "song", name: "2026-12-20-090000-old.mp3", path: at("2026-12-20-090000-old.mp3"), mime: "audio/mpeg", title: "Gone Song", missing: true },
+            { kind: "picture", picture: { blob: cloudShas.picture, name: lighthouse }, name: lighthouse, path: at(lighthouse), mime: "image/png", width: 1024, height: 1024, tool: "make_picture", at: Date.now() - 2 * day, turn: 1 },
+            // its style says "acoustic" twice: one tag each
+            {
+              kind: "song", clip: { blob: cloudShas.song2, name: "2026-12-28-153512-harbour-lights.wav" }, name: "2026-12-28-153512-harbour-lights.wav", path: at("2026-12-28-153512-harbour-lights.wav"),
+              mime: "audio/wav", title: "Harbour Lights", duration_ms: 2000, style: "acoustic, calm, acoustic", lyrics, tool: "make_song", at: Date.now() - 2 * day, turn: 1,
+            },
+            { kind: "song", name: "2026-12-20-090000-old.mp3", path: at("2026-12-20-090000-old.mp3"), mime: "audio/mpeg", title: "Gone Song", missing: true, tool: "make_song", turn: 1 },
+          ],
+        },
+        {
+          user: "Two more songs, one lofi with rain.",
+          replies: ["Here they are; the oldest one is past what the history loads."],
+          tools: 3,
+          media: [
+            {
+              kind: "song", clip: { blob: cloudShas.song2, name: "2026-12-28-160000-rain-room.wav" }, name: "2026-12-28-160000-rain-room.wav", path: at("2026-12-28-160000-rain-room.wav"), mime: "audio/wav",
+              title: "Rain Room", duration_ms: 2000, style: "dreamy lofi hip hop with soft felt piano and gentle rain in the background", tool: "make_song", turn: 2,
+            },
+            { kind: "song", name: "2026-11-02-080000-first-song.mp3", path: at("2026-11-02-080000-first-song.mp3"), mime: "audio/mpeg", title: "First Song", not_loaded: true, tool: "make_song", turn: 2 },
+            {
+              kind: "song", clip: { blob: cloudShas.broken, name: "2026-12-28-161000-static.wav" }, name: "2026-12-28-161000-static.wav", path: at("2026-12-28-161000-static.wav"), mime: "audio/wav",
+              title: "Static", duration_ms: 2000, tool: "make_song", turn: 2,
+            },
           ],
         },
       ],
     });
+    // The turn's picture is in the Pictures tab again, as the core lists a reopened conversation's.
+    if (!core.state.desktop.pictures.some((p) => p.sha === cloudShas.picture))
+      core.setState({ desktop: { ...core.state.desktop, pictures: [made(cloudShas.picture, lighthouse, "make_picture", { at: Date.now() - 2 * day }), ...core.state.desktop.pictures] } });
     return true;
   }
   if (text !== "cloud") return false;

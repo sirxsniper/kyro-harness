@@ -286,22 +286,28 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   real Kyro console on this computer (`lib/console.ts` with `fakeCloud`:
   the console of `KD_CONSOLE_DIR` with its `tests/fake_cloud.py` in place of
   the service, a throwaway key) and the fake model server for a local
-  model: (1) the window signs in with the device code, approved by the test
-  member on the console's stdin (`approveCode`, no browser); (2) the model
+  model: (1) the Kyro Cloud card's Sign in: the device code, approved by
+  the test member on the console's stdin (`approveCode`, no browser), then
+  Show folder before any file was made (Kyro makes the folder; the file
+  manager's call is caught, no Explorer opens); (2) the model
   flyout lists Sparky under "Kyro Cloud", picked; (3-4) Sparky's
   make_picture reaches the fake service and the picture shows in its row
   (decoded, at least 256 px, `/kd/blob/<sha>`), in the Pictures tab and in
   the viewer; (4b) a picture attached (Attach › Picture…) and changed: the
   edit reaches the service with the picture and the new one shows; (4c) an
   animation: its still with "▶ moving", the GIF in the viewer; (5) a song:
-  the player loads (about 2 s), plays muted, the lyrics unfold; (5b)
+  the player loads (about 2 s), plays muted, the lyrics unfold, and a
+  picture opened while it plays opens over the conversation: it plays on,
+  Esc leaves the place as it was; (5b)
   seeking in WebView2 (`seekable.end(0) > 1`, a seek to 1.0 lands within
   0.15 s: Range through the window's file server); (10) remote control on,
   then another song: the console holds the pictures and no song or GIF;
   (6) the window reloaded: the picture and the song again; (7) quit,
   started again and the conversation reopened: the history shows the
-  pictures and the player, the Pictures tab has the three made pictures
-  again; (7b) the blob cache deleted: both play again (copied from the
+  pictures and the player, a history thumbnail opens the viewer over it
+  (the GIF plays, its turn, never "earlier"; Esc leaves the place), the
+  Pictures tab lists the three made pictures again, each with its turn;
+  (7b) the blob cache deleted: both play again (copied from the
   files by their SHA-256), the song file changed: "The song file is no
   longer at …"; (9) the member switched off (`setCloud`): a local model's
   make_picture says so in its row and reaches nothing, the picker loses the
@@ -318,13 +324,29 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   `page.route("**/kd/blob/**")` (the PNG and GIF fixtures of
   `e2e/fixtures`, a WAV made in `cloud-lib.ts`: the mock has no blob route,
   and data: or blob: sound is blocked by the page's rules): the picture
-  decoded, the animation's still with its badge and its GIF in the viewer,
-  the song loaded, played muted and seeked, the lyrics, Save a copy… with
-  the song's and the GIF's SHA-256, a reopened history with earlier media
-  and a song gone (a history's player, `preload="none"`, played first),
-  the Settings card in all eight states of `desktop.cloud`, the model
-  picker's "Kyro Cloud" group with Sparky while on and none while off, and
-  a phone-narrow window with no sideways scroll.
+  decoded, the animation's still with its badge and its GIF in the viewer
+  over the conversation (not the Pictures view in its place: a song playing
+  under it plays on, the conversation is not drawn again and keeps its
+  place), the song loaded unplayed, played muted and seeked, the lyrics,
+  Save a copy… with the picture's, the song's and the GIF's SHA-256, a
+  reopened history with earlier media, a song gone, a song in view loaded
+  unplayed (its player reads the file's head once in view), a style that
+  says a tag twice (one tag each, no page error), an older song (Open
+  file), one the window cannot play ("Kyro Desktop cannot play this
+  file."), the history's pictures in the viewer (one the Pictures tab
+  lists among its pictures, one it does not on its own, "3d ago", never
+  "just now"), the Settings card in all eight states of `desktop.cloud`
+  (the servers list the Kyro console and OpenAI), its Sign in through the
+  console's code box (then Kyro Cloud on) and Show folder
+  (`desktop.cloud_folder`, then the file manager), the model picker's
+  "Kyro Cloud" group with Sparky while on and none while off, a
+  phone-narrow window with no sideways scroll in the page or the
+  conversation's scroller and every song tag inside its card (a long style
+  shortens with …), and the sessions view's media lines of a saved
+  conversation (a song of 119.6 s says 2:00) with Open and Show in folder.
+- `specs/cloud/mock-live-signout.spec.ts` (no page): the live Kyro Cloud
+  spec signs the device out in a `finally` around its steps, so a failed
+  step never leaves the owner's approved device signed in on the console.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
 
 ### Adding specs
@@ -533,7 +555,9 @@ the spec waits up to 10 minutes), Sparky picked, "Make a picture of a
 lighthouse at dusk." (at least 512 px wide) and "Make a 20 second
 instrumental song called Harbour Lights." (15-25 s, played and seeked),
 with the same checks as `app-cloud.spec.ts` (`specs/cloud/cloud-lib.ts`),
-then signed out. It is skipped without `KD_LIVE_CONSOLE` and runs only by
+then signed out, in a `finally`: whatever step failed, the device is
+signed out on the console too (a sign-out that fails says to remove the
+device on the console's devices page). It is skipped without `KD_LIVE_CONSOLE` and runs only by
 hand, announced (it takes the shared picture and song queue for a few
 minutes): `npx playwright test --project=live specs/live/live-cloud.spec.ts`.
 

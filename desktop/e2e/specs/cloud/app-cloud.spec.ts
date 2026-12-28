@@ -5,17 +5,21 @@
 // its tests/fake_cloud.py in place of the service with a throwaway key,
 // test accounts). Skipped without $KD_CONSOLE_DIR.
 //
-//  1  the window signs in with the device code, approved by the test member
+//  1  Show folder before any file (Kyro makes the folder), then the Kyro
+//     Cloud card's Sign in: the device code, approved by the test member
 //  2  the model flyout lists Sparky under "Kyro Cloud"; picked
 //  3  Sparky calls make_picture, which reaches the fake service
 //  4  the picture in its row (decoded, from /kd/blob), the Pictures tab, the viewer
 //  4b a picture attached and changed (make_picture with it): the new one shows
 //  4c an animation: its still with "▶ moving", the GIF in the viewer
-//  5  a song: the player loads, plays muted, the lyrics unfold
+//  5  a song: the player loads, plays muted, the lyrics unfold; a picture
+//     opened while it plays opens over the conversation: it plays on
 //  5b seeking in WebView2 (Range through the window's file server)
 //  10 remote control on, then a song: the console holds the pictures, no song
 //  6  the window reloaded: 4 and 5 again
-//  7  quit, started again, the conversation reopened: the history shows them, the Pictures tab again
+//  7  quit, started again, the conversation reopened: the history shows them
+//     (a thumbnail opens the viewer over it, the GIF plays, Esc leaves the
+//     place as it was), the Pictures tab lists them again
 //  7b the blob cache deleted: both play again; the song file changed: "no longer at"
 //  9  the member switched off: a local model's make_picture says why and
 //     reaches nothing, the picker loses the group, the Settings card says it
@@ -24,7 +28,7 @@
 // Screenshots (kd-cloud-*.png, light and dark, the Settings card's states,
 // a phone-narrow window) go to $KD_CLOUD_SHOTS (else the test's results).
 
-import { appendFileSync, copyFileSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
@@ -33,7 +37,7 @@ import { FakeModel } from "../../lib/fake.ts";
 import { until } from "../../lib/env.ts";
 import { consoleDir, LocalConsole } from "../../lib/console.ts";
 import { openSettings } from "../settings-lib.ts";
-import { catchCalls } from "../session-lib.ts";
+import { catchCalls, caught } from "../session-lib.ts";
 import { checkLyrics, checkPicture, checkSeek, checkSong, doneRows, noSideScroll, pictureSize, shot, shotsDir } from "./cloud-lib.ts";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures");
@@ -137,10 +141,11 @@ test.describe("Kyro Cloud in the real window", () => {
           await f();
         });
 
-      await step("1: sign in with the device code, approved by the test member", async () => {
+      await step("1: the card's Sign in: the device code, approved by the test member; Show folder before any file", async () => {
         const models = await openSettings(app, "models");
-        await models.getByRole("button", { name: "More for kyro-local" }).click();
-        await page.getByRole("menuitemradio", { name: /Sign in with your Kyro account/ }).click();
+        const card = models.locator("[data-kind=kyro-cloud]");
+        await expect(card).toContainText("Sign in to your Kyro console to use Kyro Cloud.", { timeout: 30_000 });
+        await card.getByRole("button", { name: "Sign in" }).click();
         const dlg = page.getByRole("dialog", { name: "Sign in to your Kyro console" });
         await expect(dlg.locator(".code")).toHaveText(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/, { timeout: 20_000 });
         const code = (await dlg.locator(".code").textContent())!.trim();
@@ -148,11 +153,21 @@ test.describe("Kyro Cloud in the real window", () => {
         await expect(dlg).toHaveCount(0, { timeout: 30_000 });
         await expect(models.locator(".item").filter({ hasText: "kyro-local" }).first()).toContainText("Signed in as Tess Tester", { timeout: 30_000 });
         // the Kyro Cloud card says it is on
-        const card = models.locator("[data-kind=kyro-cloud]");
         await expect(card).toContainText(/Sparky: chat/, { timeout: 30_000 });
         await expect(card).toContainText("Pictures and songs are saved in");
         await card.scrollIntoViewIfNeeded();
         await shot(page, dir, "kd-cloud-settings-on");
+        // Show folder before anything was made: Kyro makes the folder, the file manager is asked to show it (caught
+        // here: no Explorer window opens), and no error shows
+        const folder = String((await cloudState(app, sid))?.folder ?? "");
+        expect(folder).not.toBe("");
+        expect(existsSync(folder), "no file was made yet").toBe(false);
+        await catchCalls(app, { OpenPath: null });
+        await card.getByRole("button", { name: "Show folder" }).click();
+        await expect.poll(async () => (await caught(app, "OpenPath")).length).toBe(1);
+        expect((await caught(app, "OpenPath"))[0].args[0]).toMatchObject({ path: folder, how: "reveal" });
+        expect(existsSync(folder)).toBe(true);
+        await expect(card.locator(".saved.error")).toHaveCount(0);
         await page.keyboard.press("Escape");
       });
 
@@ -240,6 +255,29 @@ test.describe("Kyro Cloud in the real window", () => {
         await checkSong(audio, 1.5, 3);
         await checkSeek(audio);
         await checkLyrics(card, /La la la/);
+        // a picture opened while the song plays opens over the conversation: the song plays on, and Esc leaves the
+        // conversation where it was
+        await audio.evaluate(async (a: HTMLAudioElement) => {
+          a.muted = true;
+          a.loop = true;
+          a.dataset.kdMark = "1";
+          await a.play();
+        });
+        const anim = doneRows(page, /^Retouch$/).first();
+        await anim.scrollIntoViewIfNeeded();
+        const log = page.locator("[role=log][aria-label=Conversation]");
+        const top = await log.evaluate((el: HTMLElement) => el.scrollTop);
+        await anim.locator(".pics .pic").click();
+        const lb = page.getByRole("dialog", { name: "Picture viewer" });
+        await expect(lb).toBeVisible();
+        expect(await audio.evaluate((a: HTMLAudioElement) => a.dataset.kdMark === "1" && !a.paused), "the song plays on").toBe(true);
+        await page.keyboard.press("Escape");
+        await expect(lb).toBeHidden();
+        expect(Math.abs((await log.evaluate((el: HTMLElement) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+        await audio.evaluate((a: HTMLAudioElement) => {
+          a.pause();
+          a.loop = false;
+        });
         const it = (await app.transcript(sid)).items.filter((x) => x.kind === "tool_call" && x.fields.name === "make_song").at(-1)!;
         song = { sha: it.fields.audio[0].clip.blob, path: it.fields.audio[0].path };
         await idle(app, sid);
@@ -319,7 +357,28 @@ test.describe("Kyro Cloud in the real window", () => {
         await checkSong(hist.locator("audio[data-kind=song-audio]").first(), 1.5, 3);
         await hist.scrollIntoViewIfNeeded();
         await shot(page, dir, "kd-cloud-reopened");
+        // a history thumbnail opens the viewer over the conversation: the animation's GIF plays there, with when it
+        // was made and its turn; Esc leaves the history where it was read
+        const log = page.locator("[role=log][aria-label=Conversation]");
+        const moving = hist.locator(".hpic", { has: page.locator(".badge") }).first();
+        await moving.scrollIntoViewIfNeeded();
+        const top = await log.evaluate((el: HTMLElement) => el.scrollTop);
+        await moving.click();
+        const lb = page.getByRole("dialog", { name: "Picture viewer" });
+        await expect(lb).toBeVisible();
+        expect((await pictureSize(lb.locator(".stage img"))).src).toMatch(/\?type=image\/gif$/);
+        await expect(lb).toContainText(/Kyro Cloud · retouch_picture · turn \d+/);
+        await expect(lb).not.toContainText("earlier in this conversation");
+        await shot(page, dir, "kd-cloud-reopened-viewer");
+        await page.keyboard.press("Escape");
+        await expect(lb).toBeHidden();
+        expect(Math.abs((await log.evaluate((el: HTMLElement) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+        // the Pictures tab lists the three made pictures again, as made, with their turn
         await expect.poll(async () => ((await app.transcript(sid)).state.desktop?.pictures ?? []).filter((p: any) => p.kind === "made").length).toBe(3);
+        await page.getByRole("tab", { name: /Pictures/ }).click();
+        const cards = page.locator("#kdp-tabpanel article.card");
+        await expect(cards).toHaveCount(3);
+        await expect(cards.filter({ hasText: /turn \d+ · Kyro Cloud/ })).toHaveCount(3);
       });
 
       await step("7b: the blob cache gone: both play again; the song file changed: no longer at it", async () => {
