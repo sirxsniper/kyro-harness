@@ -8,7 +8,7 @@ import (
 // What the main prompt says about finishing with verify, scratch files,
 // work outside the project, git, and passing a change to a running agent.
 func TestPromptGuidance(t *testing.T) {
-	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", nil, "")
+	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", "")
 	for _, want := range []string{
 		"- The project's checks (its build, tests and linter) must pass after your last change. Run them with verify, not in the shell; while you work, run single tests in the shell as you like, but the last run before your reply is verify. A verify that passed after your last change counts; where the project has checks, Kyro also runs them after your reply and gives you any failure. A check that already failed before your change is not yours to fix unless asked: show it fails the same on the last commit (try_checks where head) and say so. Test a page with forms or buttons with browser.\n",
 		"- Keep replies short and plain: what changed, the evidence (see Before you finish), and anything not done.\n",
@@ -58,7 +58,7 @@ func TestRulesSentInTheirSituation(t *testing.T) {
 			t.Errorf("the note lacks %q: %s", want, n)
 		}
 	}
-	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", nil, "")
+	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", "")
 	for _, gone := range []string{"The user may write while you work", "problems from the language server"} {
 		if strings.Contains(p, gone) {
 			t.Errorf("the main prompt still says %q", gone)
@@ -112,7 +112,7 @@ func TestSubagentsHaveJobs(t *testing.T) {
 // out". Its block before the end says how to finish, and the reply ends
 // with what proved it, or "Not verified:" and why.
 func TestPromptHasNoOptOut(t *testing.T) {
-	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", nil, "")
+	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", "")
 	for _, gone := range []string{"or none", "without one, Kyro runs the checks", "leave checks out", "Kyro shows its own run"} {
 		if strings.Contains(p, gone) {
 			t.Errorf("the prompt still offers a way out: %q", gone)

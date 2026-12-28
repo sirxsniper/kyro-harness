@@ -283,8 +283,8 @@ func TestGuideCorrectionOnTheUsersMessage(t *testing.T) {
 	defer srv.Close()
 	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
 	a.Run(context.Background(), "make the button blue")
-	if n := noteIn(last(seen[0])); n != "" {
-		t.Fatalf("no note on a first message: %q", n)
+	if n := noToday(noteIn(last(seen[0]))); n != "" {
+		t.Fatalf("no note on a first message but its date: %q", n)
 	}
 	a.Run(context.Background(), "it still doesn’t work")
 	msg := last(seen[1])

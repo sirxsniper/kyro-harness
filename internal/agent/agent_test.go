@@ -8,12 +8,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -218,4 +220,15 @@ func TestEffortIsSentAsPicked(t *testing.T) {
 	if got := ShownEffort(provider.DefaultEffort, provider.ModelInfo{EffortLevels: []string{"low"}}); got != "default" {
 		t.Errorf("no default listed: %q", got)
 	}
+}
+
+// reTodayNote is the date a conversation's first message is told (the
+// system prompt holds none).
+var reTodayNote = regexp.MustCompile(`(\n\n)?\[Kyro\] Today is [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4}\.`)
+
+// noToday is s without the date note of a conversation's first message (or
+// a subagent's task), and the note block it leaves empty.
+func noToday(s string) string {
+	s = reTodayNote.ReplaceAllString(s, "")
+	return strings.ReplaceAll(s, "\n\n"+session.NoteOpen+"\n\n"+session.NoteClose, "")
 }

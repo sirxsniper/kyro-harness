@@ -274,7 +274,7 @@ func RunPrompt(ctx context.Context, t Test, o PromptOptions, live *Live) *Prompt
 		Log:      log,
 		Commands: commands.Load("", filepath.Join(dir, ".kyro", "commands")),
 		Headless: true,
-		System:   agent.SystemPrompt(dir, shell, notesName, notes, "", nil, scratch+tools.PlatformNote(shell)),
+		System:   benchSystem(dir, shell, notesName, notes, scratch),
 		Checks:   agent.ChecksFromNotes(notes),
 		MemDir:   filepath.Join(logs, "memory"),
 		TmpDir:   tmp, KyroHome: o.KyroHome, ReservedPorts: o.ReservedPorts,

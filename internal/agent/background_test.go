@@ -183,7 +183,7 @@ func TestBackgroundReviewerReportAndReminder(t *testing.T) {
 			t.Fatalf("a background agent's own events reached the screen: %+v", e)
 		}
 	}
-	if got := fmt.Sprint(f.subSeen[0][1].Content); !strings.HasSuffix(got, "# Your task\nReview the change") || !strings.HasPrefix(got, "# Your role\n") {
+	if got := noToday(fmt.Sprint(f.subSeen[0][1].Content)); !strings.HasSuffix(got, "# Your task\nReview the change") || !strings.HasPrefix(got, "# Your role\n") {
 		t.Fatalf("the reviewer got its role, then the task: %v", got)
 	}
 }

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,7 +94,7 @@ func TestForkGoesOnInANewSessionAndKeepsTheOld(t *testing.T) {
 		t.Fatalf("the original keeps its 4 messages: %d", len(oldMsgs))
 	}
 	forkMsgs, _ := session.Load(fresh.Path)
-	if len(forkMsgs) != 4 || forkMsgs[2].Content != "second, differently" {
+	if len(forkMsgs) != 4 || noToday(fmt.Sprint(forkMsgs[2].Content)) != "second, differently" {
 		t.Fatalf("the fork's own file: %+v", forkMsgs)
 	}
 }

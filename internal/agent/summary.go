@@ -124,8 +124,8 @@ func Summarise(name string, args map[string]any) string {
 		return firstLine(g("question"), 80)
 	case "approve_plan":
 		return g("plan_file")
-	case "save_memory":
-		return "" // its line says it: saved, updated or deleted, with the text
+	case "memory", "save_memory":
+		return "" // its line says it: saved, updated, forgot or searched, with the text
 	case "session_search":
 		return "“" + firstLine(g("query"), 60) + "” in earlier sessions"
 	case "verify":

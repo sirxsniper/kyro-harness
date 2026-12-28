@@ -236,7 +236,7 @@ func TestChangedFileCountsOnlyTheProject(t *testing.T) {
 
 // The main guidance says to answer an update or an ETA from the jobs view.
 func TestPromptSaysToAnswerUpdatesFromTheView(t *testing.T) {
-	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", nil, "")
+	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", "")
 	want := "Asked for an update or an ETA, answer from jobs output for each agent at work (Kyro's view of it, with an estimate and its basis), in a few lines: done, doing, next, the ETA and its basis; never guess what a helper is doing."
 	if !strings.Contains(p, want) {
 		t.Fatalf("the main prompt lacks %q", want)

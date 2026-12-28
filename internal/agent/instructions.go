@@ -156,10 +156,15 @@ func (w *notesWatch) changed(files []string) bool {
 	return diff
 }
 
-// refreshInstructions reads the instructions again when a file changed:
-// the model is told what changed at its next step.
+// refreshInstructions reads the instructions again when a file changed, and
+// the skills when their fingerprint did: the model is told what changed at
+// its next step.
 func (a *Agent) refreshInstructions() {
-	if a.sub != "" || a.cfg.InstructionFiles == nil || a.cfg.Rebuild == nil {
+	if a.sub != "" {
+		return
+	}
+	a.refreshSkills()
+	if a.cfg.InstructionFiles == nil || a.cfg.Rebuild == nil {
 		return
 	}
 	if !a.notes.changed(a.cfg.InstructionFiles()) {
@@ -173,6 +178,53 @@ func (a *Agent) refreshInstructions() {
 	}
 	a.mu.Unlock()
 	a.cfg.Log.Event("instructions_changed", nil)
+}
+
+// refreshSkills loads the skills again when their fingerprint changed since
+// the last look: another process turned one off or on, installed or
+// removed one, or a SKILL.md was edited. Like every change to the system
+// prompt, the new list takes over at the next fresh start, and the model is
+// told what changed at its next step. It reads names and times only. It
+// reports whether anything changed.
+func (a *Agent) refreshSkills() bool {
+	if a.sub != "" || a.cfg.SkillsFingerprint == nil || a.cfg.ReloadSkills == nil {
+		return false
+	}
+	fp := a.cfg.SkillsFingerprint()
+	a.mu.Lock()
+	same := fp == a.skillsPrint
+	a.mu.Unlock()
+	if same {
+		return false
+	}
+	a.applySkills()
+	return true
+}
+
+// SkillsChanged loads the skills again after a change made in this process
+// (a skill turned on or off, an install): the list takes over at the next
+// fresh start, and the model is told at its next step.
+func (a *Agent) SkillsChanged() {
+	if a.sub == "" && a.cfg.ReloadSkills != nil {
+		a.applySkills()
+	}
+}
+
+// applySkills runs ReloadSkills and takes the system prompt it gives as the
+// next one, with the fingerprint of what it loaded.
+func (a *Agent) applySkills() {
+	sys := a.cfg.ReloadSkills(a)
+	fp := ""
+	if a.cfg.SkillsFingerprint != nil {
+		fp = a.cfg.SkillsFingerprint() // the skills as loaded now are in it
+	}
+	a.mu.Lock()
+	a.skillsPrint = fp
+	if sys != "" {
+		a.setSystemLocked(sys + a.hookSystem)
+	}
+	a.mu.Unlock()
+	a.cfg.Log.Event("skills_changed", nil)
 }
 
 // projectChecks are the checks the project's instruction file lists now,

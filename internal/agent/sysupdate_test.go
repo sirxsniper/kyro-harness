@@ -4,26 +4,58 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/session"
 )
 
 func TestSystemChangesBySection(t *testing.T) {
-	cur := "You are Kyro.\nEnvironment: Linux, date Monday 2 November 2026.\n\n# Memory from earlier sessions\n[1] tabs\n\n# Skills\n- git\n"
+	cur := "You are Kyro.\nEnvironment: Linux, date Monday 2 November 2026.\n\n# Project instructions (KYRO.md)\nUse tabs.\n\n# Skills\nheader\n- git: Commit and push.\n"
 	if got := systemChanges(cur, strings.Replace(cur, "Monday 2 November", "Tuesday 3 November", 1)); got != "" {
 		t.Fatalf("a new date alone is said apart, got %q", got)
 	}
-	next := strings.Replace(cur, "[1] tabs", "[1] spaces", 1)
-	next = strings.Replace(next, "# Skills\n- git\n", "", 1)
+	next := strings.Replace(cur, "Use tabs.", "Use spaces.", 1)
+	next = strings.Replace(next, "# Skills\nheader\n- git: Commit and push.\n", "", 1)
 	got := systemChanges(cur, next)
-	if !strings.Contains(got, "# Memory from earlier sessions\n[1] spaces") || strings.Contains(got, "You are Kyro") {
+	if !strings.Contains(got, "# Project instructions (KYRO.md)\nUse spaces.") || strings.Contains(got, "You are Kyro") {
 		t.Fatalf("only the changed part, whole: %q", got)
 	}
-	if !strings.Contains(got, "no longer apply: Skills") {
-		t.Fatalf("a removed part is named: %q", got)
+	if !strings.HasSuffix(got, "\n\n[Kyro] Skills changed: now off: git. They are in your list from the next conversation; load any by name now.") || strings.Contains(got, "no longer apply") {
+		t.Fatalf("a list of skills gone is said in its own short note: %q", got)
+	}
+}
+
+// A change of the skills is one short note naming them, never the list
+// again: on and off, new, described anew, each sorted.
+func TestSkillsChangeNoteIsShort(t *testing.T) {
+	block := func(lines ...string) string {
+		return "You are Kyro.\n" + "\n# Skills\nSkills are guides.\n" + strings.Join(lines, "\n") + "\n\n# More agents\n- x: y\n"
+	}
+	cur := block("- beta: B.", "- delta: D.", "- gamma: G.", "- Also (load by name): omega, zeta")
+	next := block("- alpha: A.", "- beta: B, said anew.", "- epsilon: E.", "- gamma: G.", "- Also (load by name): omega")
+	known := map[string]bool{"alpha": true, "beta": true, "delta": true, "gamma": true, "omega": true, "zeta": true}
+	got := systemChangesWith(cur, next, known)
+	want := "[Kyro] Skills changed: now on: alpha; now off: delta, zeta; new: epsilon; described anew: beta. They are in your list from the next conversation; load any by name now."
+	if got != want {
+		t.Fatalf("note:\n%s\nwant\n%s", got, want)
+	}
+	if strings.Contains(got, "Skills are guides") || strings.Contains(got, "B, said anew") {
+		t.Fatal("the list is not repeated")
+	}
+	// Unknown before (nil): every skill that comes is said to be on now.
+	if got := systemChanges(cur, next); !strings.Contains(got, "now on: alpha, epsilon;") {
+		t.Fatalf("no names known: %s", got)
+	}
+	// The first skills ever listed.
+	if got := systemChangesWith("You are Kyro.\n", block("- alpha: A."), map[string]bool{}); !strings.Contains(got, "Skills changed: new: alpha.") || !strings.Contains(got, "# More agents") {
+		t.Fatalf("a new list: %s", got)
+	}
+	if systemChanges(cur, cur) != "" {
+		t.Fatal("nothing changed")
 	}
 }
 
@@ -76,30 +108,117 @@ func TestSystemChangeMidConversationIsANote(t *testing.T) {
 	}
 }
 
-// After midnight, a compaction or /new starts afresh: the system prompt
-// written the day before starts again with today's date.
-func TestAFreshStartHasTodaysDate(t *testing.T) {
-	yesterday := time.Now().Add(-24 * time.Hour).Format(dateLayout)
-	today := time.Now().Format(dateLayout)
-	a := &Agent{}
-	a.cfg.System = "Environment: Linux, date " + yesterday + ", git repository: no."
-	a.msgs = []provider.Message{{Role: "user", Content: "hi"}}
-	a.sysDate = yesterday // the model was last told yesterday's date
-	a.mu.Lock()
-	a.freshSystemLocked() // compaction, /new or /resume
-	a.mu.Unlock()
-	if want := "Environment: Linux, date " + today + ", git repository: no."; a.cfg.System != want {
-		t.Fatalf("system prompt %q, want %q", a.cfg.System, want)
+// clockAt is a clock a test moves: it starts at at.
+type clockAt struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (c *clockAt) now() time.Time  { c.mu.Lock(); defer c.mu.Unlock(); return c.at }
+func (c *clockAt) set(t time.Time) { c.mu.Lock(); c.at = t; c.mu.Unlock() }
+
+// The system prompt holds no date: the first message of each conversation
+// is told today's, the day's change is told when it comes, and the system
+// prompt stays the same across midnight.
+func TestDateNoteFirstTurn(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, nil, &seen)
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	clock := &clockAt{at: time.Date(2026, 12, 28, 23, 50, 0, 0, time.Local)}
+	a.now = clock.now
+	for _, msg := range []string{"one", "two"} {
+		if err := a.Run(context.Background(), msg); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if note := a.takeSystemNote(); note != "" {
-		t.Fatalf("the prompt says the date: no note needed, got %q", note)
+	if got := fmt.Sprint(last(seen[0]).Content); !strings.HasSuffix(got, "one\n\n"+session.NoteOpen+"\n[Kyro] Today is Monday 28 December 2026.\n"+session.NoteClose) {
+		t.Fatalf("first message: %q", got)
 	}
-	// A prompt rebuilt yesterday and waiting for the fresh start, too.
-	a.mu.Lock()
-	a.setSystemLocked("Environment: Linux, date " + yesterday + ". # Memory")
-	a.freshSystemLocked()
-	a.mu.Unlock()
-	if !strings.Contains(a.cfg.System, "date "+today+".") {
-		t.Fatalf("system prompt %q", a.cfg.System)
+	if got := fmt.Sprint(last(seen[1]).Content); strings.Contains(got, "Today") {
+		t.Fatalf("told once: %q", got)
+	}
+	clock.set(time.Date(2026, 12, 29, 0, 5, 0, 0, time.Local))
+	if err := a.Run(context.Background(), "three"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(last(seen[2]).Content); !strings.Contains(got, "[Kyro] Today's date is now Tuesday 29 December 2026.") {
+		t.Fatalf("past midnight: %q", got)
+	}
+	for i, req := range seen {
+		if req[0].Content != "test system" {
+			t.Fatalf("request %d's system prompt changed: %q", i, req[0].Content)
+		}
+	}
+	// A compaction goes on in the same conversation: not told again.
+	if err := a.Compact(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background(), "four"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(last(seen[len(seen)-1]).Content); strings.Contains(got, "Today") {
+		t.Fatalf("after a compaction: %q", got)
+	}
+	// A new conversation is told it again.
+	a.Reset()
+	if err := a.Run(context.Background(), "five"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(last(seen[len(seen)-1]).Content); !strings.HasSuffix(got, "five\n\n"+session.NoteOpen+"\n[Kyro] Today is Tuesday 29 December 2026.\n"+session.NoteClose) {
+		t.Fatalf("after /new: %q", got)
+	}
+}
+
+// A reopened conversation is told today's date at its next step, and an
+// older Kyro's dated prompt starts afresh without its date.
+func TestResumeTellsDate(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, nil, &seen)
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	a.now = (&clockAt{at: time.Date(2026, 12, 28, 9, 0, 0, 0, time.Local)}).now
+	a.LoadMessages([]provider.Message{{Role: "user", Content: "earlier"}, {Role: "assistant", Content: "Done."}})
+	if err := a.Run(context.Background(), "go on"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(last(seen[0]).Content); !strings.Contains(got, "go on") || !strings.Contains(got, "[Kyro] Today is Monday 28 December 2026.") {
+		t.Fatalf("reopened: %q", got)
+	}
+	b := &Agent{}
+	b.cfg.System = "Environment: Linux, shell bash, date Sunday 27 December 2026, git repository: no.\n"
+	b.mu.Lock()
+	b.freshSystemLocked()
+	b.mu.Unlock()
+	if b.cfg.System != "Environment: Linux, shell bash, git repository: no.\n" {
+		t.Fatalf("an older Kyro's prompt starts without its date: %q", b.cfg.System)
+	}
+}
+
+// A subagent shares the main agent's prompt, which holds no date: its task
+// says today's.
+func TestSubagentTaskHasDate(t *testing.T) {
+	var seen [][]provider.Message
+	srv := fakeQwen(t, []string{
+		call("agent", map[string]string{"role": "explorer", "task": "Find the parser"}),
+		"Found it in parse.go.",
+		"It is in parse.go.",
+	}, &seen)
+	defer srv.Close()
+	c := provider.New(srv.URL, "")
+	a := New(Config{
+		Root: t.TempDir(), Main: Model{Provider: "fake", Client: c, Info: provider.ModelInfo{ID: "m", Context: 262144}},
+		Mode: permission.Full, Headless: true, System: "s", TmpDir: t.TempDir(), MemDir: t.TempDir(), MaxSubagents: 1,
+	}, &recUI{})
+	a.now = (&clockAt{at: time.Date(2026, 12, 28, 9, 0, 0, 0, time.Local)}).now
+	if err := a.Run(context.Background(), "where is the parser?"); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) < 2 {
+		t.Fatalf("%d requests", len(seen))
+	}
+	task := fmt.Sprint(seen[1][1].Content)
+	if !strings.HasSuffix(task, "# Your task\nFind the parser\n\n[Kyro] Today is Monday 28 December 2026.") || seen[1][0].Content != "s" {
+		t.Fatalf("the subagent's task: %q", task)
 	}
 }

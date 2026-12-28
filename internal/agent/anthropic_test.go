@@ -552,7 +552,7 @@ func TestResumedPicturesOnlyToAModelThatSees(t *testing.T) {
 		if strings.Contains(string(raw), "image_url") || strings.Contains(string(raw), "base64") {
 			t.Errorf("request %d sent a picture to a model that cannot see: %.300s", i, raw)
 		}
-		if req[1].Content != "[Attached image: shot.png]\n[image]what is on this screen?" {
+		if noToday(fmt.Sprint(req[1].Content)) != "[Attached image: shot.png]\n[image]what is on this screen?" {
 			t.Errorf("request %d: the user's message reads %#v", i, req[1].Content)
 		}
 	}

@@ -11,14 +11,14 @@ import (
 // so, and says when there are none.
 func TestProjectInstructionsHeader(t *testing.T) {
 	root := t.TempDir()
-	with := SystemPrompt(root, "/bin/sh", "KYRO.md", "Use tabs.", "", nil, "")
+	with := SystemPrompt(root, "/bin/sh", "KYRO.md", "Use tabs.", "", "")
 	if !strings.Contains(with, "\n# Project instructions (KYRO.md, as Kyro last read them, without <!-- --> comments; Kyro reads them again whenever they change, so read the file only to change it)\nUse tabs.\n") {
 		t.Fatalf("with KYRO.md:\n%s", with)
 	}
 	if strings.Contains(with, "session began") {
 		t.Fatalf("the instructions are read again when they change:\n%s", with)
 	}
-	without := SystemPrompt(root, "/bin/sh", "", "", "", nil, "")
+	without := SystemPrompt(root, "/bin/sh", "", "", "", "")
 	if !strings.Contains(without, "\n# Project instructions (none)\nThis project has no KYRO.md, AGENTS.md or CLAUDE.md.\n") {
 		t.Fatalf("without one:\n%s", without)
 	}
@@ -33,7 +33,7 @@ func TestProjectInstructionsHeader(t *testing.T) {
 // write_file tools, and not again in the main prompt, which keeps the
 // smallest change; what each step agent is told about its own checks.
 func TestPromptRules(t *testing.T) {
-	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", nil, "")
+	p := SystemPrompt(t.TempDir(), "/bin/sh", "", "", "", "")
 	if !strings.Contains(p, "read, search and run it with the tools. Make the smallest change that does the job and match the project's style.\n") || strings.Contains(p, "before editing it") {
 		t.Errorf("the main prompt:\n%s", p)
 	}

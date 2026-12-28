@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -11,13 +12,19 @@ import (
 
 // The system prompt is the start of every request: changing it makes the
 // server read the whole conversation again. So a change mid-conversation
-// (a memory edited in /memory, /reload, a new day) reaches the model as a
-// note at the end, and the new prompt takes over at the next compaction or
-// new conversation, which start afresh anyway.
+// (/reload, a skill turned off, an instruction file edited) reaches the
+// model as a note at the end, and the new prompt takes over at the next
+// compaction or new conversation, which start afresh anyway. The date and
+// memory are never in it: the date is a note on a conversation's first
+// message, so a new day starts with the same prompt.
 
 const dateLayout = "Monday 2 January 2006"
 
 var reDate = regexp.MustCompile(`date [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4}`)
+
+// reEnvDate is the date in the Environment line of a prompt an older Kyro
+// wrote (", date Monday 2 November 2026,").
+var reEnvDate = regexp.MustCompile(`, date [A-Z][a-z]+day \d{1,2} [A-Z][a-z]+ \d{4},`)
 
 // section is one "# Heading" part of a system prompt; the part before the
 // first heading has none.
@@ -45,20 +52,47 @@ func sections(s string) []section {
 	return out
 }
 
+// clock is the time now: the agent's own clock where a test sets one
+// (a.now), else the system's.
+func (a *Agent) clock() time.Time {
+	if a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
+// skillsHead is the heading of the system prompt's list of skills.
+const skillsHead = "# Skills"
+
 // systemChanges says how next differs from cur, section by section, for a
 // note to the model; "" when nothing it follows changed (a new date alone
 // is said apart).
-func systemChanges(cur, next string) string {
+func systemChanges(cur, next string) string { return systemChangesWith(cur, next, nil) }
+
+// systemChangesWith is systemChanges where known holds every skill's name
+// (in lower case) there was before the change, so a skill that appears in
+// the list is said to be new or turned on (nil: turned on). The list of
+// skills is not repeated: a short note names what changed in it.
+func systemChangesWith(cur, next string, known map[string]bool) string {
 	norm := func(s string) string { return reDate.ReplaceAllString(s, "date") }
 	old := map[string]string{}
+	oldSkills := ""
 	for _, s := range sections(cur) {
 		old[s.head] = norm(s.text)
+		if s.head == skillsHead {
+			oldSkills = s.text
+		}
 	}
 	var changed []string
+	skills := ""
 	seen := map[string]bool{}
 	for _, s := range sections(next) {
 		seen[s.head] = true
 		if o, ok := old[s.head]; ok && o == norm(s.text) {
+			continue
+		}
+		if s.head == skillsHead {
+			skills = skillsChanged(oldSkills, s.text, known)
 			continue
 		}
 		changed = append(changed, s.text)
@@ -66,21 +100,91 @@ func systemChanges(cur, next string) string {
 	var gone []string
 	for _, s := range sections(cur) {
 		if !seen[s.head] && s.head != "" {
+			if s.head == skillsHead {
+				skills = skillsChanged(s.text, "", known)
+				continue
+			}
 			gone = append(gone, strings.TrimPrefix(s.head, "# "))
 		}
 	}
-	if len(changed) == 0 && len(gone) == 0 {
-		return ""
-	}
 	var b strings.Builder
-	b.WriteString("[Kyro] Your instructions changed during this conversation. Each part below replaces the part with the same heading in your system prompt; follow it from now on.")
-	for _, c := range changed {
-		b.WriteString("\n\n" + c)
+	if len(changed) > 0 || len(gone) > 0 {
+		b.WriteString("[Kyro] Your instructions changed during this conversation. Each part below replaces the part with the same heading in your system prompt; follow it from now on.")
+		for _, c := range changed {
+			b.WriteString("\n\n" + c)
+		}
+		if len(gone) > 0 {
+			b.WriteString("\n\nThese parts no longer apply: " + strings.Join(gone, "; ") + ".")
+		}
 	}
-	if len(gone) > 0 {
-		b.WriteString("\n\nThese parts no longer apply: " + strings.Join(gone, "; ") + ".")
+	if skills != "" {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(skills)
 	}
 	return b.String()
+}
+
+// skillsChanged is the note for a change of the list of skills: which are
+// on now, off now, new, and whose description changed, each sorted by name;
+// "" when no skill came, went or changed.
+func skillsChanged(oldBlock, newBlock string, known map[string]bool) string {
+	was, wasDesc := skillLines(oldBlock)
+	now, nowDesc := skillLines(newBlock)
+	var on, off, added, desc []string
+	for name := range now {
+		switch {
+		case !was[name] && known != nil && !known[strings.ToLower(name)]:
+			added = append(added, name)
+		case !was[name]:
+			on = append(on, name)
+		case wasDesc[name] != "" && nowDesc[name] != "" && wasDesc[name] != nowDesc[name]:
+			desc = append(desc, name)
+		}
+	}
+	for name := range was {
+		if !now[name] {
+			off = append(off, name)
+		}
+	}
+	var parts []string
+	for _, p := range []struct {
+		say   string
+		names []string
+	}{{"now on", on}, {"now off", off}, {"new", added}, {"described anew", desc}} {
+		if len(p.names) > 0 {
+			sort.Strings(p.names)
+			parts = append(parts, p.say+": "+strings.Join(p.names, ", "))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[Kyro] Skills changed: " + strings.Join(parts, "; ") + ". They are in your list from the next conversation; load any by name now."
+}
+
+// skillLines are the skills a # Skills block lists, and the description of
+// each listed with one.
+func skillLines(block string) (map[string]bool, map[string]string) {
+	names, descs := map[string]bool{}, map[string]string{}
+	for _, l := range strings.Split(block, "\n") {
+		switch {
+		case strings.HasPrefix(l, "- Also (load by name): "):
+			for _, n := range strings.Split(strings.TrimPrefix(l, "- Also (load by name): "), ", ") {
+				if n = strings.TrimSpace(n); n != "" {
+					names[n] = true
+				}
+			}
+		case strings.HasPrefix(l, "- and ") && strings.HasSuffix(l, "(ask the skill tool for any name)"):
+		case strings.HasPrefix(l, "- "):
+			n, d, _ := strings.Cut(strings.TrimPrefix(l, "- "), ": ")
+			if n = strings.TrimSpace(n); n != "" && !strings.ContainsAny(n, " \t") {
+				names[n], descs[n] = true, d
+			}
+		}
+	}
+	return names, descs
 }
 
 // setSystem takes a new system prompt. Before the conversation starts it
@@ -88,6 +192,8 @@ func systemChanges(cur, next string) string {
 // next step and the prompt itself is kept until the next fresh start.
 // Call with a.mu held.
 func (a *Agent) setSystemLocked(next string) {
+	known := a.skillsKnown
+	a.skillsKnown = a.skillNames()
 	if len(a.msgs) == 0 {
 		a.cfg.System, a.pendingSys, a.sysSeen, a.sysNote = next, "", "", ""
 		return
@@ -97,11 +203,26 @@ func (a *Agent) setSystemLocked(next string) {
 		seen = a.cfg.System
 	}
 	a.pendingSys = next
-	a.sysNote = systemChanges(seen, next)
+	a.sysNote = systemChangesWith(seen, next, known)
+}
+
+// skillNames are the names of every skill there is now, the ones turned off
+// included, in lower case (nil where there are no extensions).
+func (a *Agent) skillNames() map[string]bool {
+	if a.cfg.Ext == nil || a.cfg.Ext.Skills == nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, sk := range a.cfg.Ext.Skills.List() {
+		out[strings.ToLower(sk.Name)] = true
+	}
+	return out
 }
 
 // takeSystemNote is what the model has not been told yet: changes to its
-// instructions, and a new date when the day changed since it was told one.
+// instructions, today's date at the first step of a conversation (the system
+// prompt holds none, so it starts the same every day), and the new date
+// when the day changed since.
 func (a *Agent) takeSystemNote() string {
 	helpers := a.subagentsNote() // before a.mu: it reads the model and its server's plan
 	a.mu.Lock()
@@ -111,9 +232,13 @@ func (a *Agent) takeSystemNote() string {
 		a.sysSeen = a.pendingSys
 	}
 	a.sysNote = ""
-	today := time.Now().Format(dateLayout)
+	today := a.clock().Format(dateLayout)
 	if a.sysDate == "" {
 		a.sysDate = today
+		if note != "" {
+			note += "\n\n"
+		}
+		note += "[Kyro] Today is " + today + "."
 	} else if today != a.sysDate {
 		a.sysDate = today
 		if note != "" {
@@ -185,16 +310,16 @@ func (a *Agent) freshSystemLocked() {
 	if a.pendingSys != "" {
 		a.cfg.System = a.pendingSys
 	}
-	today := time.Now().Format(dateLayout)
-	// The prompt may have been written on an earlier day: it starts again
-	// with today's date (the Environment line's, the first), which is what
-	// the model is taken to know.
-	if loc := reDate.FindStringIndex(a.cfg.System); loc != nil {
-		a.cfg.System = a.cfg.System[:loc[0]] + "date " + today + a.cfg.System[loc[1]:]
-	}
+	// A prompt an older Kyro wrote said the date in its Environment line: it
+	// starts again without it, as today's prompts are.
+	a.cfg.System = reEnvDate.ReplaceAllString(a.cfg.System, ",")
 	a.pendingSys, a.sysSeen, a.sysNote = "", "", ""
-	a.sysDate = today
+	// The prompt holds no date. A new or reopened conversation is told
+	// today's at its first step (Reset and LoadMessages clear sysDate); a
+	// compaction goes on in the same conversation, which was told it.
 	a.sysKept = false
+	// What memory told the conversation left is told again when it comes up.
+	a.memoryForget()
 	a.unfixToolsLocked() // the tools as they are now join the fresh start
 }
 

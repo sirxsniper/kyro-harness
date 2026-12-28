@@ -127,6 +127,12 @@ var toolAliases = map[string]string{
 	"fetch": "web_fetch", "webfetch": "web_fetch", "websearch": "web_search", "search_web": "web_search",
 	"todowrite": "todo_write", "todo": "todo_write",
 	"task": "agent", "subagent": "agent",
+	// Names from the tools imported skills were written for (Claude Code's,
+	// pi's), and Kyro's own old one.
+	"askuserquestion": "ask_user", "ask_user_question": "ask_user",
+	"ls": "glob", "list_dir": "glob", "notebookedit": "edit", "powershell": "run_shell_command",
+	"skill": "skill", "save_memory": "memory", "memory_search": "memory", "remember": "memory",
+	"browser_screenshot": "screenshot", "browser_eval": "browser", "browser_console": "browser",
 }
 
 // toolAlias finds the tool a familiar name means, if it is here.

@@ -45,7 +45,7 @@ func TestClaudeResumeKeepsTheSentSystem(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "hook.txt"), []byte("Project uses tabs.\n"), 0o644)
 	today := time.Now().Format(dateLayout)
 	yesterday := time.Now().AddDate(0, 0, -1).Format(dateLayout)
-	written := strings.Replace(SystemPrompt(root, "/bin/bash", "", "", "", nil, ""), today, yesterday, 1)
+	written := datedPrompt(SystemPrompt(root, "/bin/bash", "", "", "", ""), time.Now().AddDate(0, 0, -1)) // as an older Kyro wrote it yesterday
 	if !strings.Contains(written, "date "+yesterday) {
 		t.Fatalf("no date in the prompt: %s", written)
 	}
@@ -76,7 +76,7 @@ func TestClaudeResumeKeepsTheSentSystem(t *testing.T) {
 	srv2, bodies2 := fakeAnthropic(t,
 		claudeReply("T2", "sig-2", "Again.", "", "", [4]int{10, 0, 0, 5}),
 		claudeReply("T3", "sig-3", "Fresh.", "", "", [4]int{10, 0, 0, 5}))
-	b := hookedClaude(t, srv2.URL, root, SystemPrompt(root, "/bin/bash", "", "", "Answer in Welsh.", nil, ""))
+	b := hookedClaude(t, srv2.URL, root, SystemPrompt(root, "/bin/bash", "", "", "Answer in Welsh.", ""))
 	l2, err := session.Append(log.Path)
 	if err != nil {
 		t.Fatal(err)
@@ -106,13 +106,16 @@ func TestClaudeResumeKeepsTheSentSystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh, _ := walk(bodies2()[1], "system", 0, "text").(string)
-	for _, want := range []string{"date " + today, "Answer in Welsh.", "\n# Session start\nProject uses spaces.\n"} {
+	for _, want := range []string{"Answer in Welsh.", "\n# Session start\nProject uses spaces.\n"} {
 		if !strings.Contains(fresh, want) {
 			t.Errorf("the new conversation's prompt lacks %q: %s", want, fresh)
 		}
 	}
-	if strings.Contains(fresh, yesterday) || strings.Contains(fresh, "tabs") || strings.Count(fresh, "# Session start") != 1 {
+	if strings.Contains(fresh, yesterday) || strings.Contains(fresh, "date ") || strings.Contains(fresh, "tabs") || strings.Count(fresh, "# Session start") != 1 {
 		t.Errorf("the new conversation's prompt: %s", fresh)
+	}
+	if m, _ := json.Marshal(walk(bodies2()[1], "messages")); !strings.Contains(string(m), "[Kyro] Today is "+today+".") {
+		t.Errorf("the new conversation is not told today's date: %s", m)
 	}
 	l2.Close()
 	if sent, ok := session.SentSystem(log.Path); !ok || sent != fresh {
