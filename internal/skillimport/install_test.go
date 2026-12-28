@@ -460,3 +460,60 @@ func TestDshIndex(t *testing.T) {
 		t.Fatalf("record: %+v", rec)
 	}
 }
+
+// Only https: an http link is refused before anything is fetched, and an
+// https download that is sent on to http is refused too.
+func TestHTTPSOnly(t *testing.T) {
+	env := newEnv(t)
+	for _, src := range []string{"http://github.com/o/r", "http://example.com/x.zip", "git+http://example.com/r.git"} {
+		if _, err := env.add(Request{Source: src, Yes: true}, nil); Code(err) != "E2" {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://example.com/pack.zip", http.StatusFound)
+	}))
+	defer srv.Close()
+	env.e.o.HTTP = srv.Client()
+	if _, err := env.add(Request{Source: srv.URL + "/pack.zip", Yes: true}, nil); Code(err) != "E2" {
+		t.Fatalf("a redirect to http: %v", err)
+	}
+	if len(leftovers(env.plugins())) != 0 {
+		t.Fatal("nothing left")
+	}
+}
+
+// A sign-in in the link is refused and never said back or written.
+func TestCredentialsRefused(t *testing.T) {
+	env := newEnv(t)
+	for _, src := range []string{"https://user:ghp_secrettoken123@github.com/o/r", "https://ghp_secrettoken123@gitlab.com/g/p.git", "git+https://u:ghp_secrettoken123@example.com/r.git"} {
+		_, err := env.add(Request{Source: src, Yes: true}, nil)
+		if Code(err) != "E4" || strings.Contains(err.Error(), "secrettoken") || strings.Contains(env.said(), "secrettoken") {
+			t.Errorf("%s: %v\n%s", src, err, env.said())
+		}
+	}
+}
+
+// git@ addresses of GitHub, GitLab and Codeberg are read as their https
+// address, said in a line; any other ssh address is refused.
+func TestSSHRewrite(t *testing.T) {
+	for in, want := range map[string]string{
+		"git@github.com:o/r.git":     "https://github.com/o/r.git",
+		"git@gitlab.com:g/sub/p.git": "https://gitlab.com/g/sub/p.git",
+		"git@codeberg.org:o/r":       "https://codeberg.org/o/r.git",
+	} {
+		l, err := ParseLink(in)
+		if err != nil || l.Repo != want || !strings.Contains(l.Note, "Kyro imports over https only") {
+			t.Errorf("%s: %+v %v", in, l, err)
+		}
+	}
+	for _, in := range []string{"git@bitbucket.org:o/r.git", "ssh://git@github.com/o/r.git", "git+ssh://git@github.com/o/r.git"} {
+		if _, err := ParseLink(in); Code(err) != "E3" {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+	env := newEnv(t)
+	gitCalls = func(args, _ []string) { t.Errorf("git ran for a refused link: %v", args) }
+	defer func() { gitCalls = nil }()
+	env.add(Request{Source: "git@bitbucket.org:o/r.git", Yes: true}, nil)
+}
