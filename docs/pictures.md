@@ -20,6 +20,10 @@ The classic screen prints the conversation into the terminal's own scrollback, w
 
 Kyro tells which terminal it runs in from its environment (`TERM`, `TERM_PROGRAM`, `KITTY_WINDOW_ID`, `GHOSTTY_RESOURCES_DIR`, `WEZTERM_PANE`, `LC_TERMINAL`, `WT_SESSION` and the like). It never asks the terminal, whose answer would arrive among the keys you type. Over SSH, kitty and Ghostty are still known by `TERM`, and iTerm2 by `LC_TERMINAL` when your SSH client sends it.
 
+## Pictures Kyro Cloud made
+
+A picture `make_picture` or `retouch_picture` made is drawn the same way under its call, with a line linked to the saved file: `⎿ saved …6-12-28-153012-red-fox.png · 1024×1024 · 2.1 MB`. Only PNG and JPEG are drawn; an animation shows its still, a WebP only its line. The picture is never sent to the model, which gets the file's path (see [kyro-cloud.md](kyro-cloud.md)).
+
 ## Settings
 
 In `~/.kyro/settings.json`, or `/settings` → Screen → Pictures in the conversation:
