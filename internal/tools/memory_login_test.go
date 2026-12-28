@@ -1,0 +1,44 @@
+package tools
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/memory"
+)
+
+// A login written as ssh takes it, user:password@host, is a password memory
+// never keeps: in a note's text and in the machines it names, through the
+// store as every way of saving (the memory tool, /memory, kyro memory, Kyro
+// Desktop) reaches it. A user@host, a variable or a hidden password is no
+// password.
+func TestMemoryGuardLoginInAddress(t *testing.T) {
+	for _, text := range []string{
+		"Log in with root:Hunter2xyz@192.0.2.50",
+		"root:Hunter2xyz@192.0.2.50",
+		"the db is postgres:s3cretpw@db.example.test:5432/app",
+		"(admin:pa55word@[2001:db8::1])",
+	} {
+		if MemoryGuard(text) == nil {
+			t.Errorf("kept %q", text)
+		}
+	}
+	for _, text := range []string{
+		"Log in as root@192.0.2.50 with the key",
+		"git@github.com:owner/repo.git",
+		"scp file root@192.0.2.50:/srv/app",
+		"root:$PASS@192.0.2.50",
+		"root:[hidden]@192.0.2.50",
+		"Write to mailto:someone@example.test",
+		"The page runs in CT 132 at 12:30.",
+	} {
+		if err := MemoryGuard(text); err != nil {
+			t.Errorf("refused %q: %v", text, err)
+		}
+	}
+	st := memory.Open(filepath.Join(t.TempDir(), "memory"), memory.Options{Guard: MemoryGuard, SSHConfig: "-"})
+	if _, err := st.Add(memory.Note{Text: "The page runs in CT 132", Subject: "charades", Hosts: []string{"root:Hunter2xyz@192.0.2.50"}, Scope: memory.User}); !errors.Is(err, memory.ErrSecret) {
+		t.Fatalf("a password in hosts: %v", err)
+	}
+}
