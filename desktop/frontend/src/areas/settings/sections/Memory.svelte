@@ -79,8 +79,12 @@
     return () => window.removeEventListener("focus", f);
   });
 
+  let sayTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What a change said, beside its caption; it goes after a while (an error stays longer). */
   function say(key: string, text: string, level: "ok" | "error" | "info" = "ok") {
     said = { key, text, level };
+    clearTimeout(sayTimer);
+    sayTimer = setTimeout(() => (said = undefined), level === "error" ? 12_000 : 6_000);
   }
 
   /** One change, then the list again (with what the store says it did). */
