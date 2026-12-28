@@ -85,7 +85,7 @@ copies in the notes it kept on its own.
   THIS PROJECT
     …
   MACHINES
-    10.11.11.4 CT 132 (root)       last used 28 Dec 12:05 in charades
+    192.0.2.4 CT 132 (root)        last used 28 Dec 12:05 in charades
   ```
 
   A note: change it, undo its last change, move it to yours or to this project, move it to KYRO.md (for a rule of how
@@ -128,5 +128,5 @@ Either way the start of the prompt does not change: the first message of a conve
 takes these switches as settings.json has them at each new conversation: a change made with `kyro memory` in another
 terminal or in Kyro Desktop reaches a session already running at its next `/new` (or a reopened conversation), with no
 change to the start of the prompt, also when a skill changes meanwhile; `/reload` takes them at once. A switch turned
-in the session's own `/memory` or `/settings` applies there at once. Kyro Desktop's Share with Kyro Code applies when
-Kyro Desktop starts again: a session keeps the memory it started with.
+in the session's own `/memory` or `/settings` applies there at once. Kyro Desktop's Share with Kyro Code applies to
+the sessions opened after it: a session keeps the memory it started with until it ends.

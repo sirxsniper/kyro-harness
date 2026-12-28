@@ -1364,9 +1364,10 @@ func deskMemory(raw json.RawMessage) (any, error) {
 			said = append(said, "Sessions take it at their next new conversation; the start of the prompt does not change.")
 		}
 		if v.Shared != nil && *v.Shared != sharedBefore {
-			// A session keeps the memory folder it started with (and its
-			// plugins folder until /reload): sharing changes at the start.
-			said = append(said, "Sharing with Kyro Code applies when Kyro Desktop starts again: open sessions keep the memory they started with.")
+			// Each session's core takes its memory folder once, as it
+			// starts (main.go's memRoot): the sessions opened after this
+			// share or not, an open one keeps its folder until it ends.
+			said = append(said, "Sharing with Kyro Code applies to the sessions opened from now on: an open session keeps the memory it started with until it ends.")
 		}
 		res.Line = strings.TrimSpace("Saved. " + strings.Join(said, " "))
 		st = memory.Open(config.MemoryRoot(s), memory.Options{})

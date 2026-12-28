@@ -47,9 +47,9 @@ func TestDeskMemoryAllOnceNoLogin(t *testing.T) {
 	}
 }
 
-// The Share with Kyro Code switch says when it applies: at Kyro Desktop's
-// next start, not at a session's next conversation (a session keeps the
-// memory folder it started with); the other switches at the next one.
+// The Share with Kyro Code switch says when it applies: to the sessions
+// opened after it, not at a session's next conversation (a session keeps
+// the memory folder it started with); the other switches at the next one.
 func TestDeskMemoryShareSaysWhen(t *testing.T) {
 	code, desk := t.TempDir(), t.TempDir()
 	t.Setenv("KYRO_HOME", code)
@@ -66,13 +66,13 @@ func TestDeskMemoryShareSaysWhen(t *testing.T) {
 		return out["line"].(string), out["settings"].(map[string]any)
 	}
 	line, settings := set(map[string]any{"shared": false})
-	if !strings.Contains(line, "when Kyro Desktop starts again") || strings.Contains(line, "next new conversation") {
+	if !strings.Contains(line, "applies to the sessions opened from now on: an open session keeps the memory it started with") || strings.Contains(line, "next new conversation") {
 		t.Fatalf("sharing off: %q", line)
 	}
 	if settings["shared"] != false || settings["where"] != filepath.Join(desk, "memory") {
 		t.Fatalf("settings %v", settings)
 	}
-	if line, _ = set(map[string]any{"on": false}); !strings.Contains(line, "next new conversation") || strings.Contains(line, "starts again") {
+	if line, _ = set(map[string]any{"on": false}); !strings.Contains(line, "next new conversation") || strings.Contains(line, "opened from now on") {
 		t.Fatalf("memory off: %q", line)
 	}
 }
