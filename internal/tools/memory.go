@@ -61,6 +61,19 @@ func (MemoryTool) Schema() map[string]any {
 	})
 }
 
+// CheckSchema is what a call is checked against before it runs: the
+// schema with no argument required, and save_memory's fact and delete, so
+// a call written for save_memory, or an alias's call with no action
+// (memory_search with a query, remember with a text), still runs.
+func (t MemoryTool) CheckSchema() map[string]any {
+	s := t.Schema()
+	props := map[string]any{"fact": map[string]any{"type": "string"}, "delete": map[string]any{"type": "boolean"}}
+	for k, v := range s["properties"].(map[string]any) {
+		props[k] = v
+	}
+	return map[string]any{"type": "object", "properties": props}
+}
+
 // memoryAction is what a call asks for, reading the calls Kyro's older
 // save_memory took (fact, id, delete) and the aliases' (memory_search with
 // a query, remember with a text).

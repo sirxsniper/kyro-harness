@@ -176,7 +176,6 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 	if s == nil || strings.TrimSpace(text) == "" {
 		return nil
 	}
-	cfg := s.SSH()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	notes := s.notesIn(userDir)
@@ -185,8 +184,9 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 	}
 	hosts := s.hostsLocked()
 	if len(notes) == 0 && len(hosts) == 0 {
-		return nil
+		return nil // an empty memory never reads the ssh config
 	}
+	cfg := s.SSH()
 	// The names memory knows a machine by.
 	known := map[string]bool{}
 	for _, h := range hosts {

@@ -189,7 +189,7 @@ func TestRefusedAsTooLongCompactsAndRetries(t *testing.T) {
 	ui := &recUI{}
 	a, root := newTestAgent(t, srv.URL, permission.Auto, ui, true) // reports 262k
 	for i := 0; i < 3; i++ {
-		os.WriteFile(filepath.Join(root, fmt.Sprintf("f%d.txt", i)), []byte(strings.Repeat(fmt.Sprintf("file %d line of text\n", i), 600)), 0o644)
+		os.WriteFile(filepath.Join(root, fmt.Sprintf("f%d.txt", i)), []byte(strings.Repeat(fmt.Sprintf("file %d line of text\n", i), 500)), 0o644) // one fits beside the tool list (~5,100 tokens with memory), two do not
 	}
 	if err := a.Run(t.Context(), "Read f0.txt, f1.txt and f2.txt."); err != nil {
 		t.Fatalf("the refusal must be recovered from: %v", err)

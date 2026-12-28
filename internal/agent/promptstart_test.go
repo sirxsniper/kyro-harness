@@ -175,6 +175,8 @@ func onlySkillsDiffer(a, b string) bool {
 func TestPromptStartStableAcrossChats(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KYRO_HOME", home)
+	t.Setenv("HOME", home) // ~/.ssh/config is the test's: none
+	t.Setenv("USERPROFILE", home)
 	root := t.TempDir()
 	writeSkill(t, config.SkillsDir(), "alpha", "Does A.")
 	writeSkill(t, config.SkillsDir(), "beta", "Does B. Use when: asked for B")
@@ -217,9 +219,24 @@ func TestPromptStartStableAcrossChats(t *testing.T) {
 
 	// Within the conversation and after it, what changes by itself does not
 	// reach the start: memory and its switches, a machine, the clock.
-	p.store.Save(memory.Note{Scope: memory.User, Kind: "host", Subject: "ct132 charades", Text: "The page runs in CT 132 (192.0.2.50).", Hosts: []string{"192.0.2.50", "ct132"}})
-	p.store.Update(memory.Project, config.ProjectSlug(root), "20261228-235500", memory.Patch{})
-	p.store.Record([]memory.HostUse{{Kind: "ssh", User: "root", Address: "192.0.2.4", CT: "132"}}, memory.Activity{At: clock.now(), Commands: []string{"pct exec 132 -- uptime"}, OK: true})
+	saved, err := p.store.Save(memory.Note{Scope: memory.User, Kind: "host", Subject: "ct132 charades", Text: "The page runs in CT 132 (192.0.2.50).", Hosts: []string{"192.0.2.50", "ct132"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := "The charades page runs in CT 132 (192.0.2.50); deploy with deploy.sh."
+	if _, _, err := p.store.Update(memory.User, "", saved.Note.ID, memory.Patch{Text: &edited}); err != nil {
+		t.Fatal(err)
+	}
+	// The model's own save, through the memory tool as a turn runs it.
+	if r := (tools.MemoryTool{}).Run(context.Background(), a.env, map[string]any{"action": "save", "kind": "decision", "text": "fizzbuzz.py prints Fizz for multiples of 3."}); r.IsError {
+		t.Fatal(r.Content)
+	}
+	if err := p.store.Record([]memory.HostUse{{Kind: "ssh", User: "root", Address: "192.0.2.4", CT: "132"}}, memory.Activity{At: clock.now(), Commands: []string{"pct exec 132 -- uptime"}, OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if u, pr, h := p.store.Count(config.ProjectSlug(root)); u != 1 || pr != 1 || h != 1 {
+		t.Fatalf("memory holds %d yours, %d this project's, %d machines", u, pr, h)
+	}
 	p.memOn = false
 	p.memOn = true
 	clock.set(time.Date(2026, 12, 29, 0, 10, 0, 0, time.Local))
@@ -237,9 +254,34 @@ func TestPromptStartStableAcrossChats(t *testing.T) {
 	if !strings.Contains(c2.last, "it is 2026-12-28T23:55") || !strings.Contains(c2.last, "Today is Tuesday 29 December 2026.") {
 		t.Fatalf("chat 2's first message: %q", c2.last)
 	}
+	if strings.Contains(c2.last, "From memory") {
+		t.Fatalf("a request that names nothing memory knows reads none of it: %q", c2.last)
+	}
 	a.Reset()
 	if c := chat(a, "write fizzbuzz.py", hookTime()); c.hash() != c1.hash() || !strings.Contains(c.last, "it is 2026-12-29T00:10") || strings.Contains(c.last, "23:55") {
 		t.Fatalf("the hooks' new words take the kept ones' place: %q", c.last)
+	}
+
+	// A conversation with memory off, and one that names what memory knows:
+	// the same start, what memory says on the first message.
+	p.memOn = false
+	a.Reset()
+	off := chat(a, "look at the page on CT 132", "")
+	if off.hash() != c1.hash() || !strings.Contains(off.last, "[Kyro] Memory is off in this conversation") || strings.Contains(off.last, "From memory") {
+		t.Fatalf("memory off: %q", off.last)
+	}
+	p.memOn = true
+	a.Reset()
+	named := chat(a, "look at the page on CT 132", "")
+	if named.hash() != c1.hash() || !strings.Contains(named.last, "[Kyro] From memory (the message names CT 132)") || !strings.Contains(named.last, "deploy with deploy.sh") || strings.Contains(named.system, "deploy.sh") {
+		t.Fatalf("recall rides on the message: %q", named.last)
+	}
+	// Saved between chats, a note the next conversation finds; the start
+	// stays.
+	p.store.Save(memory.Note{Kind: "host", Subject: "blockwood game", Text: "The blockwood game is on CT 133 (192.0.2.51).", Hosts: []string{"ct133"}})
+	a.Reset()
+	if c := chat(a, "is the blockwood game up?", ""); c.hash() != c1.hash() || !strings.Contains(c.last, "The blockwood game is on CT 133") {
+		t.Fatalf("a note saved between chats: %q", c.last)
 	}
 
 	// A new process (or Kyro Desktop's new core) on the same project.
