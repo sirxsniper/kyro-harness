@@ -119,3 +119,77 @@ func TestPluginsLoadAtStart(t *testing.T) {
 		t.Errorf("tools lack the plugin's MCP tools or the skill tool: %s", list)
 	}
 }
+
+// An imported plugin (kyro skill add) loads its skills at once, but its
+// hooks and MCP servers only once its programs are on; what its
+// session_start hook prints then rides on the first user message, never the
+// system prompt (§5.2, §5.9).
+func TestImportedPluginAtStart(t *testing.T) {
+	type request struct {
+		Messages []provider.Message `json:"messages"`
+		Tools    []provider.ToolDef `json:"tools"`
+	}
+	var mu sync.Mutex
+	var seen []request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/models"):
+			fmt.Fprint(w, `{"data": [{"id": "qwen3.8-flash-next", "context_length": 262144}]}`)
+		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
+			var req request
+			json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			seen = append(seen, req)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Done. Not verified: nothing to check.\"}}]}\n\n")
+			fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":5}}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	home, project := t.TempDir(), t.TempDir()
+	t.Setenv("KYRO_HOME", home)
+	writeTestFile(t, filepath.Join(home, "settings.json"), `{
+  "providers": [{"name": "fake", "base_url": "`+srv.URL+`/v1"}],
+  "model": {"provider": "fake", "model": "qwen3.8-flash-next"},
+  "plugin_programs_on": ["rules"]
+}`)
+	for _, name := range []string{"rules", "quietrules"} {
+		dir := filepath.Join(home, "plugins", name)
+		writeTestFile(t, filepath.Join(dir, "plugin.json"), `{"name": "`+name+`", "hooks": {"session_start": [{"command": "echo `+name+` hook says hi"}]}}`)
+		writeTestFile(t, filepath.Join(dir, "skills", name+"-guide", "SKILL.md"), "---\nname: "+name+"-guide\ndescription: How "+name+" works.\n---\nx\n")
+		writeTestFile(t, filepath.Join(dir, ".kyro-source.json"), `{"kind": "git", "source": "https://github.com/acme/`+name+`.git", "format": "claude-plugin", "harness": "claude"}`)
+	}
+	t.Chdir(project)
+	oldArgs := os.Args
+	defer func() { os.Args = oldArgs }()
+	os.Args = []string{"kyro", "--trust", "-p", "hello"}
+	out, err := captureOutput(t, run)
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) == 0 {
+		t.Fatal("the model was never asked")
+	}
+	system := fmt.Sprint(seen[0].Messages[0].Content)
+	last := fmt.Sprint(seen[0].Messages[len(seen[0].Messages)-1].Content)
+	for _, want := range []string{"- rules-guide: How rules works.", "- quietrules-guide: How quietrules works."} {
+		if !strings.Contains(system, want) {
+			t.Errorf("the system prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(system, "hook says hi") || strings.Contains(system, "# Session start") {
+		t.Errorf("an imported hook's words are not in the system prompt:\n%s", system)
+	}
+	if !strings.Contains(last, "[Kyro] The plugin rules's session start says: rules hook says hi") {
+		t.Errorf("the first message lacks the imported hook's words: %q", last)
+	}
+	if strings.Contains(last, "quietrules hook") {
+		t.Errorf("an import whose programs are off runs no hook: %q", last)
+	}
+}

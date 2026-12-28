@@ -67,6 +67,75 @@ type Plugin struct {
 	Disabled bool     // listed in the settings' "plugins_disabled"
 	Replaced bool     // a project plugin of the same name is used instead
 	Problem  string   // why it could not be read; such a plugin is skipped
+
+	// Import is what its record (.kyro-source.json) says of an import
+	// (kyro skill add); its zero value for a plugin added the old way or by
+	// hand.
+	Import ImportInfo
+	// ProgramsOff: an import whose hooks and MCP servers may not run yet
+	// (not in plugin_programs_on); they are not loaded.
+	ProgramsOff bool
+	// ReplacedBy says what is used instead of a replaced plugin ("the
+	// project's", "Kyro Desktop's own").
+	ReplacedBy string
+}
+
+// ImportInfo is what an import's record says Kyro needs to load it.
+type ImportInfo struct {
+	Format  string `json:"format"`  // what it was: claude-plugin, skill-collection… ("" = not an import)
+	Harness string `json:"harness"` // the app it was written for
+	Source  string `json:"source"`  // where it came from
+	Link    string `json:"link"`    // what the user typed
+	Commit  string `json:"commit"`
+}
+
+// Imported reports whether the plugin is an import (kyro skill add), whose
+// programs are off until the user turns them on.
+func (p Plugin) Imported() bool { return p.Import.Format != "" }
+
+// PromptLine is a description made one plain line for the system prompt,
+// chat-template texts (<|im_start|>, [INST] …) taken out as they are from a
+// skill's: what a custom agent's description gets too.
+func PromptLine(s string) string { return promptLine(s) }
+
+// Bundle is the name an import is known by (its folder's): what
+// plugin_programs_on and kyro skill programs name.
+func (p Plugin) Bundle() string {
+	if p.Dir == "" {
+		return p.Name
+	}
+	return filepath.Base(p.Dir)
+}
+
+// readImport reads an installed plugin's record.
+func readImport(dir string) ImportInfo {
+	var r ImportInfo
+	if b, err := os.ReadFile(filepath.Join(dir, ".kyro-source.json")); err == nil {
+		json.Unmarshal(b, &r)
+	}
+	return r
+}
+
+// origin is the app its skills were written for, as the skills note it.
+func (p Plugin) origin() string {
+	switch p.Import.Harness {
+	case "anthropic", "claude", "pi", "dsh", "agents", "kyro":
+		return p.Import.Harness
+	}
+	return ""
+}
+
+// hookFormat is how an import's hooks are run: "claude" for one made from a
+// Claude Code plugin (Claude's stdin fields, its JSON answer), "kyro" for
+// another import's, "" for a plugin of the user's own.
+func (p Plugin) hookFormat() string {
+	switch p.Import.Format {
+	case "":
+		return ""
+	case "claude-plugin", "claude-marketplace":
+		return "claude"
+	}
+	return "kyro"
 }
 
 // Source is how the plugin's skills, commands, hooks and servers are labelled.
@@ -80,17 +149,20 @@ func (p Plugin) Active() bool { return p.Problem == "" && !p.Disabled && !p.Repl
 func (p Plugin) RunsPrograms() bool { return p.Hooks.Count() > 0 || len(p.MCPServers) > 0 }
 
 // TaggedHooks are the plugin's hooks, each marked with the plugin's name and
-// folder.
+// folder (and, for an import, how it is run): every event's.
 func (p Plugin) TaggedHooks() config.Hooks {
+	format := p.hookFormat()
 	tag := func(list []config.Hook) []config.Hook {
 		var out []config.Hook
 		for _, h := range list {
-			h.Plugin, h.Dir = p.Name, p.Dir
+			h.Plugin, h.Dir, h.Format = p.Name, p.Dir, format
 			out = append(out, h)
 		}
 		return out
 	}
-	return config.Hooks{PreTool: tag(p.Hooks.PreTool), PostTool: tag(p.Hooks.PostTool), SessionStart: tag(p.Hooks.SessionStart), UserPrompt: tag(p.Hooks.UserPrompt), Stop: tag(p.Hooks.Stop)}
+	h := p.Hooks
+	return config.Hooks{PreTool: tag(h.PreTool), PostTool: tag(h.PostTool), SessionStart: tag(h.SessionStart), UserPrompt: tag(h.UserPrompt), Stop: tag(h.Stop),
+		ToolFailed: tag(h.ToolFailed), AgentEnd: tag(h.AgentEnd), PreCompact: tag(h.PreCompact), Attention: tag(h.Attention), SessionEnd: tag(h.SessionEnd)}
 }
 
 // Servers are the plugin's MCP servers, with ${KYRO_PLUGIN_DIR} replaced by
@@ -141,6 +213,7 @@ func ReadPlugin(dir string) (Plugin, error) {
 		return p, err
 	}
 	p.Manifest, p.Warnings = m, warnings
+	p.Import = readImport(dir)
 	p.Skills = scanSkills(SkillSource{Dir: filepath.Join(dir, "skills"), Source: p.Source()})
 	p.Commands = commands.LoadDir(filepath.Join(dir, "commands"), p.Source())
 	p.Themes, _ = filepath.Glob(filepath.Join(dir, "themes", "*.json"))
@@ -283,8 +356,19 @@ func sortedKeys[V any](m map[string]V) []string {
 // by folder name. Broken plugins are returned too, with their Problem set. A
 // project plugin replaces the user's plugin of the same name.
 func FindPlugins(userDir, projectDir string, disabled []string) []Plugin {
+	return findPlugins("", userDir, projectDir, disabled)
+}
+
+// findPlugins is FindPlugins with Kyro Code's plugins folder first, for
+// Kyro Desktop when it shares with it: only its imports load from there
+// (what kyro skill add put in), and a plugin of Kyro Desktop's own of the
+// same name replaces one.
+func findPlugins(shared, userDir, projectDir string, disabled []string) []Plugin {
 	if projectDir != "" && filepath.Clean(projectDir) == filepath.Clean(userDir) {
 		projectDir = "" // a project in the home folder: its .kyro/plugins are the user's
+	}
+	if shared != "" && filepath.Clean(shared) == filepath.Clean(userDir) {
+		shared = ""
 	}
 	off := map[string]bool{}
 	for _, n := range disabled {
@@ -292,7 +376,7 @@ func FindPlugins(userDir, projectDir string, disabled []string) []Plugin {
 	}
 	var out []Plugin
 	inUse := map[string]int{} // lower-case name → index in out
-	for _, d := range []struct{ dir, scope string }{{userDir, "user"}, {projectDir, "project"}} {
+	for _, d := range []struct{ dir, scope string }{{shared, "shared"}, {userDir, "user"}, {projectDir, "project"}} {
 		if d.dir == "" {
 			continue
 		}
@@ -310,6 +394,9 @@ func FindPlugins(userDir, projectDir string, disabled []string) []Plugin {
 			}
 			p, err := ReadPlugin(dir)
 			p.Scope = d.scope
+			if d.scope == "shared" && (err != nil || !p.Imported()) {
+				continue // Kyro Code's own plugins stay its own
+			}
 			if err != nil {
 				p.Name, p.Problem = e.Name(), err.Error()
 				out = append(out, p)
@@ -323,6 +410,7 @@ func FindPlugins(userDir, projectDir string, disabled []string) []Plugin {
 					continue
 				}
 				out[i].Replaced = true
+				out[i].ReplacedBy = map[string]string{"user": "Kyro Desktop's own", "project": "the project's"}[d.scope]
 			}
 			p.Disabled = off[key]
 			inUse[key] = len(out)
@@ -343,22 +431,7 @@ type Plugins struct {
 // Load reads the user's plugins and, when projectDir is not empty, the
 // project's, leaving out the disabled ones.
 func (ps *Plugins) Load(userDir, projectDir string, disabled []string) {
-	if ps == nil {
-		return
-	}
-	list := FindPlugins(userDir, projectDir, disabled)
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	ps.list = list
-	if ps.told == nil {
-		ps.told = map[string]bool{}
-	}
-	for _, p := range list {
-		if key := p.Dir + "\n" + p.Problem; p.Problem != "" && !ps.told[key] {
-			ps.told[key] = true
-			ps.notices = append(ps.notices, fmt.Sprintf("The plugin in %s is not loaded: %s", ShortPath(p.Dir), p.Problem))
-		}
-	}
+	ps.LoadWith(LoadOptions{UserDir: userDir, ProjectDir: projectDir, Disabled: disabled})
 }
 
 // LoadOptions say where plugins load from and which are on.
@@ -373,16 +446,47 @@ type LoadOptions struct {
 	ProgramsOn func(name string) bool
 }
 
-// LoadWith loads the plugins as o says. (Shared folders and the programs of
-// imported plugins are the import engine's to add; until then it loads the
-// user's and the project's as Load does.)
+// LoadWith loads the plugins as o says: Kyro Code's imports from Shared
+// (below Kyro Desktop's own), the user's, the project's. An import's hooks
+// and MCP servers stay out until ProgramsOn says they may run; a plugin
+// added the old way (kyro plugin add, or by hand) keeps them, as it was
+// installed with them shown.
 func (ps *Plugins) LoadWith(o LoadOptions) {
-	ps.Load(o.UserDir, o.ProjectDir, o.Disabled)
+	if ps == nil {
+		return
+	}
+	list := findPlugins(o.Shared, o.UserDir, o.ProjectDir, o.Disabled)
+	for i := range list {
+		if list[i].Imported() && list[i].RunsPrograms() {
+			list[i].ProgramsOff = o.ProgramsOn == nil || !o.ProgramsOn(list[i].Bundle())
+		}
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	ps.list = list
+	if ps.told == nil {
+		ps.told = map[string]bool{}
+	}
+	for _, p := range list {
+		if key := p.Dir + "\n" + p.Problem; p.Problem != "" && !ps.told[key] {
+			ps.told[key] = true
+			ps.notices = append(ps.notices, fmt.Sprintf("The plugin in %s is not loaded: %s", ShortPath(p.Dir), p.Problem))
+		}
+	}
 }
 
 // AgentDirs are the agents folders of the plugins in use, for their custom
-// agents (none until the import engine adds them).
-func (ps *Plugins) AgentDirs() []string { return nil }
+// agents (an import's converted agents, or a Kyro plugin's agents/).
+func (ps *Plugins) AgentDirs() []string {
+	var out []string
+	for _, p := range ps.Active() {
+		d := filepath.Join(p.Dir, "agents")
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 // List returns every plugin found, the broken and disabled ones included.
 func (ps *Plugins) List() []Plugin {
@@ -405,11 +509,13 @@ func (ps *Plugins) Active() []Plugin {
 	return out
 }
 
-// SkillSources are the skills folders of the plugins in use.
+// SkillSources are the skills folders of the plugins in use, each with
+// the plugin's name and, for an import, the app its skills were written for
+// and where they came from.
 func (ps *Plugins) SkillSources() []SkillSource {
 	var out []SkillSource
 	for _, p := range ps.Active() {
-		out = append(out, SkillSource{Dir: filepath.Join(p.Dir, "skills"), Source: p.Source()})
+		out = append(out, SkillSource{Dir: filepath.Join(p.Dir, "skills"), Source: p.Source(), Bundle: p.Name, Origin: p.origin(), From: p.Import.Source})
 	}
 	return out
 }
@@ -432,21 +538,27 @@ func (ps *Plugins) CommandDirs() []commands.Dir {
 	return out
 }
 
-// Hooks are the hooks of the plugins in use.
+// Hooks are the hooks of the plugins in use; an import's only once its
+// programs are on.
 func (ps *Plugins) Hooks() config.Hooks {
 	var out config.Hooks
 	for _, p := range ps.Active() {
-		out = out.Append(p.TaggedHooks())
+		if !p.ProgramsOff {
+			out = out.Append(p.TaggedHooks())
+		}
 	}
 	return out
 }
 
-// StartServers starts the MCP servers of the plugins in use; a server named
-// like one already started (the user's, the project's or another plugin's)
-// is left out with a notice.
+// StartServers starts the MCP servers of the plugins in use (an import's
+// only once its programs are on); a server named like one already started
+// (the user's, the project's or another plugin's) is left out with a
+// notice.
 func (ps *Plugins) StartServers(m *MCP) {
 	for _, p := range ps.Active() {
-		m.Start(p.Servers(), p.Source())
+		if !p.ProgramsOff {
+			m.Start(p.Servers(), p.Source())
+		}
 	}
 }
 

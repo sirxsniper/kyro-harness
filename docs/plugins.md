@@ -4,6 +4,8 @@ A plugin is a folder that bundles skills, commands, guides, hooks, MCP servers a
 
 ```sh
 kyro plugin add https://github.com/acme/kyro-changelog   # from git
+kyro plugin add https://github.com/acme/tools/tree/v2/plugins/changelog   # a folder of a repository, at a ref
+kyro plugin add acme/kyro-changelog --ref stable          # owner/repo at a branch, tag or commit
 kyro plugin add ./changelog                               # from a folder
 kyro plugin add ./changelog --project                     # into this project's .kyro/plugins
 kyro plugin list                                          # what is installed and what each adds
@@ -11,6 +13,8 @@ kyro plugin update [name]                                 # one or all
 kyro plugin disable changelog                             # off without removing it
 kyro plugin remove changelog
 ```
+
+Skills, Claude Code plugins and marketplaces, pi packages and DeepSeek Harness skills from other tools are added with `kyro skill add` (see [skills.md](skills.md)): each becomes a plugin folder too, with its hooks and MCP servers off until you turn them on.
 
 Plugins load when Kyro starts and again on `/reload`. Inside, `/plugins` lists them with everything each adds, and `/settings` → Plugins turns one on or off (applied by `/reload` or the next start).
 
@@ -21,7 +25,7 @@ Plugins load when Kyro starts and again on `/reload`. Inside, `/plugins` lists t
 | `~/.kyro/plugins/<name>/` | In every project. `kyro plugin add` installs here. |
 | `<project>/.kyro/plugins/<name>/` | In that project, once the folder is trusted. Commit it to share it with the team. |
 
-A plugin is used unless your settings list its name in `"plugins_disabled"`. A project's plugin replaces one of yours with the same name.
+A plugin is used unless your settings list its name in `"plugins_disabled"`. A project's plugin replaces one of yours with the same name. Kyro Desktop, when it shares with Kyro Code, also loads the imports in Kyro Code's `~/.kyro/plugins` (only those `kyro skill add` made); a plugin of Kyro Desktop's own with the same name is used instead.
 
 ## The folder
 
@@ -67,13 +71,14 @@ changelog/
 - **Skills** join the skill list, labelled `plugin <name>`. A skill of yours or the project's with the same name wins over a plugin's, which wins over a built-in one.
 - **Commands** join the `/` menu. Yours and the project's win over a plugin's of the same name.
 - **Guides** fire like your own (see [guides.md](guides.md)). Yours and the project's win over a plugin's of the same name.
+- **Agents**: each `agents/<name>.md` is a custom agent, as in `~/.kyro/agents/`. Yours and the project's win over a plugin's of the same name.
 - **Hooks** run after yours and the project's, in the project folder, with the event as JSON on stdin. They also get `KYRO_PLUGIN_DIR`, the plugin's folder, so `"$KYRO_PLUGIN_DIR/scripts/check.sh"` runs the plugin's own script. A `pre_tool` hook that exits with 2 blocks the call.
 - **MCP servers** start with the others. `${KYRO_PLUGIN_DIR}` in the command, arguments, environment, URL or headers is replaced by the plugin's folder; `${NAME}` reads your environment, so keys never sit in the plugin. A server named like one of yours or the project's is left out, with a notice: yours is used.
 - **Themes**: each `themes/<name>.json` is a theme in the same format as one in `~/.kyro/themes/`. `/settings` → Theme lists them after your own; a built-in theme or one of yours with the same name wins.
 
 ## Installing, updating, removing
 
-`kyro plugin add` takes a git address (`https://…`, `git@host:…`, `ssh://…`, `file://…`, or a path ending in `.git`) or a local folder. A git plugin is cloned with `--depth 1`; a folder is copied as plain files, leaving out `.git` and links. Before anything is installed it shows the name, version and description, every skill and command, every hook with its full command, every MCP server with its command or URL, and the themes, then asks. Hooks and servers run programs on your computer with your permissions, so read them. `-y` skips the question, for scripts.
+`kyro plugin add` takes a git address (`https://…`, `git@host:…`, `ssh://…`, `file://…`, or a path ending in `.git`) or a local folder. A git plugin is cloned with `--depth 1`; a folder is copied as plain files, leaving out `.git` and links. A GitHub, GitLab or Codeberg `tree/<ref>/<folder>` link, `owner/repo`, `--ref <ref>`, an archive or an npm package goes through the import engine instead: only that folder is fetched (no `.git` kept), at that ref, and `kyro plugin update` fetches the same ref and folder again. Before anything is installed it shows the name, version and description, every skill and command, every hook with its full command, every MCP server with its command or URL, and the themes, then asks. Hooks and servers run programs on your computer with your permissions, so read them. `-y` skips the question, for scripts.
 
 `--project` installs into the project's `.kyro/plugins`. A plugin from git is then kept without its `.git` folder, so the project's own repository can hold it.
 
@@ -85,7 +90,11 @@ changelog/
 
 It lists the files that changed and the hooks and servers added, changed or removed. When the hooks or servers changed, or a file they may run (anything but Markdown and themes), it asks again before applying the update.
 
-`kyro plugin remove <name>` deletes the plugin's folder (`--project` for a project's plugin). Where a plugin came from is kept in `.kyro-source.json` inside its folder.
+`kyro plugin remove <name>` deletes the plugin's folder (`--project` for a project's plugin). Where a plugin came from is kept in `.kyro-source.json` inside its folder: its source, ref, folder and commit; for an import (`kyro skill add`) also what it was (`format`), the app it was written for and every file's sha256, so an update can tell your own changes from upstream's.
+
+## Imports
+
+A plugin `kyro skill add` made is an import: its record says so. Its hooks and MCP servers are not loaded until its name is in `"plugin_programs_on"` (`kyro skill programs on <name>`, or "Install with them on" when it was added), since they came from someone else; its skills, commands and agents load at once. `/plugins` shows "programs off" and the command that turns them on. Plugins added with `kyro plugin add` keep running theirs, as you saw and confirmed them when you added it.
 
 ## Making one
 
