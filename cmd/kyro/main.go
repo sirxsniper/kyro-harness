@@ -1606,10 +1606,13 @@ func pickVision(s *config.Settings, main agent.Model) *agent.Model {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for _, c := range listModels(ctx, s) {
-		if p, ok := s.Provider(c.Provider); ok && isCloud(p) {
-			continue // Kyro Cloud sees pictures only when chosen for it
+	var own []config.Provider
+	for _, p := range s.AllProviders() {
+		if !isCloud(p) {
+			own = append(own, p) // Kyro Cloud sees pictures only when chosen for it: its models are not even asked
 		}
+	}
+	for _, c := range modelsOf(ctx, s, own) {
 		if c.Info.Vision && !c.Info.NotLoaded() {
 			if v, err := connectModel(s, config.ModelRef{Provider: c.Provider, Model: c.Info.ID}); err == nil {
 				return &v
@@ -1620,8 +1623,13 @@ func pickVision(s *config.Settings, main agent.Model) *agent.Model {
 }
 
 func listModels(ctx context.Context, s *config.Settings) []tui.ModelChoice {
+	return modelsOf(ctx, s, s.AllProviders())
+}
+
+// modelsOf are the chat models of the providers given, as /model lists them.
+func modelsOf(ctx context.Context, s *config.Settings, providers []config.Provider) []tui.ModelChoice {
 	var out []tui.ModelChoice
-	for _, p := range s.AllProviders() {
+	for _, p := range providers {
 		c := clientFor(p, s)
 		ms, err := c.Models(ctx)
 		if err != nil {

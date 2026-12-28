@@ -40,6 +40,7 @@ type cloudFake struct {
 	statusDelay time.Duration
 	chats       int
 	novaVision  bool
+	callArgs    string // the arguments of Sparky's make_picture call ("": a fox)
 }
 
 func newCloudFake(t *testing.T) *cloudFake {
@@ -92,11 +93,15 @@ func (f *cloudFake) serve(w http.ResponseWriter, r *http.Request) {
 	case "/v1/cloud/chat/completions":
 		f.mu.Lock()
 		f.chats++
-		n := f.chats
+		n, args := f.chats, f.callArgs
 		f.mu.Unlock()
+		if args == "" {
+			args = `{"prompt":"a red fox in fresh snow"}`
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if n == 1 {
-			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"make_picture","arguments":"{\"prompt\":\"a red fox in fresh snow\"}"}}]}}]}`+"\n\n")
+			quoted, _ := json.Marshal(args)
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"make_picture","arguments":%s}}]}}]}`+"\n\n", quoted)
 		} else {
 			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Here is the fox."},"finish_reason":"stop"}]}`+"\n\n")
 		}
@@ -428,5 +433,154 @@ func TestHeadlessCloudMedia(t *testing.T) {
 	f.mu.Unlock()
 	if !strings.Contains(second, "Made the picture with Kyro Cloud") || strings.Contains(second, "image_url") {
 		t.Fatalf("the model was sent: %.500s", second)
+	}
+}
+
+// kyro -p takes rules naming Kyro Cloud's tools, as docs/headless.md says:
+// --allow make_picture lets it through unasked, --deny make_song keeps it
+// off.
+func TestScriptedRulesNameCloudTools(t *testing.T) {
+	t.Setenv("KYRO_HOME", t.TempDir())
+	s, err := loaded(t, "", "--allow", "make_picture", "--allow", "retouch_picture", "--deny", "make_song")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &permission.Checker{Root: t.TempDir(), Mode: permission.Ask, KyroHome: config.Dir(), Rules: permission.Rules{Allow: s.allow, Deny: s.deny}}
+	if v := c.Tool("make_picture", map[string]any{"prompt": "a fox"}); v.Decision != permission.Allow {
+		t.Errorf("make_picture: %v", v.Decision)
+	}
+	if v := c.Tool("make_song", map[string]any{"prompt": "a song"}); v.Decision != permission.Deny {
+		t.Errorf("make_song: %v", v.Decision)
+	}
+	for _, n := range cloud.Names {
+		if got, ok := agent.ToolNamed(n); !ok || got != n {
+			t.Errorf("ToolNamed(%s): %q %v", n, got, ok)
+		}
+	}
+}
+
+// A console whose service answers "ok" with songs null has no song model:
+// that is news, so make_song is not listed and the cache keeps no songs,
+// with or without whole caps kept before. "down" is no news: the kept caps.
+func TestCloudNoSongsIsNews(t *testing.T) {
+	cloudHome(t)
+	f := newCloudFake(t)
+	f.signIn(t, "kyro")
+	s := f.settings()
+	root := t.TempDir()
+	answer := func(upstream string, songs bool) func(w http.ResponseWriter) {
+		return func(w http.ResponseWriter) {
+			var m map[string]any
+			json.Unmarshal(mustJSON(cloud.Defaults()), &m)
+			m["object"], m["enabled"], m["upstream"] = "kyro_cloud", true, upstream
+			if !songs {
+				m["songs"] = nil
+			}
+			if upstream == "down" {
+				m["images"], m["songs"] = nil, nil
+			}
+			json.NewEncoder(w).Encode(m)
+		}
+	}
+	names := func(c cloudStart) string {
+		var out []string
+		for _, tl := range cloud.Tools(cloud.NewLive(c.svc, c.st, c.caps), c.caps) {
+			out = append(out, tl.Name())
+		}
+		return strings.Join(out, ",")
+	}
+	// No cache: the console's answer as it is.
+	f.status = answer("ok", false)
+	if c := cloudService(context.Background(), s, root); !c.st.On || c.caps.Songs != nil || names(c) != "make_picture,retouch_picture" {
+		t.Fatalf("no cache: %+v %s", c.caps, names(c))
+	}
+	if kept, _ := readCloudCache("kyro"); kept.Caps.Songs != nil {
+		t.Fatalf("the cache kept songs: %+v", kept.Caps)
+	}
+	// Whole caps kept first, then songs null: songs go, in the cache too.
+	f.status = answer("ok", true)
+	if c := cloudService(context.Background(), s, root); names(c) != "make_picture,retouch_picture,make_song" {
+		t.Fatalf("whole: %s", names(c))
+	}
+	f.status = answer("ok", false)
+	if c := cloudService(context.Background(), s, root); names(c) != "make_picture,retouch_picture" {
+		t.Fatalf("after whole: %s", names(c))
+	}
+	if kept, _ := readCloudCache("kyro"); kept.Caps.Songs != nil || kept.Caps.Images == nil {
+		t.Fatalf("the cache: %+v", kept.Caps)
+	}
+	// Down is no news: the caps kept (no songs), the same bytes.
+	kept, _ := readCloudCache("kyro")
+	f.status = answer("down", true)
+	if c := cloudService(context.Background(), s, root); !bytes.Equal(mustJSON(c.caps), mustJSON(kept.Caps)) || names(c) != "make_picture,retouch_picture" {
+		t.Fatalf("down: %+v %s", c.caps, names(c))
+	}
+}
+
+// The vision model is looked for among the user's own servers only: Kyro
+// Cloud's models are never asked, so a slow /v1/cloud/models never holds a
+// start.
+func TestPickVisionAsksNoCloudModels(t *testing.T) {
+	cloudHome(t)
+	f := newCloudFake(t)
+	f.signIn(t, "kyro")
+	s := f.settings()
+	main, err := connectModel(s, config.ModelRef{Provider: "kyro", Model: "nova"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.paths = nil
+	f.mu.Unlock()
+	f.models = func(w http.ResponseWriter) { time.Sleep(3 * time.Second); fmt.Fprint(w, `{"object":"list","data":[]}`) }
+	began := time.Now()
+	if v := pickVision(s, main); v != nil {
+		t.Fatalf("picked %s/%s", v.Provider, v.Info.ID)
+	}
+	f.mu.Lock()
+	paths := strings.Join(f.paths, " ")
+	f.mu.Unlock()
+	if strings.Contains(paths, "/v1/cloud") || time.Since(began) > 2*time.Second {
+		t.Fatalf("asked %s in %v", paths, time.Since(began))
+	}
+	f.novaVision = true
+	if v := pickVision(s, main); v == nil || v.Provider != "kyro" || v.Info.ID != "nova" {
+		t.Fatalf("the console's own vision model: %+v", v)
+	}
+}
+
+// kyro -p in Auto: a save_as of "." (the project itself) is refused with
+// its line and nothing is written beside the project, where the picture
+// once landed as <project>.png with no question; nothing goes to Kyro
+// Cloud's picture route.
+func TestHeadlessSaveAsFolderWritesNothing(t *testing.T) {
+	cloudHome(t)
+	f := newCloudFake(t)
+	f.signIn(t, "kyro")
+	f.callArgs = `{"prompt":"a red fox","save_as":"."}`
+	s := f.settings()
+	root := filepath.Join(t.TempDir(), "proj")
+	os.MkdirAll(root, 0o755)
+	main, err := connectModel(s, config.ModelRef{Provider: kyroCloudName, Model: "Sparky"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := cloudService(context.Background(), s, root)
+	cfg := agent.Config{Root: root, Main: main, Mode: permission.Auto, Headless: true, System: "s", TmpDir: t.TempDir(), MemDir: t.TempDir(),
+		Cloud: newCloudLive(cs, s), CloudCaps: cs.caps}
+	var runErr error
+	_, errs := captured(t, func() { runErr = runHeadless(cfg, "draw a fox", nil, true, nil) })
+	if runErr != nil {
+		t.Fatalf("%v\n%s", runErr, errs)
+	}
+	if _, err := os.Stat(root + ".png"); err == nil {
+		t.Fatal("proj.png was written beside the project")
+	}
+	f.mu.Lock()
+	second := f.bodies["/v1/cloud/chat/completions"][1]
+	_, sent := f.bodies["/v1/cloud/images/generations"]
+	f.mu.Unlock()
+	if sent || !strings.Contains(second, "save_as . is a folder: give it a file name, such as picture.png.") {
+		t.Fatalf("sent %v; the model was told: %.600s", sent, second)
 	}
 }

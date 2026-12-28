@@ -192,8 +192,10 @@ const toolsOffLine = "Kyro Cloud's tools are off in Kyro's settings (kyro_cloud.
 // (within ctx: 3 s at a start) and keeps the answer in the cache. With no
 // answer it takes the cache's state when it is for this sign-in and less
 // than 7 days old, else "unreachable" (no tools). Its caps are the
-// console's, or the cache's when the console says it has no news of its
-// service, so the tools' definitions stay the same bytes.
+// console's, or, when the console says it has no news of its service
+// (upstream "down" or "unknown"), the cache's (else the console's built-in
+// ones), so the tools' definitions stay the same bytes. With upstream "ok"
+// a null images or songs is news: the service has none (no make_song).
 func cloudService(ctx context.Context, s *config.Settings, root string) cloudStart {
 	p, ok, keyed := cloudConsole(s)
 	if !ok {
@@ -217,9 +219,9 @@ func cloudService(ctx context.Context, s *config.Settings, root string) cloudSta
 	}
 	switch {
 	case st.On:
-		if caps.NoNews() || !caps.Whole() {
+		if caps.NoNews() {
 			switch {
-			case fresh && cached.State.On && cached.Caps.Whole():
+			case fresh && cached.State.On:
 				caps = cached.Caps
 			case !caps.Whole():
 				chat := caps.Chat
