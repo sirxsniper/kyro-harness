@@ -52,9 +52,16 @@ type Result struct {
 	// Link is a file or an address the screen's line for the call links
 	// to, such as the picture a screenshot saved ("" for none).
 	Link string
-	// Exit is run_shell_command's exit code: -1 when the command was
-	// stopped, timed out or left running; 0 for every other tool.
+	// Exit is run_shell_command's exit code: -1 when the command did not
+	// end by itself (stopped, timed out, left running, a background job)
+	// or never ran; 0 for every other tool. Ran reports whether the
+	// command started: false when it was refused (a sleep to wait, a
+	// reserved port, calls of the jobs tool written in it, a folder that
+	// is not there), when it could not start (the shell, the host's
+	// connection) and for every other tool, so a result of a command that
+	// never ran is never taken for one that ended well.
 	Exit int
+	Ran  bool
 }
 
 // FileChange is one file as it was before a tool changed it and after.

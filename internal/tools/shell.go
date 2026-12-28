@@ -116,10 +116,10 @@ func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result
 	}
 	command := strings.TrimSpace(str(args, "command"))
 	if command == "" {
-		return errResult("command is required")
+		return notRun("command is required")
 	}
 	if calls, rest, refuse := shellJobs(command); refuse != "" {
-		return errResult("%s", refuse)
+		return notRun("%s", refuse)
 	} else if len(calls) > 0 {
 		return runShellJobs(ctx, env, t, args, calls, rest)
 	}
@@ -127,7 +127,7 @@ func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result
 	if d := str(args, "directory"); d != "" {
 		dir = Resolve(env.Root, d)
 		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-			return errResult("directory %s does not exist", d)
+			return notRun("directory %s does not exist", d)
 		}
 	}
 	shell := env.Shell
@@ -140,12 +140,12 @@ func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result
 	}
 	if !boolean(args, "is_background") {
 		if msg := sleepWait(env, command); msg != "" {
-			return errResult("%s", msg)
+			return notRun("%s", msg)
 		}
 	}
 	refuse, held := portRefusal(env, command)
 	if refuse != "" {
-		return errResult("%s", refuse)
+		return notRun("%s", refuse)
 	}
 	if boolean(args, "is_background") {
 		if strings.HasSuffix(command, "&") {
@@ -199,7 +199,7 @@ func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result
 	start := time.Now()
 	g, err := startGroup(cmd)
 	if err != nil {
-		return errResult("cannot run the command: %v", err)
+		return notRun("cannot run the command: %v", err)
 	}
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
@@ -235,7 +235,9 @@ func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result
 		if errors.As(err, &ee) {
 			code = ee.ExitCode()
 		} else if !timedOut && ctx.Err() == nil {
-			return errResult("cannot run the command: %v", err)
+			r := notRun("cannot run the command: %v", err)
+			r.Ran = true // it started; how it ended is not known
+			return r
 		} else {
 			code = -1
 		}
@@ -404,7 +406,16 @@ func leftRunning(pid int, took time.Duration) Result {
 		Display: fmt.Sprintf("left running · PID %d", pid),
 		IsError: true,
 		Exit:    -1,
+		Ran:     true,
 	}
+}
+
+// notRun is run_shell_command's answer for a command that did not run (it
+// was refused, or could not start): an error, with exit -1 and Ran false.
+func notRun(format string, a ...any) Result {
+	r := errResult(format, a...)
+	r.Exit = -1
+	return r
 }
 
 // commandResult is run_shell_command's answer for a command that ran:
@@ -455,7 +466,7 @@ func commandResult(ctx context.Context, env *Env, command string, code int, stdo
 	case timedOut:
 		disp, exit = "timed out · "+Took(timeout), -1
 	}
-	return Result{Content: out.String(), Display: disp, IsError: code != 0, Exit: exit}
+	return Result{Content: out.String(), Display: disp, IsError: code != 0, Exit: exit, Ran: true}
 }
 
 // capped stops buffering past max bytes but keeps draining.
@@ -685,7 +696,7 @@ func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 	}
 	it, err := b.StartJob(JobStart{Sandbox: box, Explain: explain, Shell: shell, Dir: dir, Root: env.Root, Command: command, Tmp: env.TmpDir, Owner: env.Sub, OwnerID: env.Owner, Secrets: env.Secrets, Env: env.portVar()})
 	if err != nil {
-		return errResult("%v", err)
+		return notRun("%v", err)
 	}
 	// Give servers a moment to print their first lines.
 	got, ended, _ := b.Wait(context.Background(), it.ID, 1500*time.Millisecond)
@@ -697,7 +708,9 @@ func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 			b.Stop(it.ID, "Kyro")
 			b.Wait(context.Background(), it.ID, 5*time.Second)
 			b.MarkSeen(it.ID)
-			return errResult("Kyro stopped background job %d: it listens on port %d, which is reserved in Kyro's settings (reserved_ports). Use another port%s.", it.ID, p, env.portHint())
+			r := notRun("Kyro stopped background job %d: it listens on port %d, which is reserved in Kyro's settings (reserved_ports). Use another port%s.", it.ID, p, env.portHint())
+			r.Ran = true
+			return r
 		}
 		if len(got.Ports) > 0 {
 			listens = " It listens on " + portWords(got.Ports) + "."
@@ -715,7 +728,8 @@ func startJob(env *Env, shell, dir, command string, box *sandbox.Box) Result {
 		how = "Check it with the jobs tool (output, wait, stop); Kyro stops it when you end."
 	}
 	content := fmt.Sprintf("Started background job %d (%s), pid %d.%s\nOutput goes to %s. %s\nFirst output:\n%s", it.ID, state, it.PID, listens, it.Log, how, strings.TrimSpace(head))
-	return Result{Content: content, Display: fmt.Sprintf("background job %d · %s", it.ID, state)}
+	// Its end is the jobs tool's to tell: no exit code here.
+	return Result{Content: content, Display: fmt.Sprintf("background job %d · %s", it.ID, state), Exit: -1, Ran: true}
 }
 
 // ScratchDir is Kyro's own temporary folder for this project, given to every

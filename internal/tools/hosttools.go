@@ -347,13 +347,13 @@ func hostGrep(ctx context.Context, env *Env, h *Host, args map[string]any) Resul
 func hostShell(ctx context.Context, env *Env, h *Host, args map[string]any) Result {
 	command := strings.TrimSpace(str(args, "command"))
 	if command == "" {
-		return errResult("command is required")
+		return notRun("command is required")
 	}
 	if boolean(args, "is_background") {
-		return errResult("is_background does not work in host mode; start it on %s with nohup and & in the command, or turn host mode off with /host off", h.Target)
+		return notRun("is_background does not work in host mode; start it on %s with nohup and & in the command, or turn host mode off with /host off", h.Target)
 	}
 	if msg := sleepWait(env, command); msg != "" {
-		return errResult("%s", msg)
+		return notRun("%s", msg)
 	}
 	dir := h.Dir
 	if d := str(args, "directory"); d != "" {
@@ -376,7 +376,7 @@ func hostShell(ctx context.Context, env *Env, h *Host, args map[string]any) Resu
 	took := time.Since(start)
 	feed.flush()
 	if err != nil {
-		return errResult("%v", err)
+		return notRun("%v", err) // the host could not be reached
 	}
 	timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded)
 	if code < 0 {
