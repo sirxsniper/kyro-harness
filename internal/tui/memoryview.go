@@ -72,11 +72,15 @@ func (m *model) memoryPicker(sel int) tea.Cmd {
 	if st == nil {
 		return m.say("This session keeps no memory.", "info")
 	}
+	switchMemory, switchAuto := "enter switches it · off: Kyro neither finds nor saves memory", "enter switches it · machines recorded, a reminder to save"
+	if m.o.NoMemory {
+		switchMemory, switchAuto = "started with --no-memory: off until this session ends", "started with --no-memory: off until this session ends"
+	}
 	items := []pickItem{
 		{Label: "+ Add a memory", Detail: "a fact Kyro should know later: yours, or this project's", Value: memRow{act: "add"}},
 		{Label: "Search memory…", Detail: "notes and machines, every project's too", Value: memRow{act: "search"}},
-		{Label: "Memory: " + m.memorySwitchLine(false), Detail: "enter switches it · off: Kyro neither finds nor saves memory", Value: memRow{act: "memory"}},
-		{Label: "Automatic saving: " + m.memorySwitchLine(true), Detail: "enter switches it · machines recorded, a reminder to save", Value: memRow{act: "auto"}},
+		{Label: "Memory: " + m.memorySwitchLine(false), Detail: switchMemory, Value: memRow{act: "memory"}},
+		{Label: "Automatic saving: " + m.memorySwitchLine(true), Detail: switchAuto, Value: memRow{act: "auto"}},
 	}
 	groups := map[int]string{}
 	add := func(group string, scope memstore.Scope, notes []memstore.Note) {
@@ -159,6 +163,16 @@ func memHostLine(h memstore.Host) string {
 // saved to the user's settings; this session follows at once.
 func (m *model) memorySwitch(auto bool) tea.Cmd {
 	s := m.o.Settings
+	if m.o.NoMemory {
+		// Off for this session whatever the setting: switching the setting
+		// here would change only the sessions after it, unseen.
+		cmd, what := "kyro memory on|off", "Memory"
+		if auto {
+			cmd, what = "kyro memory auto on|off", "Automatic saving"
+		}
+		on := map[bool]bool{false: s.MemoryOn(), true: s.MemoryAutoOn()}[auto]
+		return m.say("This session was started with --no-memory, so memory stays off until it ends; nothing changed. "+what+" is "+onOff(on)+" for your other sessions ("+cmd+" in a terminal changes that).", "info")
+	}
 	var line string
 	if auto {
 		on := !s.MemoryAutoOn()
@@ -168,9 +182,6 @@ func (m *model) memorySwitch(auto bool) tea.Cmd {
 		on := !s.MemoryOn()
 		s.Memory = map[bool]string{true: "", false: "off"}[on]
 		line = "Memory is " + onOff(on) + ": " + map[bool]string{true: "Kyro finds and saves memory.", false: "Kyro neither finds nor saves memory; the notes stay."}[on]
-		if m.o.NoMemory {
-			line += " This session keeps it off (--no-memory)."
-		}
 	}
 	if err := s.Save(); err != nil {
 		return m.say("Could not save: "+err.Error(), "error")
@@ -320,37 +331,81 @@ func (m *model) kyroMDFor(n memstore.Note) (path, words string) {
 	return filepath.Join(m.o.Root, "KYRO.md"), "this project's KYRO.md"
 }
 
-// memoryToKyroMD moves a note that says how to work into KYRO.md, after
-// asking: KYRO.md is read in every conversation, memory is not.
+// memoryToKyroMD moves a note that says how to work into the instructions
+// Kyro reads in every conversation (memory is read only when a message
+// names it), after asking with the whole note shown and who saved it: a
+// note the model saved may come from what it read. A project's note goes to
+// the instructions file the project uses: its KYRO.md, or, in a project
+// whose instructions are its CLAUDE.md, CLAUDE.md itself or a new KYRO.md
+// that starts with CLAUDE.md's text (a KYRO.md alone would take CLAUDE.md's
+// place). In a folder that is not trusted no project file is read, so the
+// note stays.
 func (m *model) memoryToKyroMD(n memstore.Note) tea.Cmd {
 	path, words := m.kyroMDFor(n)
-	m.pick = &picker{title: "Move this to " + words + "? " + truncate(drawableLine(n.Text), max(m.width-40, 30)), items: []pickItem{
-		{Label: "Move it", Detail: "added as a line of " + tildify(path) + "; the memory note goes", Value: true},
-		{Label: "Keep it in memory", Value: false},
-	}, onPick: func(it pickItem) tea.Cmd {
-		if !it.Value.(bool) {
-			return m.cmdMemory()
-		}
-		if err := appendInstruction(path, n.Text); err != nil {
-			return m.say("Cannot write "+tildify(path)+": "+err.Error(), "error")
-		}
+	line := strings.Join(strings.Fields(n.Text), " ")
+	project := n.Scope != memstore.User && m.o.Root != ""
+	if project && m.o.Untrusted {
+		return tea.Sequence(m.say("This folder is not trusted, so Kyro reads none of its instruction files: the note stays in memory. Trust the folder first to move it to the project's KYRO.md.", "warn"), m.cmdMemory())
+	}
+	who := map[string]string{"user": "You saved it", "model": "The model saved it, maybe from something it read"}[n.Source]
+	if who == "" {
+		who = "Saved before Kyro kept who saved it"
+	}
+	moved := func(to, words, more string) tea.Cmd {
 		if _, err := m.o.Memory.Forget(n.Scope, m.o.MemProject, n.ID); err != nil {
-			return m.say("Added to "+tildify(path)+", but the note stays: "+memErr(err), "warn")
+			return m.say("Added to "+tildify(to)+", but the note stays: "+memErr(err), "warn")
 		}
-		return m.memoryChanged("Moved to " + words + ": " + truncate(n.Text, 80) + " New conversations read it; this one is told now.")
-	}}
-	return nil
+		m.o.NotesName = m.notesInUse()
+		return m.memoryChanged("Moved to " + words + ": " + truncate(line, 80) + " New conversations read it; this one is told now." + more)
+	}
+	items := []pickItem{{Label: "Move it", Detail: "added as this line of " + tildify(path) + "; the memory note goes", Value: "kyro"}}
+	claude := filepath.Join(m.o.Root, "CLAUDE.md")
+	if project && m.claudeInUse() {
+		words = "this project's instructions"
+		items = []pickItem{
+			{Label: "Add it to CLAUDE.md", Detail: "the instructions Kyro reads for this project now (Claude Code reads them too); the memory note goes", Value: "claude"},
+			{Label: "Move it to a new KYRO.md", Detail: "a KYRO.md takes CLAUDE.md's place for Kyro: CLAUDE.md's text is copied into it first, so it all still holds; CLAUDE.md stays as it is", Value: "fromclaude"},
+		}
+	}
+	items = append(items, pickItem{Label: "Keep it in memory", Value: "keep"})
+	m.pick = &picker{title: "Move this to " + words + "? " + who + "; it is shown in full above. Instructions are read in every conversation.", items: items,
+		onPick: func(it pickItem) tea.Cmd {
+			switch it.Value.(string) {
+			case "kyro":
+				if err := appendInstruction(path, line); err != nil {
+					return m.say("Cannot write "+tildify(path)+": "+err.Error(), "error")
+				}
+				_, w := m.kyroMDFor(n)
+				return moved(path, w, "")
+			case "claude":
+				if err := appendInstruction(claude, line); err != nil {
+					return m.say("Cannot write "+tildify(claude)+": "+err.Error(), "error")
+				}
+				return moved(claude, "this project's CLAUDE.md", "")
+			case "fromclaude":
+				if err := kyroMDFromClaude(path, claude, line); err != nil {
+					return m.say("Cannot write "+tildify(path)+": "+err.Error(), "error")
+				}
+				return moved(path, "this project's new KYRO.md", " It starts with CLAUDE.md's text, which Kyro now reads from there; CLAUDE.md is left as it is.")
+			}
+			return m.cmdMemory()
+		}}
+	return m.emit(func(w int) string {
+		return leftBar(sAccent.Bold(true).Render("MEMORY NOTE TO MOVE")+"\n"+wrap(drawable(line), max(w-4, 30)), cAccent)
+	})
 }
 
-// appendInstruction adds a line to an instructions file, made if needed.
+// appendInstruction adds a line to an instructions file, made if needed,
+// with the file's own line ending.
 func appendInstruction(path, text string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	b, _ := os.ReadFile(path)
-	line := "- " + strings.Join(strings.Fields(text), " ") + "\n"
+	nl := lineEnd(b)
+	line := "- " + strings.Join(strings.Fields(text), " ") + nl
 	if len(b) > 0 && b[len(b)-1] != '\n' {
-		line = "\n" + line
+		line = nl + line
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -361,6 +416,41 @@ func appendInstruction(path, text string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// lineEnd is a file's line ending: CRLF when it has one, else LF.
+func lineEnd(b []byte) string {
+	if strings.Contains(string(b), "\r\n") {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// kyroMDFromClaude makes the project's KYRO.md start with what its
+// CLAUDE.md says (after anything KYRO.md held, its hint), then adds the
+// line: Kyro reads KYRO.md in CLAUDE.md's place from then on.
+func kyroMDFromClaude(kyro, claude, text string) error {
+	c, err := os.ReadFile(claude)
+	if err != nil {
+		return err
+	}
+	k, _ := os.ReadFile(kyro)
+	nl := lineEnd(append(append([]byte{}, k...), c...))
+	out := string(k)
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += nl
+	}
+	if out != "" {
+		out += nl
+	}
+	out += string(c)
+	if !strings.HasSuffix(out, "\n") {
+		out += nl
+	}
+	if err := os.WriteFile(kyro, []byte(out), 0o644); err != nil {
+		return err
+	}
+	return appendInstruction(kyro, text)
 }
 
 // machineActions asks what to do with a machine Kyro worked on.
