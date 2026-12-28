@@ -112,6 +112,15 @@ func TestCompactionInsideOneLongRequest(t *testing.T) {
 			t.Fatalf("message %d: a tool result lost its call", i)
 		}
 	}
+	// The summary took the place of the message that said today's date:
+	// the next step is told it again, on its last message, not in one of
+	// its own (a user message there would read as a new request).
+	if n := strings.Count(all, "[Kyro] Today is "); n != 1 {
+		t.Fatalf("today's date told %d times after the summary", n)
+	}
+	if m := after[len(after)-1]; m.Role == "user" && strings.HasPrefix(fmt.Sprint(m.Content), "[Kyro] Today is") {
+		t.Fatalf("the date in a message of its own: %q", m.Content)
+	}
 	if got := fmt.Sprint(seen[len(seen)-1][len(seen[len(seen)-1])-1].Content); !strings.Contains(got, "MARKER-c") && !strings.Contains(got, "c-row") {
 		t.Fatalf("the work must carry on after compacting; last request ended with %q", got)
 	}

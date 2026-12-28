@@ -332,8 +332,13 @@ func (a *Agent) compact(ctx context.Context, focus, trigger string) error {
 	a.msgs = newMsgs
 	shiftTurns(a.turns, cut)
 	a.lastPrompt = 0
+	// None of it was sent in this form: a note (today's date, told again
+	// since the summary replaced the message that said it) goes on its last
+	// message, not in a message of its own.
+	a.sentLen = 0
 	a.freshSystemLocked() // the server reads everything afresh anyway
-	a.nestedSeen = nil    // a folder's instructions may be in the summarised part
+	a.startAgainLocked("compact")
+	a.nestedSeen = nil // a folder's instructions may be in the summarised part
 	a.mu.Unlock()
 	a.forgetSubagentsNote()
 	if a.sub == "" { // a subagent's conversation is not the session's
@@ -407,6 +412,10 @@ func (a *Agent) requestBefore(msgs []provider.Message, cut int) string {
 	}
 	if s, ok := msgs[0].Content.(string); ok && strings.HasPrefix(s, summaryHead) {
 		if _, req, found := strings.Cut(s, requestHead); found {
+			// A note Kyro added to the summary since (today's date) is
+			// not part of the request, which holds none of its own
+			// (requestText).
+			req = session.StripNotes(req)
 			// Kyro's own blocks follow the request, in the reverse of this
 			// order: each is cut from the end.
 			for _, tail := range []string{"[The goal now]", "[The workflow now]", "[The task list now]", readHead, changedHead} {

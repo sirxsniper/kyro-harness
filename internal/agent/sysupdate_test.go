@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -56,6 +57,35 @@ func TestSkillsChangeNoteIsShort(t *testing.T) {
 	}
 	if systemChanges(cur, cur) != "" {
 		t.Fatal("nothing changed")
+	}
+}
+
+// An instruction file with a # Skills heading of its own (or another of
+// Kyro's headings) is no list of skills: nothing changed says nothing, a
+// skill turned off is said alone, and an edit of the file's own # Skills
+// part is told as an instruction.
+func TestSkillsNoteBesideAnInstructionsSkillsPart(t *testing.T) {
+	root := t.TempDir()
+	notes := "# Skills\nWrite skills in British English.\n\n# Memory\nKeep notes short.\n\n# Python\nUse uv."
+	sys := func(notes string, skills ...ext.Skill) string {
+		return SystemPrompt(root, "/bin/bash", "KYRO.md", notes, "# Skills\nThe user's own rule for skills.", "") + ext.SkillsPrompt(skills)
+	}
+	alpha, python := ext.Skill{Name: "alpha", Description: "Does A."}, ext.Skill{Name: "python", Description: "Python work."}
+	cur := sys(notes, alpha, python)
+	if got := systemChangesWith(cur, cur, map[string]bool{"alpha": true, "python": true}); got != "" {
+		t.Fatalf("nothing changed: %q", got)
+	}
+	if got := systemChangesWith(cur, sys(notes, python), map[string]bool{"alpha": true, "python": true}); got != "[Kyro] Skills changed: now off: alpha. They are in your list from the next conversation; load any by name now." {
+		t.Fatalf("a skill off, said alone: %q", got)
+	}
+	edited := strings.Replace(notes, "British English", "plain English", 1)
+	got := systemChangesWith(cur, sys(edited, alpha, python), map[string]bool{"alpha": true, "python": true})
+	if !strings.Contains(got, "Your instructions changed") || !strings.Contains(got, "Write skills in plain English.") || strings.Contains(got, "Skills changed") {
+		t.Fatalf("the file's own # Skills part edited: %q", got)
+	}
+	// With no skills listed, the file's # Skills part is only an instruction.
+	if got := systemChangesWith(sys(notes), sys(notes), nil); got != "" {
+		t.Fatalf("no list, nothing changed: %q", got)
 	}
 }
 
@@ -150,15 +180,26 @@ func TestDateNoteFirstTurn(t *testing.T) {
 			t.Fatalf("request %d's system prompt changed: %q", i, req[0].Content)
 		}
 	}
-	// A compaction goes on in the same conversation: not told again.
+	// A compaction's summary takes the place of the first message, which
+	// said the date: the next step is told it again, the prompt unchanged.
 	if err := a.Compact(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Run(context.Background(), "four"); err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(last(seen[len(seen)-1]).Content); strings.Contains(got, "Today") {
+	after := seen[len(seen)-1]
+	if got := fmt.Sprint(last(after).Content); !strings.Contains(got, "four") || !strings.Contains(got, "[Kyro] Today is Tuesday 29 December 2026.") {
 		t.Fatalf("after a compaction: %q", got)
+	}
+	if after[0].Content != "test system" {
+		t.Fatalf("after a compaction, the system prompt: %q", after[0].Content)
+	}
+	if err := a.Run(context.Background(), "four and a half"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(last(seen[len(seen)-1]).Content); strings.Contains(got, "Today") {
+		t.Fatalf("told once after a compaction: %q", got)
 	}
 	// A new conversation is told it again.
 	a.Reset()

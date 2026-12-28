@@ -224,12 +224,22 @@ func TestPromptStartStableAcrossChats(t *testing.T) {
 	p.memOn = true
 	clock.set(time.Date(2026, 12, 29, 0, 10, 0, 0, time.Local))
 	a.Reset() // /new
-	c2 := chat(a, "write fizzbuzz.py", hookTime())
+	// The hooks ran once in this process: chat 2 gets their words again,
+	// and is a start again for them (Claude Code's SessionStart at /clear),
+	// whose new run may print the time anew.
+	if why := a.takeHookStartAgain(); why != "clear" {
+		t.Fatalf("a new conversation is a start again for the imported hooks: %q", why)
+	}
+	c2 := chat(a, "write fizzbuzz.py", "")
 	if c2.hash() != c1.hash() {
 		t.Fatalf("chat 2's start differs from chat 1's:\n%s\n%s", c1.system, c2.system)
 	}
-	if !strings.Contains(c2.last, "it is 2026-12-29T00:10") || !strings.Contains(c2.last, "Today is Tuesday 29 December 2026.") {
+	if !strings.Contains(c2.last, "it is 2026-12-28T23:55") || !strings.Contains(c2.last, "Today is Tuesday 29 December 2026.") {
 		t.Fatalf("chat 2's first message: %q", c2.last)
+	}
+	a.Reset()
+	if c := chat(a, "write fizzbuzz.py", hookTime()); c.hash() != c1.hash() || !strings.Contains(c.last, "it is 2026-12-29T00:10") || strings.Contains(c.last, "23:55") {
+		t.Fatalf("the hooks' new words take the kept ones' place: %q", c.last)
 	}
 
 	// A new process (or Kyro Desktop's new core) on the same project.
@@ -360,6 +370,34 @@ func TestImportedStartNoteOnFirstMessage(t *testing.T) {
 	if left != "" {
 		t.Fatal("taken once")
 	}
+	// A conversation that starts again gets them again on its next
+	// message, once: a new one, one reopened, a compaction's summary in
+	// place of the message that held them.
+	for i, start := range []func(){
+		func() { a.Reset() },
+		func() { a.LoadMessages(a.Messages()) },
+		func() {
+			if err := a.Compact(context.Background(), ""); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		start()
+		for j, m := range []string{"again", "and again"} {
+			if err := a.Run(context.Background(), m); err != nil {
+				t.Fatal(err)
+			}
+			got := starts()
+			if said := strings.Contains(got[len(got)-1].last, "hooks ready."); said != (j == 0) || strings.Contains(got[len(got)-1].system, "hooks ready") {
+				t.Fatalf("start %d, message %d: %q", i, j, got[len(got)-1].last)
+			}
+		}
+	}
+	// Before the hooks' first run nothing is to be run again; a subagent's
+	// conversation gets none of it.
+	if why := a.takeHookStartAgain(); why != "" {
+		t.Fatalf("the hooks never ran here: %q", why)
+	}
 }
 
 // Names from the tools imported skills were written for (Claude Code's,
@@ -421,6 +459,44 @@ func TestUserSaid(t *testing.T) {
 	}
 	if a.env.UserSaid == nil || !a.env.UserSaid("anthropics/skills") || a.env.Bypass == nil || !a.env.Bypass() {
 		t.Fatal("the tools get them")
+	}
+
+	// Only where a name starts, never inside another address or path; a
+	// bare word is never a source the user gave.
+	b, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
+	for _, m := range []string{
+		"move it from https://gitlab.com/acme/tools please",
+		"make the pdf export work, the docs folder explains it",
+		"or: git clone git@github.com:acme/agent-kit.git",
+		`and npm:@scope/helper, frontend-design@claude-plugins-official, the kit in C:\Users\me\kits\pdf-kit and ./skills/lint`,
+	} {
+		if err := b.Run(context.Background(), m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for src, want := range map[string]bool{
+		"https://github.com/acme/tools":     false,
+		"acme/tools":                        false,
+		"https://gitlab.com/acme/tools":     true,
+		"pdf":                               false,
+		"docs":                              false,
+		"lint":                              false,
+		"https://github.com/acme/agent-kit": true,
+		"acme/agent-kit":                    true,
+		"npm:@scope/helper":                 true,
+		"scope/helper":                      false,
+		"frontend-design@claude-plugins-official": true,
+		"C:/Users/me/kits/pdf-kit":                true,
+		`c:\users\me\kits\pdf-kit\`:               true,
+		"kits/pdf-kit":                            false,
+		"me/kits":                                 false,
+		"./skills/lint":                           true,
+		"skills/lint":                             true,
+		"https://github.com/skills/lint":          false,
+	} {
+		if got := b.userSaid(src); got != want {
+			t.Errorf("userSaid(%q) = %v, want %v", src, got, want)
+		}
 	}
 }
 

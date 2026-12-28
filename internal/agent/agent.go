@@ -457,8 +457,18 @@ type Agent struct {
 	now func() time.Time
 	// hookStartNote is what imported plugins' session_start hooks printed:
 	// it goes on the conversation's first user message, never into the
-	// system prompt, and is taken once (guarded by mu).
-	hookStartNote string
+	// system prompt, and is taken once (guarded by mu). hookStartKept is
+	// what was taken last, given again to each conversation that starts
+	// again (startAgainLocked), and hookStartAgain why one started again
+	// since the hooks last ran: "clear" (a new conversation), "resume" (one
+	// reopened) or "compact" (a compaction's summary); "" for none. The
+	// session_start hooks run once a process (prepareExtensions); to run
+	// imported ones again, as Claude Code runs SessionStart at each of
+	// those, prepareExtensions takes it (takeHookStartAgain) and sets
+	// hookStartNote to what they print now, in place of the kept words.
+	hookStartNote  string
+	hookStartKept  string
+	hookStartAgain string
 	// skillsPrint is the skills' fingerprint last looked at, and
 	// skillsKnown every skill's name (in lower case) when the system prompt
 	// was last set, to tell a new skill from one turned on (guarded by mu).
@@ -972,8 +982,8 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 	a.redo = nil // undos of the conversation left are not this one's
 	a.files = files
 	a.nestedSeen = nil
-	a.freshSystemLocked()
-	a.sysDate = "" // told at the reopened conversation's next step (unless its kept prompt says it)
+	a.freshSystemLocked() // today's date is told at its next step, unless its kept prompt says it
+	a.startAgainLocked("resume")
 	a.sysLogged, a.mcpLogged, a.mcpKept = "", "", nil
 	if ok && a.sub == "" && signedIn(m) {
 		a.keepSystemLocked(sent)
@@ -1284,20 +1294,57 @@ func (a *Agent) Resume() Resumed {
 }
 
 // takeHookStartNote returns what imported plugins' session_start hooks
-// printed, once: it goes on the conversation's first message.
+// printed, once: it goes on the conversation's first message, and is kept
+// for the next conversation that starts (startAgainLocked).
 func (a *Agent) takeHookStartNote() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	n := strings.TrimSpace(a.hookStartNote)
 	a.hookStartNote = ""
+	if n != "" {
+		a.hookStartKept = n
+	}
 	return n
+}
+
+// startAgainLocked has what imported plugins' session_start hooks printed
+// reach a conversation that starts again (why: "clear", "resume" or
+// "compact"): a new one, one reopened, a compaction's summary in place of
+// the message that held it. Their words last taken go on its next user
+// message, unless the hooks are run again first (takeHookStartAgain). A
+// subagent's conversation gets none. Call with a.mu held.
+func (a *Agent) startAgainLocked(why string) {
+	if a.sub != "" {
+		return
+	}
+	if a.sessionStarted { // before the hooks' first run, that run is the start
+		a.hookStartAgain = why
+	}
+	if a.hookStartNote == "" {
+		a.hookStartNote = a.hookStartKept
+	}
+}
+
+// takeHookStartAgain returns why the conversation started again since the
+// session_start hooks last ran ("clear", "resume", "compact"; "" for
+// none), once: the imported hooks may run again with it as Claude Code's
+// source, and what they print then replaces the kept words in
+// hookStartNote.
+func (a *Agent) takeHookStartAgain() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	why := a.hookStartAgain
+	a.hookStartAgain = ""
+	return why
 }
 
 // userSaid reports whether the user's own words in this conversation (what
 // they sent, a pasted install command included) hold source: in any case,
 // a trailing / or .git aside, owner/repo for its GitHub address and the
-// other way round. A link the model found itself (a web search, a page, a
-// file) is not one, so installing it asks the user first.
+// other way round, each where a name starts (never inside another address
+// or path). A link the model found itself (a web search, a page, a file)
+// is not one, so installing it asks the user first; nor is a source of one
+// bare word (pdf, docs), which the user may have written for anything else.
 func (a *Agent) userSaid(source string) bool {
 	forms := saidForms(source)
 	if len(forms) == 0 {
@@ -1314,12 +1361,12 @@ func (a *Agent) userSaid(source string) bool {
 		t = saidText(t)
 		for _, f := range forms {
 			for i := 0; ; {
-				j := strings.Index(t[i:], f)
+				j := strings.Index(t[i:], f.text)
 				if j < 0 {
 					break
 				}
 				j += i
-				if (j == 0 || !saidWordByte(t[j-1])) && saidEnd(t[j+len(f):]) {
+				if saidStart(t, j, f.short) && saidEnd(t[j+len(f.text):]) {
 					return true
 				}
 				i = j + 1
@@ -1329,29 +1376,76 @@ func (a *Agent) userSaid(source string) bool {
 	return false
 }
 
-// saidText is the user's words as userSaid compares them: lower case, with
-// no scheme or www. in front of an address.
+// saidText is the user's words as userSaid compares them: lower case, /
+// for \, with no scheme or www. in front of an address.
 func saidText(s string) string {
 	s = strings.ToLower(s)
-	return strings.NewReplacer("https://", "", "http://", "", "www.", "").Replace(s)
+	return strings.NewReplacer(`\`, "/", "https://", "", "http://", "", "www.", "").Replace(s)
 }
 
-// saidForms are the ways the user may have written source.
-func saidForms(source string) []string {
+// saidForm is one way the user may have written a source; short is
+// owner/repo (or a folder named so), which must not follow : @ or ~ either.
+type saidForm struct {
+	text  string
+	short bool
+}
+
+// reOwnerRepo is owner/repo, as GitHub's short form and pi's write it.
+var reOwnerRepo = regexp.MustCompile(`^[a-z0-9_-][a-z0-9_.-]*/[a-z0-9_.-]+$`)
+
+// saidForms are the ways the user may have written source: as it is,
+// owner/repo and the GitHub addresses that hold it (github.com/o/r,
+// github:o/r, git@github.com:o/r), and a folder with or without ./ in
+// front. None for a bare word (no / : @ or .).
+func saidForms(source string) []saidForm {
 	s := saidText(strings.TrimSpace(source))
 	s = strings.TrimRight(s, "/")
 	s = strings.TrimSuffix(s, ".git")
 	s = strings.TrimRight(s, "/")
-	if s == "" {
+	if !strings.ContainsAny(s, "/:@.") {
 		return nil
 	}
-	forms := []string{s}
-	if r, ok := strings.CutPrefix(s, "github.com/"); ok && r != "" {
-		forms = append(forms, r) // owner/repo
-	} else if strings.Count(s, "/") >= 1 && !strings.ContainsAny(s, ":\\ ") && !strings.HasPrefix(s, ".") && !strings.HasPrefix(s, "/") {
-		forms = append(forms, "github.com/"+s)
+	var forms []saidForm
+	seen := map[string]bool{}
+	add := func(text string, short bool) {
+		if text != "" && !seen[text] {
+			seen[text] = true
+			forms = append(forms, saidForm{text, short})
+		}
+	}
+	add(s, reOwnerRepo.MatchString(s))
+	repo, ok := strings.CutPrefix(s, "github.com/")
+	if !ok && reOwnerRepo.MatchString(s) {
+		repo, ok = s, true
+	}
+	if ok && repo != "" {
+		add(repo, true)
+		add("github.com/"+repo, false)
+		add("github:"+repo, false)
+		add("github.com:"+repo, false)
+	}
+	if rest, dot := strings.CutPrefix(s, "./"); dot {
+		add(rest, true)
+	} else if reOwnerRepo.MatchString(s) {
+		add("./"+s, false)
 	}
 	return forms
+}
+
+// saidStart reports whether a match at j in t starts a name there: at the
+// start, or after a character no name goes on (a space, a quote), never
+// after / (it is then part of another address or path), and owner/repo
+// (short) not after : @ or ~ either (another host's git address, an npm
+// scope, a home folder).
+func saidStart(t string, j int, short bool) bool {
+	if j == 0 {
+		return true
+	}
+	c := t[j-1]
+	if saidWordByte(c) || c == '/' {
+		return false
+	}
+	return !short || !strings.ContainsRune(":@~", rune(c))
 }
 
 // saidEnd reports whether rest, what follows a match, ends the name there:
@@ -1394,8 +1488,8 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.redo = nil // undos of the conversation left are not this one's
 	a.files = review.History{}
 	a.sentLen = 0
-	a.freshSystemLocked()
-	a.sysDate = "" // the new conversation is told today's date at its first step
+	a.freshSystemLocked() // the new conversation is told today's date at its first step
+	a.startAgainLocked("clear")
 	a.mcpKept = nil
 	a.nestedSeen = nil
 	ls := a.lastStats

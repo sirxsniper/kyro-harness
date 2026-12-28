@@ -61,8 +61,56 @@ func (a *Agent) clock() time.Time {
 	return time.Now()
 }
 
-// skillsHead is the heading of the system prompt's list of skills.
-const skillsHead = "# Skills"
+// skillsHead is the heading of the system prompt's list of skills, and
+// endHead the heading of the part of Kyro's own text it follows.
+const (
+	skillsHead = "# Skills"
+	endHead    = "# The end of your turn"
+)
+
+// skillsAt is the index in secs of the system prompt's list of skills (-1:
+// none). An instruction file (KYRO.md, ~/.kyro/KYRO.md) may have a
+// # Skills heading of its own, before Kyro's own text ends: the list is
+// the # Skills part right after # The end of your turn, or, in a prompt
+// without that part, the last # Skills part.
+func skillsAt(secs []section) int {
+	at, end := -1, false
+	for i, s := range secs {
+		switch {
+		case s.head == endHead:
+			end = true
+			if i+1 < len(secs) && secs[i+1].head == skillsHead {
+				return i + 1
+			}
+		case s.head == skillsHead && !end:
+			at = i
+		}
+	}
+	if end {
+		return -1
+	}
+	return at
+}
+
+// keyed are a system prompt's parts, each keyed by its heading and how many
+// parts before it have the same one (an instruction file may repeat a
+// heading of Kyro's own), the list of skills by a key of its own; and that
+// list's index (-1: none).
+func keyed(s string) ([]section, []string, int) {
+	secs := sections(s)
+	at := skillsAt(secs)
+	keys := make([]string, len(secs))
+	n := map[string]int{}
+	for i, sc := range secs {
+		if i == at {
+			keys[i] = "\x00skills"
+			continue
+		}
+		n[sc.head]++
+		keys[i] = fmt.Sprintf("%s\x00%d", sc.head, n[sc.head])
+	}
+	return secs, keys, at
+}
 
 // systemChanges says how next differs from cur, section by section, for a
 // note to the model; "" when nothing it follows changed (a new date alone
@@ -75,36 +123,42 @@ func systemChanges(cur, next string) string { return systemChangesWith(cur, next
 // skills is not repeated: a short note names what changed in it.
 func systemChangesWith(cur, next string, known map[string]bool) string {
 	norm := func(s string) string { return reDate.ReplaceAllString(s, "date") }
+	curSecs, curKeys, curAt := keyed(cur)
 	old := map[string]string{}
 	oldSkills := ""
-	for _, s := range sections(cur) {
-		old[s.head] = norm(s.text)
-		if s.head == skillsHead {
+	for i, s := range curSecs {
+		old[curKeys[i]] = norm(s.text)
+		if i == curAt {
 			oldSkills = s.text
 		}
 	}
 	var changed []string
 	skills := ""
 	seen := map[string]bool{}
-	for _, s := range sections(next) {
-		seen[s.head] = true
-		if o, ok := old[s.head]; ok && o == norm(s.text) {
+	nextSecs, nextKeys, nextAt := keyed(next)
+	for i, s := range nextSecs {
+		seen[nextKeys[i]] = true
+		if o, ok := old[nextKeys[i]]; ok && o == norm(s.text) {
 			continue
 		}
-		if s.head == skillsHead {
+		if i == nextAt {
 			skills = skillsChanged(oldSkills, s.text, known)
 			continue
 		}
 		changed = append(changed, s.text)
 	}
 	var gone []string
-	for _, s := range sections(cur) {
-		if !seen[s.head] && s.head != "" {
-			if s.head == skillsHead {
+	goneSaid := map[string]bool{}
+	for i, s := range curSecs {
+		if !seen[curKeys[i]] && s.head != "" {
+			if i == curAt {
 				skills = skillsChanged(s.text, "", known)
 				continue
 			}
-			gone = append(gone, strings.TrimPrefix(s.head, "# "))
+			if h := strings.TrimPrefix(s.head, "# "); !goneSaid[h] {
+				goneSaid[h] = true
+				gone = append(gone, h)
+			}
 		}
 	}
 	var b strings.Builder
@@ -314,9 +368,12 @@ func (a *Agent) freshSystemLocked() {
 	// starts again without it, as today's prompts are.
 	a.cfg.System = reEnvDate.ReplaceAllString(a.cfg.System, ",")
 	a.pendingSys, a.sysSeen, a.sysNote = "", "", ""
-	// The prompt holds no date. A new or reopened conversation is told
-	// today's at its first step (Reset and LoadMessages clear sysDate); a
-	// compaction goes on in the same conversation, which was told it.
+	// The prompt holds no date: the conversation that starts again is told
+	// today's at its next step. A new one never was; a compaction's summary
+	// takes the place of the first message, which said it; a reopened
+	// conversation's is told it again unless its kept prompt says it
+	// (keepSystemLocked, after this).
+	a.sysDate = ""
 	a.sysKept = false
 	// What memory told the conversation left is told again when it comes up.
 	a.memoryForget()
