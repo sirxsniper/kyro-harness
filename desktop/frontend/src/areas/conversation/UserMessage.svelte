@@ -2,9 +2,12 @@
   // Your message (design spec 7): a bubble on the right, inline `code`,
   // kept-out secrets and paste tokens as chips, a long message folded (8
   // lines, "… N more lines", the last 2), its attachments and notes under
-  // it, and on hover Rewind to here, Fork from here and Copy. A message the
+  // it, and on hover Rewind to here, Fork from here and Copy: the rewind
+  // and fork dialogs start on this message (a rewind goes straight to what
+  // goes back), as the sessions view's own buttons do. A message the
   // engine took out of the conversation (a refused reply) is drawn dimmed.
   import { Button, Icon } from "../../lib/ui";
+  import { Toasts } from "../panel/lib/host.svelte";
   import type { BlobRef, Item } from "../../lib/contract";
   import { getApp } from "../shell/app.svelte";
   import { messageParts as parts, pasteTokens, withoutAttached, type MessagePart } from "./text";
@@ -43,6 +46,9 @@
   }
 
   const s = $derived(app.sessions.get(session));
+  // Rewind to here or Fork from here, open
+  let asking = $state<"rewind" | "fork" | undefined>();
+  const toasts = new Toasts();
   // a message that runs a command starts with it as a code chip ("/plan
   // dark mode for the settings page", Plan board), when it is one of the
   // session's commands
@@ -110,11 +116,17 @@
     <!-- in the gap under the message, shown on hover or focus: never over the reply below -->
     <div class="acts">
       {#if !takenOut && !side}
-        <Button variant="ghost" size="sm" icon="rewind" iconSize={12} onclick={() => app.run("rewind", "", s)}>Rewind to here</Button>
-        <Button variant="ghost" size="sm" icon="fork" iconSize={12} onclick={() => app.run("fork", "", s)}>Fork from here</Button>
+        <Button variant="ghost" size="sm" icon="rewind" iconSize={12} onclick={() => (asking = "rewind")}>Rewind to here</Button>
+        <Button variant="ghost" size="sm" icon="fork" iconSize={12} onclick={() => (asking = "fork")}>Fork from here</Button>
       {/if}
       <Button variant="ghost" size="sm" icon="copy" iconSize={12} onclick={() => app.copy(text)}>Copy</Button>
     </div>
+  {/if}
+  {#if asking && s}
+    <!-- the sessions view's own dialog, loaded when first asked for -->
+    {#await import("../panel/sessions/RewindDialog.svelte") then m}
+      <m.default session={s} kind={asking} message={f.text ?? text} {toasts} onclose={() => (asking = undefined)} />
+    {/await}
   {/if}
 </div>
 
