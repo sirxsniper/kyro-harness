@@ -17,7 +17,7 @@ import { look } from "../../lib/ui/theme.svelte";
 import { applyOwnTheme, ownID } from "../../lib/ui/owntheme";
 import { folderName } from "../../lib/ui/format";
 import { tidy } from "../../lib/ui/memory";
-import { crashWords, sessionName } from "./session";
+import { crashWords, sameFolder, sessionName } from "./session";
 
 export type View = "conversation" | "work" | "changes" | "sessions" | "pictures" | "settings";
 export type PopoverName = "" | "options" | "attach" | "context" | "history" | "model" | "machine";
@@ -455,14 +455,30 @@ export class App {
     return this.active?.info.folder || this.active?.hello?.root || this.projects[0]?.folder || "";
   }
 
-  /** Opens a folder (asks for one without it) in a new session. */
-  async openFolder(folder?: string): Promise<void> {
+  /** The session Kyro's settings are read and changed through: the one on
+   * screen while it runs, else another that runs, of the same project
+   * first (Settings needs a running core; an ended row on screen is none). */
+  get settingsSession(): Session | undefined {
+    const runs = (s: Session) => s.info.state !== "ended" && !s.bye;
+    const a = this.active;
+    if (a && runs(a)) return a;
+    const live = this.sessions.list.filter(runs);
+    const f = a?.info.folder || a?.hello?.root;
+    return live.find((s) => sameFolder(s.info.folder || s.hello?.root, f)) ?? live[0] ?? a;
+  }
+
+  /** Opens a folder (asks for one without it) in a new session; with stay
+   * the view stays as it is (Settings), the new session the one on screen. */
+  async openFolder(folder?: string, o: { stay?: boolean } = {}): Promise<void> {
     try {
       const f = folder || (await this.backend.pickFolder({ title: "Open a folder" }));
       if (!f) return;
       const info = await this.backend.openSession({ folder: f });
       this.adopt(info);
-      this.show(info.id);
+      if (o.stay) {
+        this.sessions.activeId = info.id;
+        this.lookAt();
+      } else this.show(info.id);
       void this.loadProjects();
     } catch (e) {
       this.toast({ level: "error", title: "The folder did not open", body: e instanceof Error ? e.message : String(e) });

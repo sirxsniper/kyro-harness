@@ -93,7 +93,7 @@
         {#if app.info}
           {#await settings() then m}
             {#if view === "settings"}
-              <m.SettingsWindow backend={app.backend} app={app.info} prefs={app.prefs} session={s} section={app.ui.nav.arg} onclose={() => app.back()} />
+              <m.SettingsWindow backend={app.backend} app={app.info} prefs={app.prefs} session={app.settingsSession} section={app.ui.nav.arg} onclose={() => app.back()} />
             {:else}
               <m.FirstRun
                 backend={app.backend}

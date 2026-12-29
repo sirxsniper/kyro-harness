@@ -7,8 +7,9 @@
 // new session in the project, a message and its reply.
 
 import { test, expect, type App } from "../lib/fixtures.ts";
-import type { Script } from "../lib/fake.ts";
+import { FakeModel, type Script } from "../lib/fake.ts";
 import { until } from "../lib/env.ts";
+import { drive, openSettings } from "./settings-lib.ts";
 import { card, pick } from "./session-lib.ts";
 
 const script: Script = {
@@ -172,4 +173,70 @@ test("a session ended while idle opens again with its conversation on its row's 
   const now = await rows(app);
   expect(now.filter((r) => r.endsWith(" · ended")), now.join(" | ")).toEqual([]);
   await app.screenshot("close-05-empty-reopened");
+});
+
+/** Ends a session's core as a crash does (the window did not ask), and waits for its end. */
+async function crash(app: App, id: string): Promise<void> {
+  const pid = (await app.sessions()).find((s) => s.id === id)?.pid;
+  expect(pid, `${id} runs`).toBeTruthy();
+  process.kill(pid!);
+  await app.waitForEvent("kd:session", (d) => d.what === "ended" && d.session === id);
+}
+
+test("Settings adds a server while the session on screen has ended, and a new session in the project uses it", async ({ launch }) => {
+  test.setTimeout(240_000);
+  const second = await FakeModel.start({ models: [{ id: "second-model", context: 32768, loaded: true }], default: { reply: [{ text: "Second server says: {{user}}" }] } });
+  try {
+    const app = await launch({ script });
+    const page = app.page;
+    page.setDefaultTimeout(15_000);
+    const first = await app.waitReady();
+    await app.sendMessage("hello one");
+    await app.waitForText("Fake reply to: hello one");
+    const other = await newSessionHere(app);
+
+    // The first one's core ends unasked; its row shows it (a crash is shown first), the other still runs.
+    await crash(app, first);
+    await row(app, "hello one").locator("button.session").click();
+    await expect(page.locator(".ended")).toContainText("stopped unexpectedly");
+    // Settings reads Kyro's settings through the session that runs: Add a server is there.
+    let models = await openSettings(app, "models");
+    await expect(models.getByRole("button", { name: "Add a server" })).toBeVisible();
+    await app.screenshot("close-06-settings-through-another-session");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-testid=settings]")).toBeHidden();
+
+    // No session runs at all: Settings starts one in the project, and stays open.
+    await crash(app, other);
+    models = await openSettings(app, "models");
+    const start = models.getByRole("button", { name: "Start a session in project" });
+    await expect(start).toBeVisible();
+    const before = new Set((await app.sessions()).map((s) => s.id));
+    await start.click();
+    const started = await until("the session Settings started", async () => (await app.sessions()).find((x) => !before.has(x.id) && x.state === "ready"), 30_000, 150);
+    await expect(models.getByRole("button", { name: "Add a server" })).toBeVisible();
+    await expect(page.locator("[data-testid=settings]")).toBeVisible();
+
+    // Add a server by address (its key built here), then chat through it in a new session in the project.
+    await models.getByRole("button", { name: "Add a server" }).click();
+    await drive(page, [
+      { title: /Connect a (model )?server/i, pick: /^Any server by address/ },
+      { title: /^Server address/i, text: second.url },
+      { title: /^API key/i, text: ["e2e", "second", String(Date.now())].join("-") },
+      { title: /Name this server/i, text: "second" },
+      { title: /^Choose a model|Which model/i, pick: /second-model/ },
+      { title: /^Use .*for|Use it/i, pick: /./ },
+    ]);
+    await expect(models.locator(".item.srv").filter({ hasText: "second" })).toBeVisible();
+    await app.screenshot("close-07-server-added");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-testid=settings]")).toBeHidden();
+    expect(started.id).toBeTruthy();
+    await newSessionHere(app);
+    await expect(app.composer()).toBeEnabled();
+    await app.sendMessage("through the new server");
+    await app.waitForText("Second server says: through the new server");
+  } finally {
+    await second.stop();
+  }
 });

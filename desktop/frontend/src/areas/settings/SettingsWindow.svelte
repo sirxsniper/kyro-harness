@@ -49,7 +49,8 @@
   const appInfo = $derived<AppInfo>(
     appProp ?? shell?.info ?? { name: "Kyro Desktop", version: "", coreVersion: "", platform: "windows", home: "", dev: false, isolated: false, portable: false },
   );
-  const session = $derived(sessionProp ?? shell?.active);
+  // the one on screen, or another that runs while that one has ended
+  const session = $derived(sessionProp ?? shell?.settingsSession);
   // svelte-ignore state_referenced_locally (the store follows the prefs from here on)
   const store = new PrefsStore(backend, prefsProp ?? defaultPrefs(), shell);
   const engine = new EngineLink();
