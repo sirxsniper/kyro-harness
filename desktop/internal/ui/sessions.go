@@ -214,8 +214,7 @@ func (d *Desktop) firstFile(id, message string) (string, error) {
 }
 
 // coreEnv is a core's environment: the window's, with the home folder
-// passed on when it is not the default, and a test's user folder
-// (Paths.CoreProfile).
+// passed on when it is not the default.
 func (d *Desktop) coreEnv() []string {
 	env := append([]string(nil), d.Paths.Env...)
 	if env == nil {
@@ -223,9 +222,6 @@ func (d *Desktop) coreEnv() []string {
 	}
 	if d.Paths.Isolated || d.Paths.Portable {
 		env = append(env, "KYRO_DESKTOP_HOME="+d.Paths.Home)
-	}
-	if d.Paths.CoreProfile != "" {
-		env = append(env, "USERPROFILE="+d.Paths.CoreProfile, "HOME="+d.Paths.CoreProfile)
 	}
 	// The browser chosen in Settings for screenshots (the engine reads it first).
 	p := d.prefs.Get()

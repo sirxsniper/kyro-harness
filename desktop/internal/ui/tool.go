@@ -35,6 +35,17 @@ func toolWaitFor(op any) time.Duration {
 	return toolWait
 }
 
+// toolEnv is the environment of the core's program when it answers
+// Settings: a core's, with a test's user folder (Paths.ToolProfile) last,
+// so it wins.
+func (d *Desktop) toolEnv() []string {
+	env := d.coreEnv()
+	if d.Paths.ToolProfile != "" {
+		env = append(env, "USERPROFILE="+d.Paths.ToolProfile, "HOME="+d.Paths.ToolProfile)
+	}
+	return env
+}
+
 // runTool asks the core's program one thing: req goes on its stdin, the
 // answer's result is decoded into out.
 func (d *Desktop) runTool(req map[string]any, out any) error {
@@ -51,7 +62,7 @@ func (d *Desktop) runTool(req map[string]any, out any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), toolWaitFor(req["op"]))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, d.Paths.CoreExe, "--desktop-tool")
-	cmd.Env = d.coreEnv()
+	cmd.Env = d.toolEnv()
 	cmd.Stdin = bytes.NewReader(in)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

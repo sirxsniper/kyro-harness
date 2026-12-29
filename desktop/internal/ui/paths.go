@@ -35,13 +35,17 @@ type Paths struct {
 	// tests ($KYRO_DESKTOP_CDP_PORT, honoured only with a throwaway home:
 	// the real app never opens one).
 	DebugPort int
-	// CoreProfile is the user folder the cores get (USERPROFILE and HOME)
-	// for the E2E tests ($KYRO_DESKTOP_CORE_PROFILE, a full path, honoured
-	// only with a throwaway home): the window keeps the real one, which
-	// WebView2 needs for its debugging port, while what the cores read from
-	// the user's folder (the other apps' skills in ~/.claude, ~/.pi …,
-	// ~/.ssh/config) is the test's own. "" for the real app.
-	CoreProfile string
+	// ToolProfile is the user folder (USERPROFILE and HOME) the core's
+	// program gets when it answers Settings (--desktop-tool: the skills
+	// found in other apps' ~/.claude, ~/.pi …, memory) for the E2E tests
+	// ($KYRO_DESKTOP_TOOL_PROFILE, a full path, honoured only with a
+	// throwaway home), so a test lists its own folder, never the user's.
+	// Only there: Chromium opens no debugging port for a process whose
+	// USERPROFILE is not the user's ("DevTools remote debugging requires a
+	// non-default data directory"), so the window (WebView2) and a session
+	// core (its browser tool and full-page pictures) keep the real one.
+	// "" for the real app.
+	ToolProfile string
 }
 
 // NewPaths works the folders out (it makes none).
@@ -71,8 +75,8 @@ func NewPaths() Paths {
 	if n, err := strconv.Atoi(os.Getenv("KYRO_DESKTOP_CDP_PORT")); err == nil && p.Isolated && n > 1024 && n < 65536 && !reservedPorts[n] {
 		p.DebugPort = n
 	}
-	if v := os.Getenv("KYRO_DESKTOP_CORE_PROFILE"); p.Isolated && v != "" && filepath.IsAbs(v) {
-		p.CoreProfile = filepath.Clean(v)
+	if v := os.Getenv("KYRO_DESKTOP_TOOL_PROFILE"); p.Isolated && v != "" && filepath.IsAbs(v) {
+		p.ToolProfile = filepath.Clean(v)
 	}
 	p.Own = filepath.Join(home, "desktop")
 	p.Logs = filepath.Join(home, "logs", "desktop")

@@ -36,15 +36,17 @@ func TestPortableKeepsAThrowawayHome(t *testing.T) {
 	}
 }
 
-// A test's user folder for the cores ($KYRO_DESKTOP_CORE_PROFILE) is taken
-// only with a throwaway home: the cores get it as USERPROFILE and HOME
-// (last, so it wins), and the real app never does, whatever is set.
-func TestCoreProfileOnlyWithAThrowawayHome(t *testing.T) {
+// A test's user folder ($KYRO_DESKTOP_TOOL_PROFILE) is taken only with a
+// throwaway home, and only the core's program that answers Settings gets it
+// (USERPROFILE and HOME, last, so they win): a session core keeps the real
+// one (Chromium's debugging port needs it), and so does the real app,
+// whatever is set.
+func TestToolProfileOnlyForTheToolWithAThrowawayHome(t *testing.T) {
 	was := product.Get()
 	t.Cleanup(func() { product.Set(was) })
 	home, profile := t.TempDir(), t.TempDir()
 	t.Setenv("KYRO_DESKTOP_CORE", filepath.Join(home, "core.exe"))
-	t.Setenv("KYRO_DESKTOP_CORE_PROFILE", profile)
+	t.Setenv("KYRO_DESKTOP_TOOL_PROFILE", profile)
 	last := func(env []string, key string) string {
 		v := ""
 		for _, kv := range env {
@@ -54,23 +56,26 @@ func TestCoreProfileOnlyWithAThrowawayHome(t *testing.T) {
 		}
 		return v
 	}
+	real := os.Getenv("USERPROFILE")
 
 	t.Setenv("KYRO_DESKTOP_HOME", home)
 	p := NewPaths()
 	d := &Desktop{Paths: p, prefs: LoadPrefs(p.Own)}
-	env := d.coreEnv()
-	if d.Paths.CoreProfile != profile || last(env, "USERPROFILE") != profile || last(env, "HOME") != profile {
-		t.Fatalf("throwaway home: profile %q, USERPROFILE %q, HOME %q", d.Paths.CoreProfile, last(env, "USERPROFILE"), last(env, "HOME"))
+	tool := d.toolEnv()
+	if p.ToolProfile != profile || last(tool, "USERPROFILE") != profile || last(tool, "HOME") != profile {
+		t.Fatalf("the tool: profile %q, USERPROFILE %q, HOME %q", p.ToolProfile, last(tool, "USERPROFILE"), last(tool, "HOME"))
+	}
+	if got := last(d.coreEnv(), "USERPROFILE"); got != real {
+		t.Fatalf("a session core's USERPROFILE is %q, not the real %q", got, real)
 	}
 
-	t.Setenv("KYRO_DESKTOP_HOME", "")
 	os.Unsetenv("KYRO_DESKTOP_HOME")
-	if p := NewPaths(); p.CoreProfile != "" {
-		t.Fatalf("the real app took a profile: %q", p.CoreProfile)
+	if p := NewPaths(); p.ToolProfile != "" {
+		t.Fatalf("the real app took a profile: %q", p.ToolProfile)
 	}
 	t.Setenv("KYRO_DESKTOP_HOME", home)
-	t.Setenv("KYRO_DESKTOP_CORE_PROFILE", "relative\folder")
-	if p := NewPaths(); p.CoreProfile != "" {
-		t.Fatalf("a relative profile was taken: %q", p.CoreProfile)
+	t.Setenv("KYRO_DESKTOP_TOOL_PROFILE", "relative/folder")
+	if p := NewPaths(); p.ToolProfile != "" {
+		t.Fatalf("a relative profile was taken: %q", p.ToolProfile)
 	}
 }
