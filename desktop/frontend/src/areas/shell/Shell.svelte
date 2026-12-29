@@ -137,7 +137,7 @@
               {#if s.info.state === "ended"}
                 <div class="ended">
                   <span>{endedLine(s.info.why, trustDeclined(s.t.items))}</span>
-                  <button type="button" onclick={() => app.openConversation(s.info.folder, s.info.conversation || "continue")}>Open it again</button>
+                  <button type="button" onclick={() => app.reopen(s)}>Open it again</button>
                 </div>
               {/if}
             </div>

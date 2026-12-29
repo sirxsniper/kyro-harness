@@ -488,6 +488,26 @@ export class App {
     }
   }
 
+  /** An ended session opened again in its place: its conversation in a
+   * new session (a click on its row, its bar's "Open it again"), and the
+   * ended one leaves the list. With no conversation known (it ended before
+   * it had one), a new session in its folder: never another session's
+   * newest conversation (-c). */
+  async reopen(s: Session): Promise<void> {
+    const folder = s.info.folder || s.hello?.root || this.folder;
+    const conversation = s.t.state.desktop?.conversation || s.info.conversation;
+    if (!folder) return;
+    try {
+      const info = await this.backend.openSession(conversation ? { folder, conversation } : { folder });
+      if (conversation) this.openedFrom[info.id] = conversation;
+      this.adopt(info);
+      this.show(info.id);
+      this.forget(s.id);
+    } catch (e) {
+      this.toast({ level: "error", title: "The conversation did not open", body: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   private adopt(info: import("../../lib/contract").SessionInfo): void {
     if (!this.sessions.get(info.id)) this.sessions.list.push(new Session(this.backend, info));
   }

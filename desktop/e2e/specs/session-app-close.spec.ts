@@ -127,3 +127,32 @@ test("a session closed in a project does not come back as New session · ended, 
   expect(end.filter((r) => r.endsWith(" · ended")), end.join(" | ")).toEqual([]);
   await app.screenshot("close-02-reopened-and-chatting");
 });
+
+test("a session ended while idle opens again with its conversation on its row's click, and chats", async ({ launch }) => {
+  test.setTimeout(300_000);
+  const app = await launch({ script, prefs: { idleSessionMinutes: 1 } });
+  const page = app.page;
+  page.setDefaultTimeout(15_000);
+  const first = await app.waitReady();
+  await app.sendMessage("remember the word marigold");
+  await app.waitForText("Fake reply to: remember the word marigold");
+  // Another session in the project is shown; the first is not looked at any more.
+  const shown = await newSessionHere(app);
+  await page.locator("body").click({ position: { x: 700, y: 400 } }).catch(() => undefined);
+  await app.call("Focus", shown, true);
+  await until("the unseen idle session ended", async () => !(await app.sessions()).some((s) => s.id === first), 180_000, 1000);
+  const ended = await app.waitForEvent("kd:session", (d) => d.what === "ended" && d.session === first);
+  expect(ended.data.info.why).toBe("idle");
+  await expect(row(app, "remember the word marigold").locator(".smark")).toHaveText("ended");
+  await app.screenshot("close-03-idle-ended-row");
+
+  // Its row's click opens it again (ARCHITECTURE 2: "reopened on a click"): what was said, the box on, a reply.
+  await row(app, "remember the word marigold").locator("button.session").click();
+  await app.waitForText("Fake reply to: remember the word marigold");
+  await expect(app.composer()).toBeEnabled();
+  await app.sendMessage("still there after idle");
+  await app.waitForText("Fake reply to: still there after idle");
+  const now = await rows(app);
+  expect(now.filter((r) => r.endsWith(" · ended")), now.join(" | ")).toEqual([]);
+  await app.screenshot("close-04-idle-reopened");
+});
