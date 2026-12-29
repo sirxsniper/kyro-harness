@@ -225,7 +225,7 @@ func TestAddMoreToBundle(t *testing.T) {
 	}
 	a := &asker{}
 	res, err := env.add(Request{Source: "git:" + repo, Pick: []string{"a"}}, a)
-	if err != nil || !res.Already || a.asked != 0 || !strings.Contains(env.said(), "already installed, nothing new") {
+	if err != nil || !res.Already || a.asked != 0 || !strings.Contains(env.said(), "a is already installed (in the bundle repo), nothing new") {
 		t.Fatalf("again: %+v %v asked=%d", res, err, a.asked)
 	}
 	res, err = env.add(Request{Source: "git:" + repo, Pick: []string{"c"}}, a)
@@ -774,5 +774,38 @@ func TestPickedSkillsSayOnlyTheirNeeds(t *testing.T) {
 		if strings.Contains(said, not) {
 			t.Errorf("says %s:\n%s", not, said)
 		}
+	}
+}
+
+// A second pick from a source installed already names the skill it adds,
+// everywhere: the preview, the result (and its off hint), the line when it
+// is there already; removing the bundle names every skill that goes.
+func TestSecondPickNamesItsSkill(t *testing.T) {
+	env := newEnv(t)
+	src := filepath.Join(t.TempDir(), "both")
+	writeAll(t, src, map[string]string{"skills/alpha/SKILL.md": skillMD("alpha", "A.", "x"), "skills/beta/SKILL.md": skillMD("beta", "B.", "x")})
+	if _, err := env.add(Request{Source: src, Pick: []string{"alpha"}, Yes: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := &asker{}
+	res, err := env.add(Request{Source: src, Pick: []string{"beta"}}, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(a.details[0], `Install "beta" (into the bundle "alpha")`) || strings.Contains(a.details[0], `Install "alpha"`) {
+		t.Fatalf("the preview: %s", a.details[0])
+	}
+	if got := ResultText(res, false); !strings.HasPrefix(got, "Added beta to the bundle alpha") {
+		t.Fatalf("result: %s", got)
+	}
+	env.out = nil
+	res, err = env.add(Request{Source: src, Pick: []string{"beta"}, Yes: true}, nil)
+	if err != nil || !res.Already || !strings.Contains(env.said(), "beta is already installed (in the bundle alpha), nothing new.") {
+		t.Fatalf("again: %v\n%s", err, env.said())
+	}
+	r := &asker{confirm: []bool{false}}
+	env.e.Remove("alpha", false, env.project, r)
+	if len(r.details) != 1 || !strings.Contains(r.details[0], "Its skills go with it: alpha, beta.") {
+		t.Fatalf("remove: %v", r.details)
 	}
 }

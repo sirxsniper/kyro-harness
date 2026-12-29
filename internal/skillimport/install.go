@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,10 +79,11 @@ type bundle struct {
 	version, desc string
 	picked        []string
 	native        bool
-	already       bool   // the same source, nothing new
-	addMore       bool   // the same source, more picked: rebuilt with both
-	replace       bool   // another source's bundle of that name is replaced
-	clashFrom     string // the other source of a bundle of that name
+	already       bool     // the same source, nothing new
+	addMore       bool     // the same source, more picked: rebuilt with both
+	adding        []string // with addMore: the skills picked now, new to the bundle
+	replace       bool     // another source's bundle of that name is replaced
+	clashFrom     string   // the other source of a bundle of that name
 	link          string
 	recKind       string // the record's Kind when not the stage's (harness)
 	recSource     string
@@ -134,7 +136,11 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 		res := plan.result(nil)
 		res.Already = true
 		res.Bytes, res.Took = plan.bytes(), time.Since(begun)
-		e.out("ok", fmt.Sprintf("%s is already installed, nothing new.", plan.Bundles[0].name))
+		// The skills asked for, when they are not the bundle's own name.
+		if picks := uniq(append(append([]string(nil), plan.Link.Pick...), r.Pick...)); len(plan.Bundles) == 1 && len(picks) > 0 && !(len(picks) == 1 && strings.EqualFold(picks[0], res.Bundle)) {
+			res.Added = picks
+		}
+		e.out("ok", alreadyLine(res))
 		return res, nil
 	}
 	// A bundle of that name from another source: install beside it, or in
@@ -291,7 +297,7 @@ func (p *Plan) result(fresh []*bundle) Result {
 	}
 	var out Result
 	for i, b := range list {
-		r := Result{Bundle: b.name, Dir: b.dest, Commit: b.st.commit, Skipped: b.skipped, Needs: b.needs, Hooks: b.hooks.Count()}
+		r := Result{Bundle: b.name, Dir: b.dest, Commit: b.st.commit, Skipped: b.skipped, Needs: b.needs, Hooks: b.hooks.Count(), Added: b.adding}
 		for _, s := range b.skills {
 			r.Skills = append(r.Skills, s.Name)
 		}
@@ -1410,7 +1416,7 @@ func (b *bundle) original(rel string) {
 // checkExisting sees what is already installed under the bundle's name and
 // elsewhere under its skills' names.
 func (e *Engine) checkExisting(b *bundle) {
-	b.already, b.addMore, b.clashFrom = false, false, ""
+	b.already, b.addMore, b.clashFrom, b.adding = false, false, "", nil
 	rec, ok := ReadRecord(b.dest)
 	_, statErr := os.Stat(b.dest)
 	if statErr == nil {
@@ -1427,6 +1433,12 @@ func (e *Engine) checkExisting(b *bundle) {
 				return
 			}
 			b.addMore = true
+			b.adding = nil
+			for _, p := range b.picked {
+				if !hasName(rec.Picked, p) {
+					b.adding = append(b.adding, p)
+				}
+			}
 			// Rebuilt with what it had and what is picked now.
 			for _, p := range rec.Picked {
 				if hasName(b.picked, p) {
@@ -1724,6 +1736,9 @@ func (bd *bundle) describe(p *Plan) string {
 	}
 	at := bd.st.at("")
 	head := fmt.Sprintf("Install %q from %s", bd.name, from)
+	if bd.addMore && len(bd.adding) > 0 {
+		head = fmt.Sprintf("Install %s (into the bundle %q) from %s", quoteAll(bd.adding), bd.name, from)
+	}
 	if bd.rel != "" && bd.st.kind == "git" {
 		at = append([]string{bd.rel}, at...)
 	}
@@ -1817,6 +1832,15 @@ func (bd *bundle) describe(p *Plan) string {
 	return b.String()
 }
 
+// quoteAll is names quoted and joined: "a", "b".
+func quoteAll(names []string) string {
+	var q []string
+	for _, n := range names {
+		q = append(q, strconv.Quote(n))
+	}
+	return strings.Join(q, ", ")
+}
+
 // kindLine says what was found.
 func kindLine(kind, harness string) string {
 	app := map[string]string{"anthropic": "Anthropic's", "claude": "Claude Code's", "pi": "pi's", "dsh": "DeepSeek Harness's", "kyro": "Kyro's", "agents": "Agent Skills"}[harness]
@@ -1885,11 +1909,24 @@ func (e *Engine) Install(ctx context.Context, env *tools.Env, req ext.InstallReq
 	return tools.Result{Content: ResultText(res, true), Display: "installed " + res.Bundle}
 }
 
+// alreadyLine says that what was asked for is installed already: the
+// skills asked for by their names, in the bundle that holds them.
+func alreadyLine(res Result) string {
+	if len(res.Added) > 0 {
+		verb := "is"
+		if len(res.Added) > 1 {
+			verb = "are"
+		}
+		return strings.Join(res.Added, ", ") + " " + verb + " already installed (in the bundle " + res.Bundle + "), nothing new."
+	}
+	return res.Bundle + " is already installed, nothing new."
+}
+
 // ResultText says what an install did, for the model (model true) or the
 // user.
 func ResultText(res Result, model bool) string {
 	if res.Already {
-		return res.Bundle + " is already installed, nothing new."
+		return alreadyLine(res)
 	}
 	var parts []string
 	for _, r := range append([]Result{res}, res.More...) {
@@ -1912,6 +1949,9 @@ func ResultText(res Result, model bool) string {
 		}
 	}
 	text := "Installed " + strings.Join(parts, ", ") + from + "."
+	if len(res.More) == 0 && len(res.Added) > 0 {
+		text = "Added " + strings.Join(res.Added, ", ") + " to the bundle " + res.Bundle + from + "."
+	}
 	if model {
 		text += " New conversations list it; load it now with the skill tool if the task needs it."
 	} else {

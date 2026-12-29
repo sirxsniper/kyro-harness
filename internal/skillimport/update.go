@@ -691,7 +691,11 @@ func (e *Engine) Remove(name string, project bool, root string, a Asker) error {
 			return e.removeSkill(in, skillOnly)
 		}
 	} else {
-		ok, err := a.Confirm("Remove "+in.Name+"?", ext.ShortPath(in.Dir)+" is deleted.", "Remove it", "No")
+		detail := ext.ShortPath(in.Dir) + " is deleted."
+		if len(skills) > 1 {
+			detail += " Its skills go with it: " + strings.Join(skills, ", ") + "."
+		}
+		ok, err := a.Confirm("Remove "+in.Name+"?", detail, "Remove it", "No")
 		switch {
 		case errors.Is(err, ErrNoOneToAsk):
 			return errHeadlessDo("Removing "+name, "remove "+name)

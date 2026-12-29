@@ -305,6 +305,13 @@ func installedLine(res skillimport.Result) string {
 	if len(res.Skills) == 1 {
 		off = res.Skills[0]
 	}
+	if len(res.More) == 0 && len(res.Added) > 0 {
+		line = "Added " + strings.Join(res.Added, ", ") + " to the bundle " + res.Bundle + ". New conversations list it; a running session can load it now."
+		off = res.Added[0]
+		if len(res.Added) > 1 {
+			off = "<name>" // one of the skills added
+		}
+	}
 	if len(res.More) == 0 {
 		line += " Turn it off with kyro skill off " + off + "."
 	}

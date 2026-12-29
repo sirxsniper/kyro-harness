@@ -490,6 +490,10 @@ func skillInstalledLine(res skillimport.Result) string {
 		if len(res.Skills) == 1 {
 			off = res.Skills[0]
 		}
+		if len(res.Added) > 0 {
+			line = "Added " + strings.Join(res.Added, ", ") + " to the bundle " + res.Bundle + ". New conversations list it; this one can load it now."
+			off = strings.Join(res.Added, ", ")
+		}
 		line += " Turn it off in /skills (" + off + ")."
 	}
 	if res.Hooks > 0 || len(res.Servers) > 0 {

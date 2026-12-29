@@ -115,6 +115,9 @@ type Result struct {
 	ProgramsOn                        bool
 	Skipped                           []Skipped
 	Needs                             []string
+	// Added are, when skills were added to a bundle installed already, the
+	// skills this install added (or, Already, the ones asked for).
+	Added []string
 	// More are the other bundles one link installed (the plugins picked
 	// from a marketplace, each a bundle of its own).
 	More []Result
