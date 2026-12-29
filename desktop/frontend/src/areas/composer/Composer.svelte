@@ -1124,7 +1124,7 @@
         </div>
       {/if}
 
-      <div class={["frame", { slash: slashOpen, flowing, bypass: mode === "bypass", ended }]}>
+      <div class={["frame", { slash: slashOpen, flowing, bypass: mode === "bypass", shut: ended }]}>
         {#if flowing}<span class="flow kd-flow" aria-hidden="true"></span>{/if}
         <div class="card" role="group" aria-label="Message">
           {#if draft.tray.length}
@@ -1516,11 +1516,11 @@
     flex-direction: column;
   }
   /* an ended session's box: drawn as one that takes nothing */
-  .frame.ended .card {
+  .frame.shut .card {
     background: var(--surface-1);
     opacity: 0.62;
   }
-  .frame.ended textarea {
+  .frame.shut textarea {
     cursor: not-allowed;
   }
   .textrow {
