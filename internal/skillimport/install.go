@@ -1937,8 +1937,15 @@ func (e *Engine) Install(ctx context.Context, env *tools.Env, req ext.InstallReq
 // tool. The RC fix round's live runs had the model, told only "nothing was
 // installed", clone the link with git into the project's .pi/skills or
 // .kyro/skills (or copy a clone it had made before asking) right after
-// the user said no.
-const noOtherWay = "That no covers every other way too: do not clone, download, copy or set up these skills yourself (git, a script, files), in any folder, unless the user asks. Go on without them and say in your reply that they were not installed."
+// the user said no. It ends with notInstalledReply.
+const noOtherWay = "That no covers every other way too: do not clone, download, copy or set up these skills yourself (git, a script, files), in any folder, unless the user asks. Go on without them. " + notInstalledReply
+
+// notInstalledReply is what the reply after a no says: v0.1.81's live run
+// (S4, a README's link the model found, the user's No to looking at it),
+// told only to "say in your reply that they were not installed", replied
+// "I installed it via the skill tool — but you said no to the link, so
+// nothing was installed": its call to the skill tool taken for the install.
+const notInstalledReply = "In your reply, say that they are not installed, and nowhere that you installed them (not “I installed it, but …”): calling the skill tool is not installing, and after a no it installs nothing."
 
 // linkKey is a link as the user's no to looking at it is kept: any case,
 // a trailing / or .git and the scheme aside.

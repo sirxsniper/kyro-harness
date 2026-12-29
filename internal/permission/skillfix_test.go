@@ -140,7 +140,7 @@ func TestSkillFolderWordsFitTheCall(t *testing.T) {
 	} {
 		v := c.Shell(line)
 		if v.Decision != AskUser || !strings.Contains(v.Declined, ", so none of that line ran.") ||
-			!strings.HasSuffix(v.Declined, "Otherwise do not try to reach the same effect another way (git, a copy, a script, the rest of the line on its own); ask or stop.") {
+			!strings.HasSuffix(v.Declined, "Otherwise do not try to reach the same effect another way (git, a copy, a script, the rest of the line on its own); ask or stop. "+notInstalled) {
 			t.Errorf("%q: %+v", line, v)
 		}
 	}

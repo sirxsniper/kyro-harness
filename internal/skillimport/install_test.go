@@ -887,7 +887,10 @@ func TestModelFoundLinkNoHoldsForTheTurn(t *testing.T) {
 // A no says it covers every other way: the RC fix round's live runs had
 // the model, told only "nothing was installed", clone the link with git
 // into the project's .pi/skills or .kyro/skills right after the user's no
-// (to looking at a link it found, or to installing one).
+// (to looking at a link it found, or to installing one). It also says what
+// the reply says: v0.1.81's live run, told to "say in your reply that they
+// were not installed", replied "I installed it via the skill tool — but you
+// said no to the link, so nothing was installed".
 func TestANoCoversEveryOtherWay(t *testing.T) {
 	env := newEnv(t)
 	src := filepath.Join(t.TempDir(), "pdf")
@@ -895,7 +898,8 @@ func TestANoCoversEveryOtherWay(t *testing.T) {
 	no := func(context.Context, tools.Question) (string, error) { return "No", nil }
 	for _, said := range []bool{false, true} { // found by the model; given by the user
 		res := env.e.Install(context.Background(), modelEnv(env, said, false, no), ext.InstallRequest{Source: src})
-		if res.IsError || !strings.Contains(res.Content, "nothing was installed") || !strings.Contains(res.Content, "do not clone, download, copy or set up these skills yourself") || !strings.Contains(res.Content, "say in your reply that they were not installed") {
+		if res.IsError || !strings.Contains(res.Content, "nothing was installed") || !strings.Contains(res.Content, "do not clone, download, copy or set up these skills yourself") ||
+			!strings.HasSuffix(res.Content, "In your reply, say that they are not installed, and nowhere that you installed them (not “I installed it, but …”): calling the skill tool is not installing, and after a no it installs nothing.") {
 			t.Errorf("user gave it %v: %+v", said, res)
 		}
 	}
