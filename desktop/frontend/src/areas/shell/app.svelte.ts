@@ -565,9 +565,12 @@ export class App {
   }
 
   /** Takes a closed session off the list for good (Sessions.forget: its
-   * core's last frames and its end, which come later, are dropped). */
+   * core's last frames and its end, which come later, are dropped), and its
+   * toasts with it: a crash's "Open" would show a session no longer there
+   * (the window's "No session" while others run). */
   private forget(id: string): void {
     this.sessions.forget(id);
+    for (const t of this.toasts) if (t.session === id) this.dismiss(t.id);
     this.lookAt();
     void this.loadProjects();
   }

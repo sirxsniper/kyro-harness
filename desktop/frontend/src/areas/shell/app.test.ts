@@ -107,3 +107,19 @@ describe("the session Settings works through (kd-014 review)", () => {
     a.close();
   });
 });
+
+describe("a crashed session opened again (kd-014 review)", () => {
+  it("takes its crash toast with it, so its Open never shows a session that is gone", async () => {
+    const { a } = app();
+    const conv = "C:\home\sessions\kyro\2026-12-29T12-45-06.jsonl";
+    const s = ended(a, "s95", { conversation: conv, why: "crash" });
+    a.toast({ level: "error", title: "The session ended", body: "it stopped unexpectedly", session: s.id, action: { label: "Open", run: () => a.show(s.id) } });
+    const other = a.toast({ level: "error", title: "Another", session: "s96" });
+    a.sessions.activeId = s.id;
+    await a.reopen(s);
+    expect(a.toasts.map((t) => t.title)).toEqual(["Another"]);
+    expect(a.toasts[0].id).toBe(other);
+    expect(a.sessions.active?.info.state).not.toBe("ended");
+    a.close();
+  });
+});
