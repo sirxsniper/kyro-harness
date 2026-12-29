@@ -15,13 +15,39 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { dirname, join } from "node:path";
-import { test, expect } from "../../lib/fixtures.ts";
+import { basename, dirname, join } from "node:path";
+import { test, expect, type App } from "../../lib/fixtures.ts";
 import { FakeModel } from "../../lib/fake.ts";
 import { removeDir, scratch, until } from "../../lib/env.ts";
 import { openSettings, row, shot } from "../settings-lib.ts";
 
 const pkg = process.env.KD_PACKAGE_DIR ?? "";
+
+/**
+ * Removes a test install whatever point its test stopped at: the apps that
+ * run from it quit first (Windows holds a running program's folder; a
+ * failed test's window is attached before), its uninstaller run when it is
+ * still there, its test registry key (HKCU\Software\KyroDesktopTest\<its
+ * folder's name>) deleted, then its folder. A check that failed part way
+ * thus leaves nothing installed.
+ */
+async function removeInstall(root: string, env: NodeJS.ProcessEnv, apps: App[], passed: boolean): Promise<void> {
+  for (const [i, a] of [...apps.entries()].reverse()) {
+    if (!passed && a.proc.exitCode === null) {
+      try {
+        await test.info().attach(`install-screen-${i}.png`, { body: await a.page.screenshot(), contentType: "image/png" });
+      } catch {
+        /* the window may be gone */
+      }
+    }
+    await a.quit({ keep: true }).catch(() => undefined);
+  }
+  const uninstaller = join(root, "Programs", "Kyro Desktop", "Uninstall Kyro Desktop.exe");
+  if (existsSync(uninstaller)) spawnSync(uninstaller, ["/uninstall", "/S"], { env, timeout: 60_000, windowsHide: true });
+  const key = `HKCU\\Software\\KyroDesktopTest\\${basename(root)}`;
+  if (spawnSync("reg", ["query", key], { windowsHide: true }).status === 0) spawnSync("reg", ["delete", key, "/f"], { windowsHide: true });
+  await removeDir(root);
+}
 
 /** Every file under a folder. */
 function filesUnder(dir: string): string[] {
@@ -114,6 +140,8 @@ test("an update over the last release keeps the desktop shortcut and runs the ne
     return /Kyro Desktop (\d+\.\d+\.\d+\S*)/.exec((await sec.textContent()) ?? "")?.[1] ?? "";
   };
   const fake = await FakeModel.start(script);
+  const apps: App[] = [];
+  let passed = false;
   try {
     // The last release, with a desktop shortcut, used once.
     let r = spawnSync(previous, ["/S", "/desktop"], { env, timeout: 120_000, windowsHide: true });
@@ -122,6 +150,7 @@ test("an update over the last release keeps the desktop shortcut and runs the ne
     const old = registered();
     expect(old).toMatch(/^\d+\.\d+\.\d+/);
     const first = await launch({ exe, fake, script });
+    apps.push(first);
     await first.sendMessage("package before the update");
     await first.waitForText("Reply from a packaged app to: package before the update");
     expect(await shown(first)).toBe(old);
@@ -152,6 +181,7 @@ test("an update over the last release keeps the desktop shortcut and runs the ne
 
     // The updated app starts in the same home and runs the new version.
     const again = await launch({ exe, fake, home: first.home });
+    apps.push(again);
     await again.sendMessage("package after the update");
     await again.waitForText("Reply from a packaged app to: package after the update");
     expect(await shown(again)).toBe(now);
@@ -168,6 +198,7 @@ test("an update over the last release keeps the desktop shortcut and runs the ne
     await again.quit({ keep: true });
     // a second start merges nothing again
     const third = await launch({ exe, fake, home: first.home });
+    apps.push(third);
     await third.sendMessage("package after the second start");
     await third.waitForText("Reply from a packaged app to: package after the second start");
     expect(withText(shared, "kd-pkg-nas")).toHaveLength(1);
@@ -181,9 +212,11 @@ test("an update over the last release keeps the desktop shortcut and runs the ne
     expect(existsSync(lnk)).toBe(false);
     expect(existsSync(join(root, "StartMenu", "Kyro Desktop.lnk"))).toBe(false);
     expect(spawnSync("reg", ["query", key], { encoding: "utf8", windowsHide: true }).status).not.toBe(0);
+    passed = true;
   } finally {
+    // Never left installed: a check that failed part way still quits the updated app and uninstalls it.
+    await removeInstall(root, env, apps, passed);
     await fake.stop();
-    await removeDir(root);
   }
 });
 
@@ -192,6 +225,8 @@ test("the installer installs, the installed app runs, the uninstaller removes it
   test.skip(!setup, "no installer in KD_PACKAGE_DIR (scripts/package.ps1)");
   const root = scratch("setup-");
   const env = { ...process.env, KD_SETUP_TEST_ROOT: root };
+  const apps: App[] = [];
+  let passed = false;
   try {
     // Silent, with the update check off (/noupdates): the app's prefs say so.
     const prefs = join(root, "Roaming", "Kyro Desktop", "desktop", "prefs.json");
@@ -216,6 +251,7 @@ test("the installer installs, the installed app runs, the uninstaller removes it
     const feed = await releaseFeed("99.0.0");
     try {
       const app = await launch({ exe: join(dir, "kyro-desktop.exe"), script, env: { KYRO_DESKTOP_UPDATE_FEED: feed.url } });
+      apps.push(app);
       await app.sendMessage("package installed");
       await app.waitForText("Reply from a packaged app to: package installed");
       const sec = await openSettings(app, "updates", "Updates and about");
@@ -246,7 +282,8 @@ test("the installer installs, the installed app runs, the uninstaller removes it
     expect(existsSync(join(root, "StartMenu", "Kyro Desktop.lnk"))).toBe(false);
     const gone = spawnSync("reg", ["query", key], { encoding: "utf8", windowsHide: true });
     expect(gone.status).not.toBe(0);
+    passed = true;
   } finally {
-    await removeDir(root);
+    await removeInstall(root, env, apps, passed);
   }
 });
