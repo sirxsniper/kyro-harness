@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -183,10 +184,42 @@ func testData(env *Env, checks []string) (names map[string]bool, served bool) {
 		for _, script := range append([]string{c}, shellScripts(c)...) {
 			maps.Copy(names, writtenNames(script))
 			maps.Copy(names, removedNames(script))
-			served = served || localRequest(env, script)
+			served = served || savingRequest(env, script)
 		}
 	}
 	return names, served
+}
+
+// savingRequest reports whether a command sends a request to a server on
+// this computer that may save what it is sent: any but one of the agent's
+// own jobs that only serves files (python -m http.server, npx serve), which
+// saves nothing. A check that fetched the owner's page from such a server
+// had every data file put back, the project's generator's output among
+// them, so snapshot.json went back while snapshot.js, written by the same
+// run, stayed new (kd-014).
+func savingRequest(env *Env, command string) bool {
+	for _, seg := range reSegments.Split(withPort(env, command), -1) {
+		if !clients[progName(firstWord(seg))] {
+			continue
+		}
+		for _, m := range reLocalPort.FindAllStringSubmatch(seg, -1) {
+			if port, err := strconv.Atoi(m[2]); err != nil || !env.servesFilesOn(port) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// servesFilesOn reports whether one of the agent's own running jobs that
+// only serves files listens on port.
+func (env *Env) servesFilesOn(port int) bool {
+	for _, it := range env.bg().List() {
+		if it.Kind == KindShell && it.Running && ownJob(env, it) && slices.Contains(it.Ports, port) {
+			return fileServerCommand(it.Command)
+		}
+	}
+	return false
 }
 
 // reShellScript is the script a shell is given to run: sh -c '…'.
