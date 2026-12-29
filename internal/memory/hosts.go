@@ -242,6 +242,7 @@ func (s *Store) ForgetHost(key string) error {
 		return err
 	}
 	delete(s.dirs[hostsDir], name)
+	s.changed(hostsDir)
 	return nil
 }
 
@@ -380,6 +381,7 @@ func (s *Store) writeHostLocked(h *Host) error {
 		}
 		c := cloneHost(*h)
 		s.dirs[hostsDir][name] = &entry{size: info.Size(), mod: info.ModTime(), host: &c}
+		s.changed(hostsDir)
 	}
 	return nil
 }

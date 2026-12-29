@@ -151,6 +151,13 @@ type Store struct {
 	dirs    map[string]map[string]*entry // folder -> file name -> what it holds
 	dirAt   map[string]dirSeen           // folder -> when it was last listed, and its time then
 	folders map[string]string            // project slug -> its folder, for .project
+	// gen counts the changes to memory (a folder read again with other
+	// files, every write) and gens each folder's: a recall's index
+	// (recall) is made again when they moved, its notes' part only when
+	// its notes' folders' did.
+	gen    uint64
+	gens   map[string]uint64
+	recall recallCache
 
 	sshMu  sync.Mutex
 	ssh    *SSHConfig
@@ -267,6 +274,9 @@ func (s *Store) refresh(dir string) map[string]*entry {
 	old := s.dirs[dir]
 	fi, err := os.Stat(filepath.Join(s.root, dir))
 	if err != nil {
+		if old != nil {
+			s.changed(dir)
+		}
 		delete(s.dirs, dir)
 		delete(s.dirAt, dir)
 		return nil
@@ -276,6 +286,9 @@ func (s *Store) refresh(dir string) map[string]*entry {
 	}
 	list, err := os.ReadDir(filepath.Join(s.root, dir))
 	if err != nil {
+		if old != nil {
+			s.changed(dir)
+		}
 		delete(s.dirs, dir)
 		delete(s.dirAt, dir)
 		return nil
@@ -317,14 +330,36 @@ func (s *Store) refresh(dir string) map[string]*entry {
 		}
 		now[name] = en
 	}
+	if len(now) != len(old) {
+		s.changed(dir)
+	} else {
+		for name, e := range now {
+			if old[name] != e {
+				s.changed(dir)
+				break
+			}
+		}
+	}
 	s.dirs[dir] = now
 	return now
 }
 
+// changed counts a change to what a folder holds. Call with s.mu held.
+func (s *Store) changed(dir string) {
+	s.gen++
+	if s.gens == nil {
+		s.gens = map[string]uint64{}
+	}
+	s.gens[dir]++
+}
+
 // notesIn are a folder's notes, newest first. Call with s.mu held.
-func (s *Store) notesIn(dir string) []*entry {
+func (s *Store) notesIn(dir string) []*entry { return notesOf(s.refresh(dir)) }
+
+// notesOf are the notes of a folder's files, newest first.
+func notesOf(files map[string]*entry) []*entry {
 	var out []*entry
-	for _, e := range s.refresh(dir) {
+	for _, e := range files {
 		if e.note != nil {
 			out = append(out, e)
 		}
@@ -446,19 +481,16 @@ func (s *Store) CountAllFiles() int {
 }
 
 // Warm reads yours, the project's and the machines' files ahead of the
-// first message, so that message's recall does not wait for it (a start
-// runs it beside connecting the model).
+// first message and makes the recall's index of them, so that message's
+// recall does not wait for it (a start runs it beside connecting the
+// model).
 func (s *Store) Warm(project string) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refresh(userDir)
-	if validSlug(project) {
-		s.refresh(project)
-	}
-	s.refresh(hostsDir)
+	s.recallIndex(project)
 }
 
 // Stamp says whether what a list of scope shows may have changed: the
@@ -497,8 +529,10 @@ func (s *Store) Stamp(scope Scope, project string) string {
 }
 
 // lock takes the root's write lock, waiting for another Kyro that holds
-// it (at most 10 seconds), and returns what gives it back.
+// it (at most 10 seconds), and returns what gives it back. Every change
+// takes it (with s.mu held), so a recall's index is made again after one.
 func (s *Store) lock() (func(), error) {
+	s.gen++
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return nil, err
 	}
@@ -775,6 +809,7 @@ func (s *Store) writeNoteLocked(dir string, n Note) error {
 		}
 		c := cloneNote(n)
 		s.dirs[dir][n.ID+".md"] = &entry{size: info.Size(), mod: info.ModTime(), note: &c, meta: metaOf(c)}
+		s.changed(dir)
 	}
 	return nil
 }
@@ -898,6 +933,7 @@ func (s *Store) Update(scope Scope, project, id string, p Patch) (Note, string, 
 		}
 		os.Remove(filepath.Join(s.root, dir, n.ID+".md"))
 		delete(s.dirs[dir], n.ID+".md")
+		s.changed(dir)
 		return up, n.Text, nil
 	}
 	if err := s.writeNoteLocked(dir, up); err != nil {
@@ -927,6 +963,7 @@ func (s *Store) Forget(scope Scope, project, id string) (Note, error) {
 		return Note{}, err
 	}
 	delete(s.dirs[dir], n.ID+".md")
+	s.changed(dir)
 	return gone, nil
 }
 

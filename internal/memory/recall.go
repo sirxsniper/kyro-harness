@@ -3,9 +3,9 @@ package memory
 import (
 	"net"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -14,13 +14,11 @@ import (
 // of a machine memory knows, a name memory knows a machine by, a saved
 // subject. "deploy the page" or "write fizzbuzz.py" names none of them, so
 // memory is not read for them.
-
-var (
-	reIPv4     = regexp.MustCompile(`(^|[^0-9.])((\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}))($|[^0-9.]|\.($|[^0-9]))`)
-	reIPv6     = regexp.MustCompile(`\[([0-9A-Fa-f:.]+)\]`)
-	reUserHost = regexp.MustCompile(`(?i)\b[a-z0-9._-]+@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])`)
-	reWord     = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9._-]*`)
-)
+//
+// It runs on every message, so it does no work per note or per machine:
+// what it looks names up in (recallIndex) is made once from the notes, the
+// machines and the ssh config, and again only when one of them changed,
+// and a message is read once (scan), each name looked up in a map.
 
 // isStrong reports a word that names one machine whatever else is said: an
 // IP address or a container (ctN).
@@ -52,66 +50,6 @@ const (
 	keySubject
 )
 
-// msgKeys are the strong keys of a message: its addresses and containers,
-// and the names memory knows (known: a machine's names, a note's hosts,
-// ssh aliases of machines recorded) said as user@name, or, for a name that
-// is a common word, next to ssh, host, server and the like.
-func msgKeys(text string, known map[string]bool) []key {
-	var out []key
-	seen := map[string]bool{}
-	add := func(said, name string, kind int) {
-		if name == "" || seen[name] {
-			return
-		}
-		seen[name] = true
-		out = append(out, key{said: said, name: name, kind: kind})
-	}
-	for _, m := range reIPv4.FindAllStringSubmatch(text, -1) {
-		if ip := net.ParseIP(m[2]); ip != nil && ip.To4() != nil {
-			add(m[2], m[2], keyIP)
-		}
-	}
-	for _, m := range reIPv6.FindAllStringSubmatch(text, -1) {
-		if ip := net.ParseIP(m[1]); ip != nil && strings.Count(m[1], ":") >= 2 {
-			add(m[0], strings.ToLower(m[1]), keyIP)
-		}
-	}
-	for _, m := range reCT.FindAllStringSubmatch(text, -1) {
-		add(m[0], "ct"+m[2], keyCT)
-	}
-	for _, m := range reUserHost.FindAllStringSubmatch(text, -1) {
-		if h := strings.ToLower(strings.TrimRight(m[1], ".")); known[h] {
-			add(m[0], h, keyName)
-		}
-	}
-	// Words, with where each is, for "within three words of".
-	low := strings.ToLower(text)
-	words := reWord.FindAllStringIndex(low, -1)
-	list := make([]string, len(words))
-	for i, w := range words {
-		list[i] = strings.TrimRight(low[w[0]:w[1]], ".-_")
-		if list[i] == "log" && i+1 < len(words) && strings.HasPrefix(low[words[i+1][0]:], "in") {
-			list[i] = "login"
-		}
-	}
-	for i, w := range list {
-		if !known[w] || w == "" {
-			continue
-		}
-		if w[0] == '@' || words[i][0] > 0 && low[words[i][0]-1] == '@' {
-			continue // user@host was read above; a bare email's host too
-		}
-		if !strings.Contains(w, ".") && Common(w) && !nearWord(list, i) {
-			continue
-		}
-		add(text[words[i][0]:words[i][0]+len(w)], w, keyName)
-	}
-	if len(out) > maxKeys {
-		out = out[:maxKeys] // a pasted log naming thousands of addresses
-	}
-	return out
-}
-
 // maxKeys is the most keys a message is looked up by.
 const maxKeys = 32
 
@@ -136,48 +74,6 @@ func recallText(text string) string {
 		tail++
 	}
 	return text[:head] + "\n" + text[tail:]
-}
-
-// phraseWords are a lower-cased text's words as phrase reads them (letters,
-// digits, _ and any non-ASCII byte), so a subject whose first word is not
-// in it cannot be in the text: one map look instead of a search of the
-// whole message per note.
-func phraseWords(low string) map[string]bool {
-	out := map[string]bool{}
-	start := -1
-	for i := 0; i <= len(low); i++ {
-		if i < len(low) && wordChar(low[i]) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if start >= 0 {
-			out[low[start:i]] = true
-			start = -1
-		}
-	}
-	return out
-}
-
-// mayHold reports whether a message whose words are in words may hold the
-// subject sub as whole words: its first word is one of them.
-func mayHold(words map[string]bool, sub string) bool {
-	end := 0
-	for end < len(sub) && wordChar(sub[end]) {
-		end++
-	}
-	return end == 0 || words[sub[:end]]
-}
-
-// nearWord reports one of the near words within three words of list[i].
-func nearWord(list []string, i int) bool {
-	for j := max(0, i-3); j <= min(len(list)-1, i+3); j++ {
-		if j != i && near[list[j]] {
-			return true
-		}
-	}
-	return false
 }
 
 // phrase is where text holds the subject s as whole words, -1 when it
@@ -248,106 +144,98 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 	text = recallText(text)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	notes := s.notesIn(userDir)
-	if validSlug(project) {
-		notes = append(notes, s.notesIn(project)...)
-	}
-	hosts := s.hostsLocked()
-	if len(notes) == 0 && len(hosts) == 0 {
+	ix := s.recallIndex(project)
+	if ix == nil {
 		return nil // an empty memory never reads the ssh config
 	}
-	cfg := s.SSH()
-	// The names memory knows a machine by.
-	known := map[string]bool{}
-	for _, h := range hosts {
-		if !isStrong(h.Address) {
-			known[machineName(h.Address)] = true
-		}
-		for _, a := range h.Aliases {
-			if reCTName.FindString(a) == "" {
-				known[machineName(a)] = true
-			}
-		}
-	}
-	for _, e := range notes {
-		for _, m := range e.meta.machines {
-			if !isStrong(m) {
-				known[m] = true
-			}
-		}
-	}
-	if aliases := cfg.Aliases(); len(aliases) > 0 { // an ssh alias of a machine memory knows
-		// Each machine's names and each note's machines once, then one map
-		// look per alias (not every alias against every machine and note).
-		names, addrs := map[string]bool{}, map[string]bool{}
-		for _, h := range hosts {
-			addrs[h.Address] = true
-			for _, n := range h.names() {
-				names[n] = true
-			}
-			if h.Key != "" {
-				names[strings.ToLower(strings.TrimSpace(h.Key))] = true
-			}
-		}
-		for _, e := range notes {
-			for _, m := range e.meta.machines {
-				addrs[m] = true
-			}
-		}
-		for _, a := range aliases {
-			a = strings.ToLower(a)
-			if addrs[machineName(cfg.Resolve(a))] || names[machineName(a)] || names[a] {
-				known[a] = true
-			}
-		}
-	}
-	keys := msgKeys(text, known)
-	low := strings.ToLower(text)
-	words := phraseWords(low)
-	if len(keys) == 0 && !anySubject(notes, low, words) {
+	keys, subjects := ix.scan(text)
+	if len(keys) == 0 && len(subjects) == 0 {
 		return nil
 	}
-	res := resolver(cfg)
+	// What each key names, in the keys' order: a note by its machines (an
+	// alias as its HostName too), or by an address or a container its text
+	// holds; a machine by its address, its container or a name it goes by.
+	var noteHits, hostHits []named
 	for i := range keys {
-		keys[i].resolved = res(keys[i].name)
-	}
-	var cands []candidate
-	for _, e := range notes {
-		n := e.note
-		var why []string
-		for _, k := range keys {
-			if noteNamed(e, k, res) {
-				why = append(why, k.said)
+		k := &keys[i]
+		k.resolved = ix.resolve(k.name)
+		st := ix.nextStamp()
+		noteHits = ix.markNotes(noteHits, st, ix.noteBy[k.name], k.said)
+		noteHits = ix.markNotes(noteHits, st, ix.noteBy[k.resolved], k.said)
+		switch k.kind {
+		case keyIP:
+			noteHits = ix.markNotes(noteHits, st, ix.noteText[k.name], k.said)
+			hostHits = ix.markHosts(hostHits, st, ix.hostAddr[k.name], k.said)
+			hostHits = ix.markHosts(hostHits, st, ix.hostAddr[k.resolved], k.said)
+		case keyCT:
+			noteHits = ix.markNotes(noteHits, st, ix.noteText[k.name], k.said)
+			hostHits = ix.markHosts(hostHits, st, ix.hostCT[k.name], k.said)
+		default:
+			hostHits = ix.hostIs(hostHits, st, k.name, k.said)
+			if k.resolved != k.name {
+				hostHits = ix.markHosts(hostHits, st, ix.hostAddr[k.resolved], k.said)
+				hostHits = ix.hostIs(hostHits, st, k.resolved, k.said)
 			}
 		}
-		if sub := e.meta.subject; sub != "" && mayHold(words, sub) {
-			if i := phrase(low, sub); i >= 0 && strongSubject(sub) {
-				said := n.Subject
+	}
+	// The strong subjects whose first word the message holds, said whole.
+	if len(subjects) > 0 {
+		low := strings.ToLower(text)
+		st := ix.nextStamp()
+		for _, j := range subjects {
+			if ix.noteMark[j] == st {
+				continue
+			}
+			ix.noteMark[j] = st
+			e := ix.notes[j]
+			sub := e.meta.subject
+			if i := phrase(low, sub); i >= 0 {
+				said := e.note.Subject
 				if len(low) == len(text) {
 					said = text[i : i+len(sub)] // as the message says it
 				}
-				why = append(why, said)
+				noteHits = append(noteHits, named{j, said})
 			}
 		}
-		if len(why) > 0 {
-			c := cloneNote(*n)
-			cands = append(cands, candidate{hit: Hit{Note: &c, Why: strings.Join(why, ", "), Ref: Ref(c, project)}, keys: why})
+	}
+	// A note's or a machine's hits together, the keys' first: the index's
+	// order is newest first.
+	sort.SliceStable(noteHits, func(a, b int) bool { return noteHits[a].i < noteHits[b].i })
+	sort.SliceStable(hostHits, func(a, b int) bool { return hostHits[a].i < hostHits[b].i })
+	var out []Hit
+	size := 0
+	take := func(h Hit) bool {
+		k := HitKey(h)
+		if seen[k] {
+			return false
 		}
+		line := hitLine(h, false)
+		if size+len(line)+1 > recallBytes {
+			return false
+		}
+		size += len(line) + 1
+		out = append(out, h)
+		if seen != nil {
+			seen[k] = true
+		}
+		return true
+	}
+	for a, nn := 0, 0; a < len(noteHits) && nn < recallNotes; {
+		b, why := group(noteHits, a)
+		n := ix.notes[noteHits[a].i].note
+		if take(Hit{Note: n, Why: strings.Join(why, ", "), Ref: Ref(*n, project)}) {
+			c := cloneNote(*n)
+			out[len(out)-1].Note = &c
+			nn++
+		}
+		a = b
 	}
 	var hostCands []candidate
-	for _, h := range hosts {
-		var why []string
-		for _, k := range keys {
-			if hostNamed(h, k) {
-				why = append(why, k.said)
-			}
-		}
-		if len(why) > 0 {
-			c := cloneHost(*h)
-			hostCands = append(hostCands, candidate{hit: Hit{Host: &c, Why: strings.Join(why, ", ")}, keys: why})
-		}
+	for a := 0; a < len(hostHits); {
+		b, why := group(hostHits, a)
+		hostCands = append(hostCands, candidate{hit: Hit{Host: ix.hosts[hostHits[a].i], Why: strings.Join(why, ", ")}, keys: why})
+		a = b
 	}
-	sort.SliceStable(cands, func(i, j int) bool { return newer(*cands[i].hit.Note, *cands[j].hit.Note) })
 	sort.SliceStable(hostCands, func(i, j int) bool {
 		a, b := hostCands[i].hit.Host, hostCands[j].hit.Host
 		if (a.CT == "") != (b.CT == "") && sameKeys(hostCands[i].keys, hostCands[j].keys) {
@@ -355,39 +243,11 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 		}
 		return a.Last.After(b.Last)
 	})
-	var out []Hit
-	size, nn, nh := 0, 0, 0
-	take := func(c candidate) {
-		k := HitKey(c.hit)
-		if seen[k] {
-			return
-		}
-		line := hitLine(c.hit, false)
-		if size+len(line)+1 > recallBytes {
-			return
-		}
-		size += len(line) + 1
-		out = append(out, c.hit)
-		if seen != nil {
-			seen[k] = true
-		}
-	}
-	for _, c := range cands {
-		if nn < recallNotes {
-			before := len(out)
-			take(c)
-			if len(out) > before {
-				nn++
-			}
-		}
-	}
-	for _, c := range hostCands {
-		if nh < recallHosts {
-			before := len(out)
-			take(c)
-			if len(out) > before {
-				nh++
-			}
+	for i, nh := 0, 0; i < len(hostCands) && nh < recallHosts; i++ {
+		if take(hostCands[i].hit) {
+			c := cloneHost(*hostCands[i].hit.Host)
+			out[len(out)-1].Host = &c
+			nh++
 		}
 	}
 	return out
@@ -395,66 +255,957 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 
 func sameKeys(a, b []string) bool { return strings.Join(a, "\x00") == strings.Join(b, "\x00") }
 
-// resolver is the ssh config's Resolve as machines are compared, each name
-// worked out once.
-func resolver(cfg *SSHConfig) func(string) string {
-	if cfg == nil {
-		return func(s string) string { return s }
-	}
-	memo := map[string]string{}
-	return func(s string) string {
-		r, ok := memo[s]
-		if !ok {
-			r = machineName(cfg.Resolve(s))
-			memo[s] = r
-		}
-		return r
-	}
+// named is a note or a machine of the index (its place in its list) and
+// what in the message named it.
+type named struct {
+	i    int32
+	said string
 }
 
-// anySubject reports a note whose subject may be in the text: a cheap
-// look before a recall with no other key goes through every note.
-func anySubject(notes []*entry, low string, words map[string]bool) bool {
-	for _, e := range notes {
-		if sub := e.meta.subject; sub != "" && mayHold(words, sub) && strings.Contains(low, sub) {
+// group is where the hits of list[a]'s note or machine end, and what
+// named it, in order.
+func group(list []named, a int) (int, []string) {
+	b := a
+	var why []string
+	for ; b < len(list) && list[b].i == list[a].i; b++ {
+		why = append(why, list[b].said)
+	}
+	return b, why
+}
+
+// recallIndex is what a recall looks a message's names up in: the notes'
+// part (yours and the project's, by what names them), made again only
+// when their folders or the ssh config changed, and the machines' part
+// and the names memory knows, made again when anything in memory changed
+// (a turn that reached a machine), from each machine's facts worked out
+// once for its record (hostFacts).
+type recallIndex struct {
+	*notesIndex
+	gen   uint64 // Store.gen it was made at
+	empty bool   // no notes and no machines (the ssh config is not read)
+	c     *recallCache
+
+	hosts []*Host         // the latest used first, then by key
+	known map[string]bool // the names memory knows a machine by
+
+	hostAddr map[string][]int32 // a machine's address -> the machines
+	hostCT   map[string][]int32 // ctN of a container
+	hostName map[string][]int32 // a name it goes by (Host.names)
+	hostKey  map[string][]int32 // its key, case folded (Host.Is)
+	hostMark []uint32           // the mark of the key that last named it
+}
+
+// notesIndex is the notes' part of a recall's index.
+type notesIndex struct {
+	user, proj uint64 // the folders' Store.gens it was made at
+	ssh        *sshIndex
+
+	notes []*entry // yours and the project's, newest first
+
+	noteBy   map[string][]int32 // a note's machine, and its HostName through the ssh config -> the notes
+	noteText map[string][]int32 // an address or a container a note's text names -> the notes
+	subjects map[string][]int32 // a strong subject's first word -> the notes
+	subjAny  []int32            // strong subjects that start with no word character
+	// firstWords has, for a first word's first byte, a bit for its length
+	// (63: longer), so most of a message's words need no map look.
+	firstWords [256]uint64
+
+	weak     map[string]bool // the notes' machines that are no address or container: names memory knows
+	machines map[string]bool // every note's machines (an ssh alias of one is a name memory knows)
+	noteMark []uint32        // the mark of the key that last named it
+}
+
+// sshIndex is what recall knows of an ssh config: the names its Host
+// lines have (no wildcards), and what it said of the ones asked.
+type sshIndex struct {
+	cfg     *SSHConfig
+	names   map[string]bool // case folded (foldKey)
+	lookups map[string]sshLookup
+}
+
+// sshLookup is what the ssh config says of a name: its HostName, and
+// whether a Host line has the name itself.
+type sshLookup struct {
+	hostName string
+	found    bool
+}
+
+// recallCache is a store's recall indexes, a few projects' at most, and
+// what they share.
+type recallCache struct {
+	byProject map[string]*recallIndex
+	ssh       *sshIndex            // the ssh config's, while it is the same
+	hosts     map[*Host]*hostFacts // each machine's, while its record is the same
+	stamp     uint32               // the last mark of markNotes and markHosts
+}
+
+// hostFacts are what a recall's index needs of a machine's record.
+type hostFacts struct {
+	address, ct, key string
+	aliases          []string // what they were worked out from
+
+	weak    []string // the names memory knows it by: its address when that is a name, its aliases that are no container
+	names   []string // Host.names
+	keyFold string   // its key with case folded
+}
+
+// recallIndex is the index a recall of project looks names up in, made
+// again when memory or the ssh config changed; nil when memory holds no
+// note and no machine (and then the ssh config is not read). Call with
+// s.mu held.
+func (s *Store) recallIndex(project string) *recallIndex {
+	user := s.refresh(userDir)
+	var proj map[string]*entry
+	projGen := uint64(0)
+	if validSlug(project) {
+		proj = s.refresh(project)
+		projGen = s.gens[project]
+	}
+	hostFiles := s.refresh(hostsDir)
+	c := &s.recall
+	old := c.byProject[project]
+	if old != nil && old.gen == s.gen {
+		if old.empty {
+			return nil
+		}
+		if s.SSH() == old.ssh.cfg {
+			return old
+		}
+	}
+	if c.byProject == nil || len(c.byProject) >= 8 && old == nil {
+		c.byProject = map[string]*recallIndex{}
+	}
+	if !holdsAny(user, proj, hostFiles) {
+		c.byProject[project] = &recallIndex{gen: s.gen, empty: true}
+		return nil
+	}
+	cfg := s.SSH()
+	if c.ssh == nil || c.ssh.cfg != cfg {
+		c.ssh = newSSHIndex(cfg)
+	}
+	ni := (*notesIndex)(nil)
+	if old != nil && old.notesIndex != nil && old.user == s.gens[userDir] && old.proj == projGen && old.ssh == c.ssh {
+		ni = old.notesIndex // only the machines changed
+	} else {
+		ni = newNotesIndex(c.ssh, notesOf(user), notesOf(proj))
+		ni.user, ni.proj = s.gens[userDir], projGen
+	}
+	ix := c.newRecallIndex(ni, hostsOf(hostFiles))
+	ix.gen = s.gen
+	c.byProject[project] = ix
+	return ix
+}
+
+// holdsAny reports a note among yours or the project's, or a machine.
+func holdsAny(user, proj, hosts map[string]*entry) bool {
+	for _, dir := range []map[string]*entry{user, proj} {
+		for _, e := range dir {
+			if e.note != nil {
+				return true
+			}
+		}
+	}
+	for _, e := range hosts {
+		if e.host != nil {
 			return true
 		}
 	}
 	return false
 }
 
-// noteNamed reports a note named by a key: its hosts name that machine
-// (an ssh alias as its HostName), or its text holds that address or
-// container.
-func noteNamed(e *entry, k key, res func(string) string) bool {
-	if k.kind == keySubject {
-		return false
-	}
-	for _, m := range e.meta.machines {
-		if m == k.name || m == k.resolved {
-			return true
-		}
-		if r := res(m); r != m && (r == k.name || r == k.resolved) {
-			return true
+// hostsOf are a hosts folder's machines, one per key, the latest used
+// first, then by key.
+func hostsOf(files map[string]*entry) []*Host {
+	names := make([]string, 0, len(files))
+	for name, e := range files {
+		if e.host != nil {
+			names = append(names, name)
 		}
 	}
-	return (k.kind == keyIP || k.kind == keyCT) && e.meta.strong[k.name]
+	sort.Strings(names)
+	seen := map[string]bool{}
+	out := make([]*Host, 0, len(names))
+	for _, name := range names {
+		if h := files[name].host; !seen[h.Key] {
+			seen[h.Key] = true
+			out = append(out, h)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].Last.Equal(out[j].Last) {
+			return out[i].Last.After(out[j].Last)
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out
 }
 
-// hostNamed reports a machine named by a key: its address (a container on
-// it too), its container, one of its names.
-func hostNamed(h *Host, k key) bool {
-	switch k.kind {
-	case keyIP:
-		return h.Address == k.name || h.Address == k.resolved
-	case keyCT:
-		return "ct"+h.CT == k.name
+func newSSHIndex(cfg *SSHConfig) *sshIndex {
+	x := &sshIndex{cfg: cfg, names: map[string]bool{}, lookups: map[string]sshLookup{}}
+	if cfg != nil {
+		for _, h := range cfg.Hosts {
+			for _, p := range h.Patterns {
+				if !strings.ContainsAny(p, "*?!") {
+					x.names[foldKey(p)] = true // what Lookup's found needs (literal)
+				}
+			}
+		}
 	}
-	if h.Is(k.name) {
-		return true
+	return x
+}
+
+// resolve is a name as machines are compared through the ssh config, an
+// alias as its HostName: machineName of SSHConfig.Resolve (the name as it
+// is with no config).
+func (x *sshIndex) resolve(name string) string {
+	if x.cfg == nil {
+		return name
 	}
-	r := k.resolved
-	return r != k.name && (h.Address == r || h.Is(r))
+	mn := machineName(name)
+	return x.resolveName(mn, foldKey(mn))
+}
+
+// resolveName is resolve of a name whose machineName is mn, folded fold:
+// the config is asked only when one of its Host lines has the name, once.
+func (x *sshIndex) resolveName(mn, fold string) string {
+	if !x.names[fold] {
+		return mn // Resolve gives the name back
+	}
+	l, ok := x.lookups[mn]
+	if !ok {
+		hn, _, _, found := x.cfg.Lookup(mn)
+		l = sshLookup{hostName: hn, found: found}
+		x.lookups[mn] = l
+	}
+	if l.found && l.hostName != "" {
+		return machineName(l.hostName)
+	}
+	return mn
+}
+
+// newNotesIndex files yours and the project's notes (each newest first)
+// by what names them, newest first, yours first when two are as new.
+func newNotesIndex(ssh *sshIndex, user, proj []*entry) *notesIndex {
+	notes := make([]*entry, 0, len(user)+len(proj))
+	for len(user) > 0 || len(proj) > 0 {
+		if len(proj) == 0 || len(user) > 0 && !newer(*proj[0].note, *user[0].note) {
+			notes, user = append(notes, user[0]), user[1:]
+		} else {
+			notes, proj = append(notes, proj[0]), proj[1:]
+		}
+	}
+	ni := &notesIndex{ssh: ssh, notes: notes, noteBy: map[string][]int32{}, noteText: map[string][]int32{}, subjects: map[string][]int32{},
+		weak: map[string]bool{}, machines: map[string]bool{}, noteMark: make([]uint32, len(notes))}
+	for j, e := range notes {
+		for k, m := range e.meta.machines {
+			ni.noteBy[m] = addIndex(ni.noteBy[m], j)
+			mm := e.meta.machineOf[k]
+			if ssh.cfg != nil {
+				if r := ssh.resolveName(mm.name, mm.fold); r != m {
+					ni.noteBy[r] = addIndex(ni.noteBy[r], j)
+				}
+			}
+			ni.machines[m] = true
+			if !mm.strong {
+				ni.weak[m] = true
+			}
+		}
+		for w := range e.meta.strong {
+			ni.noteText[w] = append(ni.noteText[w], int32(j))
+		}
+		if sub := e.meta.subject; e.meta.subjStrong {
+			if end := e.meta.subjWord; end == 0 {
+				ni.subjAny = append(ni.subjAny, int32(j)) // looked for in every message
+			} else {
+				ni.addSubject(sub[:end], j)
+			}
+		}
+	}
+	return ni
+}
+
+// addSubject files note j under its strong subject's first word w.
+func (ni *notesIndex) addSubject(w string, j int) {
+	ni.subjects[w] = append(ni.subjects[w], int32(j))
+	ni.firstWords[w[0]] |= 1 << min(len(w), 63)
+}
+
+// newRecallIndex is the index of the notes' part ni and the machines.
+func (c *recallCache) newRecallIndex(ni *notesIndex, hosts []*Host) *recallIndex {
+	ix := &recallIndex{notesIndex: ni, c: c, hosts: hosts, known: make(map[string]bool, len(ni.weak)),
+		hostAddr: map[string][]int32{}, hostCT: map[string][]int32{}, hostName: map[string][]int32{}, hostKey: map[string][]int32{},
+		hostMark: make([]uint32, len(hosts))}
+	facts := make(map[*Host]*hostFacts, len(hosts))
+	for k, h := range hosts {
+		f := c.hosts[h]
+		if f == nil || !f.of(h) {
+			f = factsOf(h)
+		}
+		facts[h] = f
+		ix.hostAddr[h.Address] = addIndex(ix.hostAddr[h.Address], k)
+		if h.CT != "" {
+			ix.hostCT["ct"+h.CT] = addIndex(ix.hostCT["ct"+h.CT], k)
+		}
+		for _, n := range f.names {
+			ix.hostName[n] = addIndex(ix.hostName[n], k)
+		}
+		ix.hostKey[f.keyFold] = addIndex(ix.hostKey[f.keyFold], k)
+		for _, w := range f.weak {
+			ix.known[w] = true
+		}
+	}
+	c.hosts = facts // the machines of now only
+	for w := range ni.weak {
+		ix.known[w] = true
+	}
+	// An ssh alias of a machine memory knows: its HostName is a machine's
+	// address or a note's machine, or it is a name a machine goes by.
+	if aliases := ni.ssh.cfg.Aliases(); len(aliases) > 0 {
+		names := map[string]bool{}
+		for _, h := range hosts {
+			for _, n := range facts[h].names {
+				names[n] = true
+			}
+			if h.Key != "" {
+				names[strings.ToLower(strings.TrimSpace(h.Key))] = true
+			}
+		}
+		for _, a := range aliases {
+			a = strings.ToLower(a)
+			if r := ni.ssh.resolve(a); len(ix.hostAddr[r]) > 0 || ni.machines[r] || names[machineName(a)] || names[a] {
+				ix.known[a] = true
+			}
+		}
+	}
+	return ix
+}
+
+// factsOf works out a machine's facts.
+func factsOf(h *Host) *hostFacts {
+	f := &hostFacts{address: h.Address, ct: h.CT, key: h.Key, aliases: append([]string(nil), h.Aliases...), names: h.names(), keyFold: foldKey(h.Key)}
+	if !isStrong(h.Address) {
+		f.weak = append(f.weak, machineName(h.Address))
+	}
+	for _, a := range h.Aliases {
+		if reCTName.FindString(a) == "" {
+			f.weak = append(f.weak, machineName(a))
+		}
+	}
+	return f
+}
+
+// of reports facts worked out from h as it is now (Record adds aliases
+// to a record before it writes it).
+func (f *hostFacts) of(h *Host) bool {
+	if f.address != h.Address || f.ct != h.CT || f.key != h.Key || len(f.aliases) != len(h.Aliases) {
+		return false
+	}
+	for i, a := range h.Aliases {
+		if f.aliases[i] != a {
+			return false
+		}
+	}
+	return true
+}
+
+// addIndex adds i to a list of places made in order, once.
+func addIndex(list []int32, i int) []int32 {
+	if n := len(list); n > 0 && list[n-1] == int32(i) {
+		return list
+	}
+	return append(list, int32(i))
+}
+
+// resolve is a name as machines are compared through the ssh config.
+func (ix *recallIndex) resolve(name string) string { return ix.ssh.resolve(name) }
+
+// nextStamp is a new mark for markNotes and markHosts.
+func (ix *recallIndex) nextStamp() uint32 {
+	c := ix.c
+	c.stamp++
+	if c.stamp == 0 { // after 4 billion keys: no mark left from before
+		for _, x := range c.byProject {
+			clear(x.hostMark)
+			if x.notesIndex != nil {
+				clear(x.noteMark)
+			}
+		}
+		c.stamp = 1
+	}
+	return c.stamp
+}
+
+// markNotes adds the notes of list that st has not marked yet, said
+// named them.
+func (ix *recallIndex) markNotes(out []named, st uint32, list []int32, said string) []named {
+	for _, j := range list {
+		if ix.noteMark[j] != st {
+			ix.noteMark[j] = st
+			out = append(out, named{j, said})
+		}
+	}
+	return out
+}
+
+func (ix *recallIndex) markHosts(out []named, st uint32, list []int32, said string) []named {
+	for _, j := range list {
+		if ix.hostMark[j] != st {
+			ix.hostMark[j] = st
+			out = append(out, named{j, said})
+		}
+	}
+	return out
+}
+
+// hostIs adds the machines name names (Host.Is: its key, or one of the
+// names it goes by).
+func (ix *recallIndex) hostIs(out []named, st uint32, name, said string) []named {
+	mn := machineName(name)
+	if mn == "" {
+		return out
+	}
+	out = ix.markHosts(out, st, ix.hostKey[foldKey(strings.TrimSpace(name))], said)
+	return ix.markHosts(out, st, ix.hostName[mn], said)
+}
+
+// foldKey is s with each character the smallest one it equals with case
+// folded, so two strings are strings.EqualFold when their keys are the
+// same.
+func foldKey(s string) string {
+	ascii := true
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return strings.ToUpper(s) // A is below a, and the Kelvin sign and ſ above both
+	}
+	var b strings.Builder
+	for _, r := range s {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		b.WriteRune(least)
+	}
+	return b.String()
+}
+
+// The message's scan. It reads the message once, as msgKeys read it with
+// five regular expressions, and gives the same keys in the same order:
+// the addresses (msgKeys' reIPv4), the IPv6 addresses in brackets
+// (reIPv6), the containers (reCT), user@name of a name memory knows
+// (reUserHost) and the names memory knows said as words (reWord, of the
+// message in lower case), each once, at most maxKeys; and the notes whose
+// subject's first word it holds (as phraseWords read the words).
+
+// The classes of a message's bytes.
+const (
+	cDigit  = 1 << iota // 0-9
+	cAlnum              // 0-9 A-Z a-z
+	cWord               // 0-9 A-Z a-z _, a word's character to \b
+	cName               // 0-9 A-Z a-z . _ -, user@host's and a word's
+	cPhrase             // 0-9 A-Z a-z _ and every byte past ASCII, a word's to phrase
+	cIPv6               // 0-9 A-F a-f : .
+)
+
+var byteClass = func() (t [256]uint8) {
+	for i := range t {
+		c := byte(i)
+		digit := '0' <= c && c <= '9'
+		if digit {
+			t[i] |= cDigit
+		}
+		if digit || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' {
+			t[i] |= cAlnum | cWord | cName | cPhrase
+		}
+		switch {
+		case c == '_':
+			t[i] |= cWord | cName | cPhrase
+		case c == '.' || c == '-':
+			t[i] |= cName
+		case c >= utf8.RuneSelf:
+			t[i] |= cPhrase
+		}
+		if digit || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F' || c == ':' || c == '.' {
+			t[i] |= cIPv6
+		}
+	}
+	return t
+}()
+
+// foldsToASCII reports the characters past ASCII that a case-insensitive
+// [a-z] takes: ſ (U+017F) and the Kelvin sign (U+212A).
+func foldsToASCII(r rune) bool { return r == 0x17F || r == 0x212A }
+
+// hostAlnum and hostChar are (?i)[a-z0-9] and (?i)[a-z0-9._-].
+func hostAlnum(r rune) bool {
+	return r < utf8.RuneSelf && byteClass[r]&cAlnum != 0 || foldsToASCII(r)
+}
+
+func hostChar(r rune) bool { return r < utf8.RuneSelf && byteClass[r]&cName != 0 || foldsToASCII(r) }
+
+func runeAt(t string, i int) (rune, int) {
+	if t[i] < utf8.RuneSelf {
+		return rune(t[i]), 1
+	}
+	return utf8.DecodeRuneInString(t[i:])
+}
+
+// scanner is one read of a message.
+type scanner struct {
+	t     string
+	ix    *recallIndex
+	seen  map[string]bool
+	keys  []key // the addresses, then the others when the read is done
+	ip6   []key // the others, as found
+	cts   []key
+	users []key
+
+	// Words (reWord's): each is taken when the next is read, for "log in".
+	words   int         // how many were taken
+	nearAt  []int       // which of them are near words
+	knownAt []knownWord // the names memory knows among them
+	tok     [2]wordTok
+	cur     int  // tok[cur] is the word being read
+	pending bool // tok[cur^1] waits for the next word
+
+	subjects  []int32
+	subjWords map[string]bool
+	buf       []byte
+}
+
+// wordTok is a word of the message: where it is in the message and in the
+// message in lower case, and itself in lower case without the dots,
+// hyphens and underscores it ends with (trail of them).
+type wordTok struct {
+	start, end, lowStart, lowEnd int
+	w                            []byte
+	trail                        int
+}
+
+// knownWord is a word that is a name memory knows.
+type knownWord struct {
+	i       int
+	w, said string
+	afterAt bool // an email's host, or user@host's (read as that)
+}
+
+var login = []byte("login")
+
+// scan reads a message: its keys, and the notes whose strong subject's
+// first word it holds (some maybe twice).
+func (ix *recallIndex) scan(t string) ([]key, []int32) {
+	sc := &scanner{t: t, ix: ix, seen: map[string]bool{}}
+	keysOn := true                              // till maxKeys addresses are found
+	namesOn := len(ix.known) > 0                // user@name and words
+	subjOn := len(ix.subjects) > 0              // subjects' first words
+	ipPos, ip6Pos, ctPos, userPos := 0, 0, 0, 0 // where each expression's next match may start
+	pStart, pASCII := -1, true                  // the phrase word being read
+	wStart, wLow, wASCII := -1, 0, true         // the word being read
+	low := 0                                    // where t[i] is in strings.ToLower(t)
+	i := 0
+	for i < len(t) && keysOn {
+		c := t[i]
+		cl := byteClass[c]
+		r, size, lr := rune(c), 1, rune(c)
+		if c >= utf8.RuneSelf {
+			r, size = utf8.DecodeRuneInString(t[i:])
+			lr = unicode.ToLower(r) // an invalid byte is U+FFFD, as strings.ToLower has it
+		} else if 'A' <= c && c <= 'Z' {
+			lr += 'a' - 'A'
+		}
+		if subjOn {
+			if cl&cPhrase != 0 {
+				if pStart < 0 {
+					pStart, pASCII = i, true
+				}
+				pASCII = pASCII && c < utf8.RuneSelf
+			} else if pStart >= 0 {
+				sc.phraseWord(t[pStart:i], pASCII)
+				pStart = -1
+			}
+		}
+		switch {
+		case cl&cDigit != 0:
+			// reIPv4's (^|[^0-9.]): the start, or a character neither a
+			// digit nor a dot that its last match did not take.
+			if i == 0 || i > ipPos && byteClass[t[i-1]]&cDigit == 0 && t[i-1] != '.' {
+				if ipEnd, end, ok := ipv4At(t, i); ok {
+					ipPos = end
+					if ip := net.ParseIP(t[i:ipEnd]); ip != nil && ip.To4() != nil {
+						sc.keys = sc.add(sc.keys, key{said: t[i:ipEnd], name: t[i:ipEnd], kind: keyIP})
+						keysOn = len(sc.keys) < maxKeys // the keys are these addresses
+					}
+				}
+			}
+		case c == '[':
+			if i >= ip6Pos {
+				if end, ok := ipv6At(t, i); ok {
+					ip6Pos = end
+					if in := t[i+1 : end-1]; net.ParseIP(in) != nil && strings.Count(in, ":") >= 2 {
+						sc.ip6 = append(sc.ip6, key{said: t[i:end], name: strings.ToLower(in), kind: keyIP})
+					}
+				}
+			}
+		case c == '@':
+			if namesOn && i > userPos {
+				if start, host, end, ok := userHostAt(t, i, userPos); ok {
+					userPos = end
+					if h := strings.ToLower(strings.TrimRight(t[host:end], ".")); ix.known[h] {
+						sc.users = append(sc.users, key{said: t[start:end], name: h, kind: keyName})
+					}
+				}
+			}
+		case c|0x20 == 'c' || c|0x20 == 'l' || c|0x20 == 'v' || c|0x20 == 'g':
+			if i >= ctPos && (i == 0 || byteClass[t[i-1]]&cWord == 0) {
+				if id, end, ok := ctAt(t, i); ok {
+					ctPos = end
+					sc.cts = append(sc.cts, key{said: t[i:end], name: "ct" + t[id:end], kind: keyCT})
+				}
+			}
+		}
+		if namesOn {
+			// reWord, of the message in lower case.
+			start := lr < utf8.RuneSelf && byteClass[lr]&cAlnum != 0 || lr == 0x17F
+			switch {
+			case wStart < 0:
+				if start {
+					wStart, wLow, wASCII = i, low, c < utf8.RuneSelf
+				}
+			case start || lr == '.' || lr == '_' || lr == '-':
+				wASCII = wASCII && c < utf8.RuneSelf
+			default:
+				sc.word(wStart, i, wLow, low, wASCII)
+				wStart = -1
+			}
+		}
+		if c < utf8.RuneSelf {
+			low++
+		} else {
+			low += utf8.RuneLen(lr)
+		}
+		i += size
+	}
+	if subjOn { // the rest of the message once maxKeys addresses are found: its words only
+		for ; i < len(t); i++ {
+			if c := t[i]; byteClass[c]&cPhrase != 0 {
+				if pStart < 0 {
+					pStart, pASCII = i, true
+				}
+				pASCII = pASCII && c < utf8.RuneSelf
+			} else if pStart >= 0 {
+				sc.phraseWord(t[pStart:i], pASCII)
+				pStart = -1
+			}
+		}
+		if pStart >= 0 {
+			sc.phraseWord(t[pStart:], pASCII)
+		}
+	}
+	if !keysOn {
+		return sc.keys, sc.subjectsFound()
+	}
+	if wStart >= 0 {
+		sc.word(wStart, len(t), wLow, low, wASCII)
+	}
+	sc.take(false)
+	for _, list := range [][]key{sc.ip6, sc.cts, sc.users} {
+		for _, k := range list {
+			sc.keys = sc.add(sc.keys, k)
+		}
+	}
+	for _, kw := range sc.knownAt {
+		if kw.afterAt {
+			continue // user@host was read above; a bare email's host too
+		}
+		if !strings.Contains(kw.w, ".") && Common(kw.w) && !nearAround(sc.nearAt, kw.i) {
+			continue
+		}
+		sc.keys = sc.add(sc.keys, key{said: kw.said, name: kw.w, kind: keyName})
+	}
+	return sc.keys, sc.subjectsFound()
+}
+
+// add adds k to keys unless its name is there already or keys are full.
+func (sc *scanner) add(keys []key, k key) []key {
+	if k.name == "" || sc.seen[k.name] || len(keys) >= maxKeys {
+		return keys
+	}
+	sc.seen[k.name] = true
+	return append(keys, k)
+}
+
+func (sc *scanner) subjectsFound() []int32 {
+	if len(sc.ix.subjAny) == 0 {
+		return sc.subjects
+	}
+	return append(sc.subjects, sc.ix.subjAny...)
+}
+
+// phraseWord looks a word of the message (as phrase reads words) up among
+// the strong subjects' first words.
+func (sc *scanner) phraseWord(w string, ascii bool) {
+	var list []int32
+	if ascii {
+		c := w[0]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if sc.ix.firstWords[c]&(1<<min(len(w), 63)) == 0 {
+			return // no first word starts so and is so long
+		}
+		sc.buf = appendLower(sc.buf[:0], w)
+		if list = sc.ix.subjects[string(sc.buf)]; len(list) == 0 || sc.subjWords[string(sc.buf)] {
+			return
+		}
+		w = string(sc.buf)
+	} else {
+		w = strings.ToLower(w)
+		if list = sc.ix.subjects[w]; len(list) == 0 || sc.subjWords[w] {
+			return
+		}
+	}
+	if sc.subjWords == nil {
+		sc.subjWords = map[string]bool{}
+	}
+	sc.subjWords[w] = true
+	sc.subjects = append(sc.subjects, list...)
+}
+
+// word reads a word (reWord's) of the message, t[start:end], at
+// lowStart:lowEnd of the message in lower case; the word before it is
+// taken now that the one after it is known.
+func (sc *scanner) word(start, end, lowStart, lowEnd int, ascii bool) {
+	w := &sc.tok[sc.cur]
+	w.start, w.end, w.lowStart, w.lowEnd = start, end, lowStart, lowEnd
+	if ascii {
+		w.w = appendLower(w.w[:0], sc.t[start:end])
+	} else {
+		w.w = append(w.w[:0], strings.ToLower(sc.t[start:end])...)
+	}
+	in := len(w.w) >= 2 && w.w[0] == 'i' && w.w[1] == 'n'
+	n := len(w.w)
+	for n > 0 && (w.w[n-1] == '.' || w.w[n-1] == '-' || w.w[n-1] == '_') {
+		n--
+	}
+	w.trail = len(w.w) - n
+	w.w = w.w[:n]
+	sc.take(in)
+	sc.pending = true
+	sc.cur ^= 1
+}
+
+// take takes the word waiting for the one after it: "log" before a word
+// that starts with "in" is "login".
+func (sc *scanner) take(nextIn bool) {
+	if !sc.pending {
+		return
+	}
+	sc.pending = false
+	p := &sc.tok[sc.cur^1]
+	i := sc.words
+	sc.words++
+	w := p.w
+	if nextIn && string(w) == "log" {
+		w = login
+	}
+	if near[string(w)] {
+		sc.nearAt = append(sc.nearAt, i)
+	}
+	if !sc.ix.known[string(w)] {
+		return
+	}
+	said := sc.t[p.start : p.end-p.trail]
+	if p.lowStart == p.start && p.lowEnd-p.lowStart == p.end-p.start {
+		said = sc.t[p.start : p.start+len(w)] // as msgKeys cut it ("log i" for "login")
+	}
+	sc.knownAt = append(sc.knownAt, knownWord{i: i, w: string(w), said: said, afterAt: p.start > 0 && sc.t[p.start-1] == '@'})
+}
+
+// nearAround reports a near word within three words of word i (at is in
+// order).
+func nearAround(at []int, i int) bool {
+	k := sort.SearchInts(at, i-3)
+	for ; k < len(at) && at[k] <= i+3; k++ {
+		if at[k] != i {
+			return true
+		}
+	}
+	return false
+}
+
+// appendLower appends s (ASCII) in lower case.
+func appendLower(b []byte, s string) []byte {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b = append(b, c)
+	}
+	return b
+}
+
+// ipv4At reads the address reIPv4 finds at i, a run of digits after the
+// start or after a character that is neither a digit nor a dot: four runs
+// of one to three digits joined by dots, then the end, a character that
+// is neither a digit nor a dot, or a dot and then the end or a character
+// that is not a digit. ipEnd is the address's end, end the match's (what
+// after it the expression takes).
+func ipv4At(t string, i int) (ipEnd, end int, ok bool) {
+	j := i
+	for part := 0; part < 4; part++ {
+		k := j
+		for k < len(t) && k-j <= 3 && byteClass[t[k]]&cDigit != 0 {
+			k++
+		}
+		if k == j || k-j > 3 {
+			return 0, 0, false
+		}
+		j = k
+		if part < 3 {
+			if j >= len(t) || t[j] != '.' {
+				return 0, 0, false
+			}
+			j++
+		}
+	}
+	if j == len(t) {
+		return j, j, true
+	}
+	if t[j] != '.' { // nor a digit: the run ended
+		_, w := runeAt(t, j)
+		return j, j + w, true
+	}
+	if j+1 == len(t) {
+		return j, j + 1, true
+	}
+	if byteClass[t[j+1]]&cDigit != 0 {
+		return 0, 0, false // 1.2.3.4.5
+	}
+	_, w := runeAt(t, j+1)
+	return j, j + 1 + w, true
+}
+
+// ipv6At reads reIPv6's [address] at i (a "["): one hex digit, colon or
+// dot or more, then "]".
+func ipv6At(t string, i int) (end int, ok bool) {
+	k := i + 1
+	for k < len(t) && byteClass[t[k]]&cIPv6 != 0 {
+		k++
+	}
+	if k == i+1 || k >= len(t) || t[k] != ']' {
+		return 0, false
+	}
+	return k + 1, true
+}
+
+var ctWords = []string{"ct", "lxc", "vm", "container", "guest"}
+
+// ctAt reads the container reCT finds at i (at a word's start): ct, lxc,
+// vm, container or guest in any case, spaces, maybe a # and spaces, then
+// 2 to 6 digits that no letter, digit or _ follows. id is where the
+// digits start, end where they end.
+func ctAt(t string, i int) (id, end int, ok bool) {
+	j := -1
+	for _, w := range ctWords {
+		if j = foldPrefix(t, i, w); j >= 0 {
+			break
+		}
+	}
+	if j < 0 {
+		return 0, 0, false
+	}
+	j = skipSpace(t, j)
+	if j < len(t) && t[j] == '#' {
+		j = skipSpace(t, j+1)
+	}
+	k := j
+	for k < len(t) && byteClass[t[k]]&cDigit != 0 {
+		k++
+	}
+	if n := k - j; n < 2 || n > 6 || k < len(t) && byteClass[t[k]]&cWord != 0 {
+		return 0, 0, false
+	}
+	return j, k, true
+}
+
+// foldPrefix is where the word w (lower-case letters) ends in t at i, its
+// letters in either case and an s also as ſ (as (?i) folds it); -1 when
+// it is not there.
+func foldPrefix(t string, i int, w string) int {
+	for k := 0; k < len(w); k++ {
+		switch {
+		case i < len(t) && t[i]|0x20 == w[k]:
+			i++
+		case w[k] == 's' && strings.HasPrefix(t[i:], "ſ"):
+			i += len("ſ")
+		default:
+			return -1
+		}
+	}
+	return i
+}
+
+// skipSpace is where \s* (tab, newline, form feed, carriage return,
+// space) ends from i.
+func skipSpace(t string, i int) int {
+	for i < len(t) && (t[i] == ' ' || t[i] == '\t' || t[i] == '\n' || t[i] == '\f' || t[i] == '\r') {
+		i++
+	}
+	return i
+}
+
+// userHostAt reads the user@host reUserHost finds with its @ at a and its
+// start at from or after: name characters from a word's edge on (\b) up
+// to the @, then a host that starts with a letter or a digit and ends
+// with the last one of its name characters. host is where the host
+// starts.
+func userHostAt(t string, a, from int) (start, host, end int, ok bool) {
+	lo := a
+	for lo > from {
+		r, w := rune(t[lo-1]), 1
+		if r >= utf8.RuneSelf {
+			r, w = utf8.DecodeLastRuneInString(t[:lo])
+		}
+		if !hostChar(r) || lo-w < from {
+			break
+		}
+		lo -= w
+	}
+	start = -1
+	for p := lo; p < a; {
+		before := p > 0 && byteClass[t[p-1]]&cWord != 0
+		if before != (byteClass[t[p]]&cWord != 0) {
+			start = p
+			break
+		}
+		_, w := runeAt(t, p)
+		p += w
+	}
+	if start < 0 || a+1 >= len(t) {
+		return 0, 0, 0, false
+	}
+	host = a + 1
+	r, w := runeAt(t, host)
+	if !hostAlnum(r) {
+		return 0, 0, 0, false
+	}
+	end = host + w
+	for k := end; k < len(t); {
+		r, w := runeAt(t, k)
+		if !hostChar(r) {
+			break
+		}
+		k += w
+		if hostAlnum(r) {
+			end = k
+		}
+	}
+	return start, host, end, true
 }
 
 // RecallMachine is what memory knows of the machine a command reached (or

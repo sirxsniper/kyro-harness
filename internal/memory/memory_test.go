@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -741,13 +742,32 @@ func TestMergeLeavesImportCopies(t *testing.T) {
 	}
 }
 
-// Recall looks at every message: with 2,000 notes and 200 machines it
-// takes under 5 ms.
+// Recall looks at every message: with 2,000 notes, 200 machines and 60
+// ssh hosts it takes well under 5 ms.
 func BenchmarkRecall(b *testing.B) {
 	s := benchStore(b)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		s.Recall("can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move", proj, map[string]bool{})
+	for _, c := range recallMessages() {
+		b.Run(c.what, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				s.Recall(c.msg, proj, map[string]bool{})
+			}
+		})
+	}
+}
+
+// recallMessages are what TestRecallUnder5ms and BenchmarkRecall time: a
+// message, one naming nothing, and a pasted access log of 200 KB with
+// thousands of addresses.
+func recallMessages() []struct{ what, msg string } {
+	var log strings.Builder
+	for i := 0; log.Len() < 200<<10; i++ {
+		fmt.Fprintf(&log, "10.%d.%d.%d - - [28/Dec/2026:10:00:%02d] \"GET /api/items/%d HTTP/1.1\" 200 512\n", i%250, (i/250)%250, i%200, i%60, i)
+	}
+	return []struct{ what, msg string }{
+		{"a message", "can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move"},
+		{"a message naming nothing", "please tidy the README intro and fix the typo in the second paragraph"},
+		{"a 200 KB pasted log", "why does this fail?\n" + log.String()},
 	}
 }
 
@@ -782,47 +802,76 @@ func benchStore(tb testing.TB) *Store {
 	return s
 }
 
+// Recall runs on every message: with 2,000 notes, 200 machines and 60
+// ssh hosts it takes under 5 ms a call, at its best of five rounds
+// (another program may have the CPU in one). On CI (CI set: a shared
+// runner, a slower CPU) the budget is 5 calibrations, a fixed piece of
+// work timed in the same test (calibrate): 0.7 to 1.3 ms on the PC the 5 ms
+// were set on, where the recall before the index took 2 to 16 ms here
+// and 30 to 81 ms on CI, and this one 0.05 to 0.15.
 func TestRecallUnder5ms(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing")
 	}
 	s := benchStore(t)
-	// A pasted access log: 200 KB, thousands of addresses.
-	var log strings.Builder
-	for i := 0; log.Len() < 200<<10; i++ {
-		fmt.Fprintf(&log, "10.%d.%d.%d - - [28/Dec/2026:10:00:%02d] \"GET /api/items/%d HTTP/1.1\" 200 512\n", i%250, (i/250)%250, i%200, i%60, i)
+	calib := calibrate()
+	budget, why := 5*time.Millisecond, "5 ms"
+	if os.Getenv("CI") != "" {
+		budget, why = 5*calib, fmt.Sprintf("5 calibrations of %v", calib)
 	}
-	for _, c := range []struct{ what, msg string }{
-		{"a message", "can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move"},
-		{"a message naming nothing", "please tidy the README intro and fix the typo in the second paragraph"},
-		{"a 200 KB pasted log", "why does this fail?\n" + log.String()},
-	} {
-		// The CPU time the recalls take, the best of three rounds: what
-		// recall costs, not how busy the computer is. The RC round's whole
-		// run measured the clock while another job held the CPU at 96%,
-		// and the pasted log took 21.7 ms (alone: 17 to 19 ms then, 8.4
-		// ms idle); with every CPU busy the clock gave 22 to 44 ms.
-		const n, rounds = 40, 3
-		per, wall := time.Duration(1<<62), time.Duration(1<<62)
-		for r := 0; r < rounds; r++ {
-			c0, cpu := cpuTime()
-			w0 := time.Now()
-			for i := 0; i < n; i++ {
-				s.Recall(c.msg, proj, map[string]bool{})
-			}
-			w := time.Since(w0) / n
-			wall = min(wall, w)
-			if c1, _ := cpuTime(); cpu {
-				w = (c1 - c0) / n
-			}
-			per = min(per, w)
-		}
-		t.Logf("recall with 2,000 notes, 200 machines and 60 ssh hosts, %s: %v CPU (%v by the clock)", c.what, per, wall)
-		if per > 5*time.Millisecond*4 { // a slow CI runner gets four times the budget
-			t.Errorf("recall of %s takes %v", c.what, per)
+	for _, c := range recallMessages() {
+		per := timePer(func() { s.Recall(c.msg, proj, map[string]bool{}) })
+		t.Logf("recall with 2,000 notes, 200 machines and 60 ssh hosts, %s: %v a call (calibration %v)", c.what, per, calib)
+		if per > budget {
+			t.Errorf("recall of %s takes %v, over %s", c.what, per, why)
 		}
 	}
 }
+
+// timePer is how long f takes, the best of five rounds of at least 50 ms
+// each: Windows' clock may move in steps of half a millisecond.
+func timePer(f func()) time.Duration {
+	best := time.Hour
+	for round := 0; round < 5; round++ {
+		n, took, start := 0, time.Duration(0), time.Now()
+		for took < 50*time.Millisecond {
+			f()
+			n++
+			took = time.Since(start)
+		}
+		best = min(best, took/time.Duration(n))
+	}
+	return best
+}
+
+var calibSink int
+
+// calibrate is how long this machine takes for a fixed piece of work of
+// the kind a recall does (map looks and inserts of short strings, case
+// changes, a sort), the best of five rounds: 0.7 to 1.3 ms on the PC
+// TestRecallUnder5ms's 5 ms were set on (a Ryzen 9 9950X3D).
+func calibrate() time.Duration {
+	words := make([]string, 2000)
+	for i := range words {
+		words[i] = fmt.Sprintf("Box%d.lan 192.0.%d.%d", i, i%250, i%200)
+	}
+	return timePer(func() {
+		for rep := 0; rep < calibReps; rep++ {
+			m := make(map[string]int, len(words))
+			for i, w := range words {
+				m[strings.ToLower(w)] = i
+			}
+			for _, w := range words {
+				calibSink += m[strings.ToLower(w)]
+			}
+			sorted := append([]string(nil), words...)
+			sort.Strings(sorted)
+			calibSink += len(sorted[0])
+		}
+	})
+}
+
+const calibReps = 3
 
 // A start counts notes by their files' names (nothing read), the same as
 // Count; a recall makes no word counts (a search does, once); a long

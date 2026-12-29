@@ -140,6 +140,17 @@ type noteMeta struct {
 	subject  string          // its subject as subjects are compared
 	machines []string        // its hosts as machines are compared (SameMachine)
 	strong   map[string]bool // the addresses and containers its text names (ctN)
+	// What recall's index (recall.go) needs of it.
+	subjStrong bool          // strongSubject(subject): saying it brings the note up
+	subjWord   int           // where the subject's first word ends (0: it starts with no word character)
+	machineOf  []machineMeta // of each of machines
+}
+
+// machineMeta is one of a note's machines as recall's index files it.
+type machineMeta struct {
+	name   string // machineName of it: what the ssh config is asked
+	fold   string // name with case folded (foldKey), to see whether a Host line has it
+	strong bool   // an address or a container (isStrong)
 }
 
 // noteWords are a note's words, for a search: made the first time one
@@ -157,7 +168,13 @@ func metaOf(n Note) noteMeta {
 	for _, h := range n.Hosts {
 		if k := machineName(h); k != "" {
 			m.machines = append(m.machines, k)
+			name := machineName(k)
+			m.machineOf = append(m.machineOf, machineMeta{name: name, fold: foldKey(name), strong: isStrong(k)})
 		}
+	}
+	m.subjStrong = strongSubject(m.subject)
+	for m.subjWord < len(m.subject) && wordChar(m.subject[m.subjWord]) {
+		m.subjWord++
 	}
 	for _, w := range tokens(n.Text) {
 		if isStrong(w) {
