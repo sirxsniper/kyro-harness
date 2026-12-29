@@ -45,11 +45,13 @@ func (d *Desktop) Import(choice api.ImportChoice) (api.ImportResult, error) {
 	return res, nil
 }
 
-// shortLines are lines cut at most runes each.
+// shortLines are lines cut at most runes each, each on one line (a line
+// break in a problem would start what reads as another log line).
 func shortLines(lines []string, most int) []string {
 	out := make([]string, len(lines))
 	for i, l := range lines {
-		if r := []rune(strings.TrimSpace(l)); len(r) > most {
+		l = strings.Join(strings.Fields(l), " ")
+		if r := []rune(l); len(r) > most {
 			l = string(r[:most-1]) + "…"
 		}
 		out[i] = strings.TrimSpace(l)

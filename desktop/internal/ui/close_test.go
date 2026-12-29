@@ -179,6 +179,10 @@ func TestImportLogNamesItsProblems(t *testing.T) {
 	if !strings.Contains(string(b), "INFO import: 5 copied, 1 problem: "+advice) {
 		t.Fatalf("desktop.log: %s", b)
 	}
+	// a problem with line breaks stays on its log line (kd-014 review nit)
+	if got := shortLines([]string{"skills: x could not be read:\n  open x: denied\r\n"}, 200); len(got) != 1 || got[0] != "skills: x could not be read: open x: denied" {
+		t.Fatalf("one line: %q", got)
+	}
 }
 
 // On start, Reopen asks for "continue": the conversation the user left
