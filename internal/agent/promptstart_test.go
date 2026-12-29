@@ -361,7 +361,7 @@ func TestFingerprintSeesOtherProcess(t *testing.T) {
 	if got[1].system != got[0].system {
 		t.Fatal("the running conversation keeps its prompt")
 	}
-	if !strings.Contains(got[1].last, "[Kyro] Skills changed: now off: beta. They are in your list from the next conversation; load any by name now.") || strings.Contains(got[1].last, "# Skills") {
+	if !strings.Contains(got[1].last, "[Kyro] Skills changed: now off: beta. Do not load them: they leave your list from the next conversation.") || strings.Contains(got[1].last, "# Skills") {
 		t.Fatalf("the short note: %q", got[1].last)
 	}
 	if err := a.Run(context.Background(), "third"); err != nil {

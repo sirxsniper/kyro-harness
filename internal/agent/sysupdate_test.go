@@ -25,7 +25,7 @@ func TestSystemChangesBySection(t *testing.T) {
 	if !strings.Contains(got, "# Project instructions (KYRO.md)\nUse spaces.") || strings.Contains(got, "You are Kyro") {
 		t.Fatalf("only the changed part, whole: %q", got)
 	}
-	if !strings.HasSuffix(got, "\n\n[Kyro] Skills changed: now off: git. They are in your list from the next conversation; load any by name now.") || strings.Contains(got, "no longer apply") {
+	if !strings.HasSuffix(got, "\n\n[Kyro] Skills changed: now off: git. Do not load them: they leave your list from the next conversation.") || strings.Contains(got, "no longer apply") {
 		t.Fatalf("a list of skills gone is said in its own short note: %q", got)
 	}
 }
@@ -40,7 +40,7 @@ func TestSkillsChangeNoteIsShort(t *testing.T) {
 	next := block("- alpha: A.", "- beta: B, said anew.", "- epsilon: E.", "- gamma: G.", "- Also (load by name): omega")
 	known := map[string]bool{"alpha": true, "beta": true, "delta": true, "gamma": true, "omega": true, "zeta": true}
 	got := systemChangesWith(cur, next, known)
-	want := "[Kyro] Skills changed: now on: alpha; now off: delta, zeta; new: epsilon; described anew: beta. They are in your list from the next conversation; load any by name now."
+	want := "[Kyro] Skills changed: now on: alpha; now off: delta, zeta; new: epsilon; described anew: beta. Those now on, new or described anew are in your list from the next conversation; load any by name now. Those now off leave it: do not load them."
 	if got != want {
 		t.Fatalf("note:\n%s\nwant\n%s", got, want)
 	}
@@ -75,7 +75,7 @@ func TestSkillsNoteBesideAnInstructionsSkillsPart(t *testing.T) {
 	if got := systemChangesWith(cur, cur, map[string]bool{"alpha": true, "python": true}); got != "" {
 		t.Fatalf("nothing changed: %q", got)
 	}
-	if got := systemChangesWith(cur, sys(notes, python), map[string]bool{"alpha": true, "python": true}); got != "[Kyro] Skills changed: now off: alpha. They are in your list from the next conversation; load any by name now." {
+	if got := systemChangesWith(cur, sys(notes, python), map[string]bool{"alpha": true, "python": true}); got != "[Kyro] Skills changed: now off: alpha. Do not load them: they leave your list from the next conversation." {
 		t.Fatalf("a skill off, said alone: %q", got)
 	}
 	edited := strings.Replace(notes, "British English", "plain English", 1)

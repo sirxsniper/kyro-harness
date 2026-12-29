@@ -215,7 +215,17 @@ func skillsChanged(oldBlock, newBlock string, known map[string]bool) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "[Kyro] Skills changed: " + strings.Join(parts, "; ") + ". They are in your list from the next conversation; load any by name now."
+	note := "[Kyro] Skills changed: " + strings.Join(parts, "; ") + "."
+	switch {
+	case len(off) == 0:
+		note += " They are in your list from the next conversation; load any by name now."
+	case len(on)+len(added)+len(desc) == 0:
+		// Off only: they are not to be loaded, now or later.
+		note += " Do not load them: they leave your list from the next conversation."
+	default:
+		note += " Those now on, new or described anew are in your list from the next conversation; load any by name now. Those now off leave it: do not load them."
+	}
+	return note
 }
 
 // skillLines are the skills a # Skills block lists, and the description of
