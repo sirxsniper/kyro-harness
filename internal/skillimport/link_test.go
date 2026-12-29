@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 func TestParseLink(t *testing.T) {
@@ -67,7 +69,7 @@ func TestParseLink(t *testing.T) {
 		{"https://example.com/plugins/index.json", Link{Kind: "index", URL: "https://example.com/plugins/index.json"}, ""},
 		{"https://example.com/skills/x/SKILL.md", Link{Kind: "file", URL: "https://example.com/skills/x/SKILL.md", File: "SKILL.md"}, ""},
 		// Refused.
-		{"http://github.com/o/r", Link{}, "E2"},
+		{"http://example.com/o/r.git", Link{}, "E2"},
 		{"git+http://example.com/r.git", Link{}, "E2"},
 		{"ssh://git@example.com/r.git", Link{}, "E3"},
 		{"git@example.com:team/r.git", Link{}, "E3"},
@@ -193,4 +195,35 @@ func TestLocalPathBeatsShorthand(t *testing.T) {
 		t.Fatalf("~/: %+v %v", l, err)
 	}
 	os.Chdir(t.TempDir())
+}
+
+// An http link to GitHub, GitLab or Codeberg is taken as its https one,
+// and said so; any other http link is refused.
+func TestHTTPLinkToGitHubIsHTTPS(t *testing.T) {
+	l, err := ParseLink("http://github.com/anthropics/skills")
+	if err != nil || l.Kind != "git" || l.Repo != "https://github.com/anthropics/skills.git" || !strings.Contains(l.Note, "Using https://github.com/anthropics/skills (Kyro fetches over https only).") {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if _, err := ParseLink("http://codeberg.org/o/r/src/branch/main/skills/x"); err != nil {
+		t.Fatalf("codeberg: %v", err)
+	}
+	if _, err := ParseLink("http://example.com/o/r"); Code(err) != "E2" {
+		t.Fatalf("another host: %v", err)
+	}
+}
+
+// A host's sign-in request (GitHub's answer for a repository that is not
+// there, or a private one) leads with the likely typo; the git command to
+// check a private one is Kyro Code's only, a terminal's.
+func TestSignInErrorLeadsWithTypo(t *testing.T) {
+	repo := "https://github.com/anthropics/no-such-repo-xyz"
+	if got := errSignIn("github.com", repo).Error(); !strings.HasPrefix(got, "Nothing found at "+repo+": check the link for a typo.") || !strings.Contains(got, "git ls-remote "+repo) {
+		t.Fatalf("Kyro Code: %s", got)
+	}
+	was := product.Get()
+	product.Set(product.KyroDesktop)
+	defer product.Set(was)
+	if got := errSignIn("github.com", repo).Error(); !strings.HasPrefix(got, "Nothing found at "+repo+": check the link for a typo.") || strings.Contains(got, "git ls-remote") || strings.Contains(got, "terminal") {
+		t.Fatalf("Kyro Desktop: %s", got)
+	}
 }

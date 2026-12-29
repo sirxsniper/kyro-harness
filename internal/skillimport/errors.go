@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 // Error is an import's failure in plain words, with its code (E1…E22) for
@@ -55,8 +57,14 @@ func errNothing(x, ref, path string) *Error {
 	return fail("E5", "Nothing found at %s: check the link, the branch (%s) and the folder (%s).", x, ref, path)
 }
 
+// errSignIn: the host asked for a sign-in, which over https is what it
+// answers for a repository that is not there as for a private one, so the
+// likely typo comes first; the git command only where there is a terminal.
 func errSignIn(host, repo string) *Error {
-	return fail("E6", "%s asked for a sign-in for %s. Kyro does not sign in for you; if the repository is private, check that `git ls-remote %s` works in a terminal, then try again.", host, repo, repo)
+	if product.Get().ID == product.KyroDesktop.ID {
+		return fail("E6", "Nothing found at %s: check the link for a typo. If the repository is private, Kyro uses the sign-in git has saved on this computer (%s asked for one); Kyro does not sign in for you.", repo, host)
+	}
+	return fail("E6", "Nothing found at %s: check the link for a typo. If the repository is private, Kyro uses the sign-in git has saved (%s asked for one); check that `git ls-remote %s` works in a terminal, then try again.", repo, host, repo)
 }
 
 func errTooBig(x, ref, path string) *Error {

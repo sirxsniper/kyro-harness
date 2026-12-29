@@ -110,6 +110,15 @@ func parseOne(s, base, home string) (Link, error) {
 	case strings.HasPrefix(low, "javascript:"), strings.HasPrefix(low, "data:"), strings.HasPrefix(low, "vbscript:"):
 		return Link{}, errUnknown(s)
 	case strings.HasPrefix(low, "http://"):
+		// GitHub, GitLab and Codeberg serve https only: their http link is
+		// taken as its https one, said, as git@github.com:o/r is.
+		if u, err := url.Parse(s); err == nil && httpsOnlyHost[strings.ToLower(u.Host)] {
+			l, err := parseHTTPS("https://" + s[len("http://"):])
+			if err == nil {
+				l.Note = "Using https://" + s[len("http://"):] + " (Kyro fetches over https only)."
+			}
+			return l, err
+		}
 		return Link{}, errHTTP()
 	case strings.HasPrefix(low, "ssh://"), strings.HasPrefix(low, "git://"):
 		return Link{}, errSSH(s)
@@ -368,6 +377,9 @@ func cleanPath(p string) string {
 	}
 	return strings.Join(keep, "/")
 }
+
+// httpsOnlyHost are the hosts whose http link Kyro takes as https.
+var httpsOnlyHost = map[string]bool{"github.com": true, "www.github.com": true, "gitlab.com": true, "www.gitlab.com": true, "codeberg.org": true}
 
 // parseHTTPS reads an https link.
 func parseHTTPS(s string) (Link, error) {

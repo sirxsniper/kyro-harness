@@ -697,7 +697,7 @@ func gitInsteadOf(t *testing.T, repo, address string) string {
 // https download that is sent on to http is refused too.
 func TestHTTPSOnly(t *testing.T) {
 	env := newEnv(t)
-	for _, src := range []string{"http://github.com/o/r", "http://example.com/x.zip", "git+http://example.com/r.git"} {
+	for _, src := range []string{"http://example.com/o/r.git", "http://example.com/x.zip", "git+http://example.com/r.git"} {
 		if _, err := env.add(Request{Source: src, Yes: true}, nil); Code(err) != "E2" {
 			t.Errorf("%s: %v", src, err)
 		}
