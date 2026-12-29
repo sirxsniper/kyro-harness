@@ -1047,18 +1047,27 @@ type Closed struct {
 	Jobs   []string      `json:"jobs,omitempty"`
 }
 
+// leftRunning reports whether this process leaves the jobs its tools
+// started running as it closes (tools.LeaveRunning: kyro --kill, kyro
+// stop, SIGTERM, the console window closed); a test sets it.
+var leftRunning = tools.Leaving
+
 // AtClose says what is still at work as Kyro closes: the workflow's phase
-// and the agents and jobs running. It is false when nothing is.
+// and the agents and jobs running. It is false when nothing is. The jobs
+// are left out when Kyro leaves them running: they did not stop, and a
+// reopened session must not start a second copy of them.
 func (a *Agent) AtClose() (Closed, bool) {
 	var c Closed
 	if _, wf := a.state.Snapshot(); wf != nil && wf.Phase != "done" {
 		c.Phase = wf.Phase
 	}
+	leaving := leftRunning()
 	for _, it := range a.bg.List() {
 		switch {
 		case !it.Running:
 		case it.Kind == tools.KindAgent:
 			c.Agents = append(c.Agents, ClosedAgent{ID: it.ID, Role: it.Role})
+		case leaving:
 		default:
 			c.Jobs = append(c.Jobs, it.Label)
 		}
