@@ -59,7 +59,10 @@ func (a *Agent) secretsNote(text string) string {
 	if other {
 		b.WriteString(" When the work with a token or key is done, tell the user to revoke it and make a new one, since it was typed into the chat.")
 	}
-	b.WriteString(" Kyro forgets it when this session closes.")
+	// A model that was asked to remember it says so plainly: the RC live
+	// run's model answered "Remembered" for a password held this session
+	// only, which memory refuses.
+	b.WriteString(" Kyro forgets it when this session closes, and memory never keeps it: if the user asked you to remember it, tell them it is kept for this session only.")
 	return b.String()
 }
 
