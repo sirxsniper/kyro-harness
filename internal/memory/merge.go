@@ -11,11 +11,19 @@ import (
 
 // Merge copies the notes of the memory in from into the memory in to whose
 // text is not there yet, folder by folder (Kyro Desktop's own into the
-// memory it shares with Kyro Code, once): a note whose id is taken there by
-// another text gets the next free id (-2, -3…); machines not recorded
-// there are copied too. The originals stay. It works under to's lock, so
-// a Kyro Code writing there meanwhile is never half merged, and writes
-// from/.shared when it is done. It returns how many notes it copied.
+// memory it shares with Kyro Code, once); machines not recorded there are
+// copied too. The originals stay. It works under to's lock, so a Kyro Code
+// writing there meanwhile is never half merged, and writes from/.shared
+// when it is done. It returns how many notes it copied.
+//
+// Kyro Desktop 0.1.2's import ("Your instructions and memory") copied
+// Kyro Code's notes into its own memory, ids and all, so from holds copies
+// of notes Kyro Code changed or forgot since. A note whose id to has is
+// that note: Kyro Code's stays, and no second copy of its old text is
+// written, unless both are new notes saved in the same second (the -2, -3…
+// rule). A note to does not have that was written in the same batch as
+// those copies (the import) is one Kyro Code forgot: it is not brought
+// back. A machine record the same.
 func Merge(from, to string) (copied int, err error) {
 	if filepath.Clean(from) == filepath.Clean(to) {
 		return 0, nil
@@ -33,6 +41,12 @@ func Merge(from, to string) (copied int, err error) {
 		return 0, err
 	}
 	defer unlock()
+	var copies []time.Time
+	for _, d := range list {
+		if name := d.Name(); d.IsDir() && (name == userDir || validSlug(name)) {
+			copies = append(copies, importCopies(filepath.Join(from, name), filepath.Join(to, name))...)
+		}
+	}
 	var errs []error
 	for _, d := range list {
 		name := d.Name()
@@ -40,13 +54,13 @@ func Merge(from, to string) (copied int, err error) {
 			continue
 		}
 		if name == hostsDir {
-			errs = append(errs, mergeHosts(filepath.Join(from, name), filepath.Join(to, name)))
+			errs = append(errs, mergeHosts(filepath.Join(from, name), filepath.Join(to, name), copies))
 			continue
 		}
 		if name != userDir && !validSlug(name) {
 			continue
 		}
-		n, err := mergeNotes(filepath.Join(from, name), filepath.Join(to, name))
+		n, err := mergeNotes(filepath.Join(from, name), filepath.Join(to, name), copies)
 		copied += n
 		errs = append(errs, err)
 	}
@@ -57,9 +71,47 @@ func Merge(from, to string) (copied int, err error) {
 	return copied, os.WriteFile(filepath.Join(from, ".shared"), []byte(mark), 0o600)
 }
 
-// mergeNotes copies one folder's notes whose text the other folder does not
-// hold, and its .project when that has none.
-func mergeNotes(from, to string) (int, error) {
+// copiedLater reports a note file written well after the note was first
+// saved (its id): a copy, or a note changed since.
+func copiedLater(id string, mod time.Time) bool {
+	saved, err := time.ParseInLocation(idLayout, baseID(id), time.Local)
+	return err == nil && mod.After(saved.Add(time.Minute))
+}
+
+// importCopies are when the notes of from that to holds under the same id
+// were written there: the time of the import that copied them.
+func importCopies(from, to string) []time.Time {
+	var out []time.Time
+	list, _ := os.ReadDir(from)
+	for _, e := range list {
+		id := strings.TrimSuffix(e.Name(), ".md")
+		if e.IsDir() || !reID.MatchString(id) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(to, e.Name())); err != nil {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && copiedLater(id, fi.ModTime()) {
+			out = append(out, fi.ModTime())
+		}
+	}
+	return out
+}
+
+// nearCopies reports a file written in the same few seconds as the
+// import's copies.
+func nearCopies(mod time.Time, copies []time.Time) bool {
+	for _, c := range copies {
+		if d := mod.Sub(c); d > -5*time.Second && d < 5*time.Second {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeNotes copies one folder's notes as Merge says, and its .project
+// when the other has none.
+func mergeNotes(from, to string, copies []time.Time) (int, error) {
 	list, err := os.ReadDir(from)
 	if err != nil {
 		return 0, err
@@ -98,11 +150,18 @@ func mergeNotes(from, to string) (int, error) {
 		if text == "" || have[text] {
 			continue
 		}
-		// The id is when the note was first saved: kept, unless a note of
-		// another text has it there.
+		var mod time.Time
+		if fi, err := e.Info(); err == nil {
+			mod = fi.ModTime()
+		}
 		free := id
 		if _, err := os.Stat(filepath.Join(to, id+".md")); err == nil {
-			free = freeID(to, baseID(id))
+			if copiedLater(id, mod) {
+				continue // the same note, changed in one app since: Kyro Code's stays
+			}
+			free = freeID(to, baseID(id)) // two new notes saved in the same second
+		} else if copiedLater(id, mod) && nearCopies(mod, copies) {
+			continue // copied from Kyro Code by Kyro Desktop 0.1.2, and forgotten there since
 		}
 		if err := writeFile(filepath.Join(to, free+".md"), b); err != nil {
 			return copied, err
@@ -114,7 +173,7 @@ func mergeNotes(from, to string) (int, error) {
 }
 
 // mergeHosts copies the machine records the other memory does not have.
-func mergeHosts(from, to string) error {
+func mergeHosts(from, to string, copies []time.Time) error {
 	list, err := os.ReadDir(from)
 	if err != nil {
 		return err
@@ -125,6 +184,9 @@ func mergeHosts(from, to string) error {
 		}
 		if _, err := os.Stat(filepath.Join(to, e.Name())); err == nil {
 			continue
+		}
+		if fi, err := e.Info(); err == nil && nearCopies(fi.ModTime(), copies) {
+			continue // copied from Kyro Code by Kyro Desktop 0.1.2, and forgotten there since
 		}
 		b, err := os.ReadFile(filepath.Join(from, e.Name()))
 		if err != nil {

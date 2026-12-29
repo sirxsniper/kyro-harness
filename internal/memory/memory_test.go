@@ -658,25 +658,86 @@ func TestMergeDesktopIntoShared(t *testing.T) {
 	_ = same
 }
 
-// A note whose id the shared memory has with another text gets the next
-// free id.
+// noteAt writes a plain note (as 0.1.80 and Kyro Desktop 0.1.2 saved
+// them) written at mod.
+func noteAt(t *testing.T, dir, id, text string, mod time.Time) {
+	t.Helper()
+	os.MkdirAll(dir, 0o700)
+	p := filepath.Join(dir, id+".md")
+	if err := os.WriteFile(p, []byte(text+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, mod, mod); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// idTime is when a note of that id was saved.
+func idTime(id string) time.Time {
+	t, _ := time.ParseInLocation(idLayout, id, time.Local)
+	return t
+}
+
+// Two new notes saved in the same second, one in each app: Kyro Desktop's
+// gets the next free id.
 func TestMergeIdClash(t *testing.T) {
 	desk, code := t.TempDir(), t.TempDir()
-	for _, root := range []string{desk, code} {
-		os.MkdirAll(filepath.Join(root, proj), 0o700)
-	}
-	os.WriteFile(filepath.Join(code, proj, "20261201-090000.md"), []byte("Kyro Code's note.\n"), 0o600)
-	os.WriteFile(filepath.Join(code, proj, "20261201-090000-2.md"), []byte("Another of Kyro Code's.\n"), 0o600)
-	os.WriteFile(filepath.Join(desk, proj, "20261201-090000.md"), []byte("Kyro Desktop's note.\n"), 0o600)
+	id := "20261201-090000"
+	noteAt(t, filepath.Join(code, proj), id, "Kyro Code's note.", idTime(id))
+	noteAt(t, filepath.Join(code, proj), id+"-2", "Another of Kyro Code's.", idTime(id))
+	noteAt(t, filepath.Join(desk, proj), id, "Kyro Desktop's note.", idTime(id))
 	if n, err := Merge(desk, code); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	b, err := os.ReadFile(filepath.Join(code, proj, "20261201-090000-3.md"))
+	b, err := os.ReadFile(filepath.Join(code, proj, id+"-3.md"))
 	if err != nil || strings.TrimSpace(string(b)) != "Kyro Desktop's note." {
 		t.Fatalf("the next free id: %q %v", b, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(code, proj, "20261201-090000.md")); strings.TrimSpace(string(b)) != "Kyro Code's note." {
+	if b, _ := os.ReadFile(filepath.Join(code, proj, id+".md")); strings.TrimSpace(string(b)) != "Kyro Code's note." {
 		t.Fatal("the shared note is untouched")
+	}
+}
+
+// Kyro Desktop 0.1.2's import copied Kyro Code's notes into its own memory
+// (ids and all). Kyro Code changed one and forgot another, and a machine,
+// since: the merge brings neither back, writes no second copy of the old
+// text, and still brings Kyro Desktop's own notes and machines.
+func TestMergeLeavesImportCopies(t *testing.T) {
+	desk, code := t.TempDir(), t.TempDir()
+	imported := time.Date(2026, 12, 20, 18, 0, 0, 0, time.Local)
+	kept, changed, forgot, own := "20261201-100000", "20261201-100500", "20261201-101000", "20261222-090000"
+	noteAt(t, filepath.Join(code, proj), kept, "The deploy runs deploy/deploy.sh.", idTime(kept))
+	noteAt(t, filepath.Join(code, proj), changed, "The user now prefers American English.", imported.Add(48*time.Hour))
+	for id, text := range map[string]string{kept: "The deploy runs deploy/deploy.sh.", changed: "The user prefers British English.", forgot: "The deploy is CT 132 at 10.11.11.50."} {
+		noteAt(t, filepath.Join(desk, proj), id, text, imported.Add(time.Second))
+	}
+	noteAt(t, filepath.Join(desk, proj), own, "Only Kyro Desktop knew this.", idTime(own))
+	os.MkdirAll(filepath.Join(desk, hostsDir), 0o700)
+	d := Open(desk, Options{SSHConfig: "-"})
+	d.Record([]HostUse{{Kind: "ssh", Address: "192.0.2.4"}}, Activity{Commands: []string{"uptime"}})
+	d.Record([]HostUse{{Kind: "ssh", Address: "192.0.2.9"}}, Activity{Commands: []string{"uptime"}})
+	hosts, _ := os.ReadDir(filepath.Join(desk, hostsDir))
+	for _, h := range hosts {
+		if strings.Contains(h.Name(), "192.0.2.9") || strings.Contains(h.Name(), "192-0-2-9") {
+			p := filepath.Join(desk, hostsDir, h.Name())
+			os.Chtimes(p, imported, imported) // a machine copied by the import, forgotten in Kyro Code
+		}
+	}
+	n, err := Merge(desk, code)
+	if err != nil || n != 1 {
+		t.Fatalf("%d copied, %v", n, err)
+	}
+	c := Open(code, Options{SSHConfig: "-"})
+	var texts []string
+	for _, nt := range c.Notes(Project, proj) {
+		texts = append(texts, nt.ID+" "+nt.Text)
+	}
+	got := strings.Join(texts, " | ")
+	if strings.Contains(got, "British") || strings.Contains(got, "CT 132") || !strings.Contains(got, "Only Kyro Desktop knew this.") || strings.Contains(got, "-2 ") || len(texts) != 3 {
+		t.Fatalf("merged: %s", got)
+	}
+	if h := c.Hosts(); len(h) != 1 || h[0].Address != "192.0.2.4" {
+		t.Fatalf("machines: %+v", h)
 	}
 }
 
