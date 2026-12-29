@@ -223,8 +223,10 @@ func TestScanSaysNamesAsWritten(t *testing.T) {
 // and the project's naming them in their hosts and text, strong and weak
 // subjects (one that starts with no word character, one not in ASCII), a
 // note id in both folders at the same time, long notes for the byte cap;
-// and an ssh config with aliases, wildcards, a negation, an alias that is a
-// container's name and one that is an address.
+// and an ssh config with aliases, wildcards, negations, an alias that is a
+// container's name and one that is an address, and a name a Host line has
+// that its negation rules out while a wildcard gives it a HostName (gone:
+// not an alias).
 func richStore(t *testing.T) (*Store, []string) {
 	t.Helper()
 	root := t.TempDir()
@@ -233,7 +235,7 @@ func richStore(t *testing.T) (*Store, []string) {
 		"Host ct105 box5\n  HostName 192.0.3.5\nHost *.lan\n  User admin\nHost !bad good\n  HostName 192.0.2.77\n"+
 		"Host nas\n  HostName=192.0.2.9\nHost LXC132\n  HostName 192.0.2.50\nHost db-1 db_1\n  HostName 192.0.2.60\n"+
 		"Host \u017ftrange\n  HostName 192.0.2.61\nHost 192.0.2.99\n  HostName 192.0.2.4\nHost Kelvin\n  HostName %h.example\n"+
-		"Host my.host\n  User me\n"), 0o600)
+		"Host my.host\n  User me\nHost gone !gone\n  User x\nHost g*\n  HostName 192.0.2.88\n"), 0o600)
 	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.Local)
 	s := Open(root, Options{SSHConfig: cfgPath, MaxNotes: 5000, Now: func() time.Time { return at }})
 	conf := s.SSH()
@@ -290,7 +292,7 @@ func richStore(t *testing.T) (*Store, []string) {
 	write(User, "20261201-101600", Note{Text: "The NAS keeps the backups.", Hosts: []string{"nas", "my box"}})
 	write(Project, "20261201-101700", Note{Text: "The IPv6 host is [2001:db8::1].", Hosts: []string{"2001:db8::1"}})
 	write(User, "20261201-101800", Note{Text: "The frontend is the web box.", Hosts: []string{"frontend"}})
-	for i, h := range []string{"good", "bad", "db_1", "\u017ftrange", "kelvin", "my.host", "192.0.2.99", "lxc132", "Box5", "ct105"} {
+	for i, h := range []string{"gone", "good", "bad", "db_1", "\u017ftrange", "kelvin", "my.host", "192.0.2.99", "lxc132", "Box5", "ct105"} {
 		write(Project, fmt.Sprintf("20261201-1019%02d", i), Note{Text: "A note on " + h + ".", Hosts: []string{h}})
 	}
 	// The same id in both folders, the same time: yours first.
@@ -303,7 +305,7 @@ func richStore(t *testing.T) (*Store, []string) {
 		write([]Scope{User, Project}[i%2], fmt.Sprintf("20261203-%06d", i), Note{Kind: "host", Subject: fmt.Sprintf("subject %d thing", i),
 			Text: fmt.Sprintf("Filler %d on %s: %s", i, hosts[0], strings.Repeat("words ", i%40)), Hosts: hosts})
 	}
-	extra := []string{"frontend", "my box", "old but updated", "subject 7 thing", "Subject 33 Thing", "zigbee2mqtt", "192.0.2.61",
+	extra := []string{"gone", "ssh gone", "192.0.2.88", "frontend", "my box", "old but updated", "subject 7 thing", "Subject 33 Thing", "zigbee2mqtt", "192.0.2.61",
 		"192.0.2.77", "10.11.11.4", "ct130", "CT 131", "vm 105", "root@nas", "root@frontend", "dc@box5"}
 	return s, extra
 }
