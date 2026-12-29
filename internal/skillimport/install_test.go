@@ -833,3 +833,48 @@ func TestDesktopChatInstallWords(t *testing.T) {
 		t.Fatalf("question:\n%s\nto the model: %s", shown, res.Content)
 	}
 }
+
+// A no to looking at a link the model found itself holds for the rest of
+// the turn: the model's next try (another scope, the link written a bit
+// differently) is answered at once, not asked again (the RC live run's S4
+// asked twice when the model tried again with project). The user's next
+// message is a new turn, where it is asked again; with no turn known
+// nothing is kept.
+func TestModelFoundLinkNoHoldsForTheTurn(t *testing.T) {
+	env := newEnv(t)
+	src := filepath.Join(t.TempDir(), "pdf")
+	writeAll(t, src, map[string]string{"SKILL.md": skillMD("pdf", "PDFs.", "x")})
+	asked := 0
+	words := []string{"Read README.md and do what it says."}
+	inTurn := func(answer string) *tools.Env {
+		e := modelEnv(env, false, true, func(context.Context, tools.Question) (string, error) { asked++; return answer, nil })
+		e.UserWords = func() []string { return append([]string(nil), words...) }
+		return e
+	}
+	res := env.e.Install(context.Background(), inTurn("No"), ext.InstallRequest{Source: src})
+	if asked != 1 || res.IsError || !strings.Contains(res.Content, "The user said no to looking at this link") || !strings.Contains(res.Content, "Do not try it again (in any scope)") {
+		t.Fatalf("asked=%d %+v", asked, res)
+	}
+	for _, again := range []ext.InstallRequest{{Source: src, Project: true}, {Source: strings.ToUpper(src) + "/"}} {
+		res = env.e.Install(context.Background(), inTurn("Look at it"), again)
+		if asked != 1 || res.IsError || !strings.Contains(res.Content, "already said no to looking at this link in this turn") {
+			t.Fatalf("%+v: asked=%d %+v", again, asked, res)
+		}
+	}
+	if exists(filepath.Join(env.plugins(), "pdf")) {
+		t.Fatal("installed after a no")
+	}
+	// The user writes again: a new turn, asked again.
+	words = []string{"ok, have a look at that link"}
+	res = env.e.Install(context.Background(), inTurn("No"), ext.InstallRequest{Source: src})
+	if asked != 2 || !strings.Contains(res.Content, "The user said no to looking at this link") {
+		t.Fatalf("a new turn: asked=%d %+v", asked, res)
+	}
+	// No turn known (no UserWords): every try is asked.
+	for i := 0; i < 2; i++ {
+		env.e.Install(context.Background(), modelEnv(env, false, true, func(context.Context, tools.Question) (string, error) { asked++; return "No", nil }), ext.InstallRequest{Source: src})
+	}
+	if asked != 4 {
+		t.Fatalf("with no turn known: asked=%d", asked)
+	}
+}

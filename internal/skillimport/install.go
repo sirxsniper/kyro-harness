@@ -23,6 +23,10 @@ import (
 // ErrDeclined: the user said no (or did not answer); nothing was written.
 var ErrDeclined = errors.New("not installed")
 
+// errLookDeclined: the user said no to looking at a link the model found
+// itself (an ErrDeclined).
+var errLookDeclined = fmt.Errorf("%w: the user said no to looking at the link", ErrDeclined)
+
 // genericRepo are repository names that say nothing of what is in them: a
 // collection from one is named <owner>-<repo>.
 var genericRepo = map[string]bool{"skills": true, "agent-skills": true, "plugins": true, "agents": true, "prompts": true, "claude-skills": true, "claude-plugins": true}
@@ -117,8 +121,10 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 		switch {
 		case errors.Is(err, ErrNoOneToAsk):
 			return Result{}, errModelHeadless()
-		case err != nil || !ok:
+		case err != nil:
 			return Result{}, ErrDeclined
+		case !ok:
+			return Result{}, errLookDeclined
 		}
 	}
 	plan, err := e.plan(ctx, r, a)
@@ -1895,6 +1901,7 @@ func (e *Engine) Install(ctx context.Context, env *tools.Env, req ext.InstallReq
 	r := Request{Source: req.Source, Pick: req.Pick, Project: req.Project, Model: true}
 	var a Asker
 	var ea *envAsker
+	turn := ""
 	if env != nil {
 		r.Root = env.Root
 		r.UserGave = env.UserSaid != nil && env.UserSaid(req.Source)
@@ -1903,17 +1910,61 @@ func (e *Engine) Install(ctx context.Context, env *tools.Env, req ext.InstallReq
 			ea = &envAsker{ctx: ctx, env: env}
 			a = ea
 		}
+		if env.UserWords != nil {
+			turn = "turn\x00" + strings.Join(env.UserWords(), "\x00")
+		}
+	}
+	if !r.UserGave && e.saidNoNow(req.Source, turn) {
+		return tools.Result{Content: "The user already said no to looking at this link in this turn, so Kyro did not ask again and nothing was installed (nor fetched). Go on without it; if it is needed, say so in your reply.", Display: "not installed"}
 	}
 	res, err := e.Add(ctx, r, a)
 	switch {
 	case errors.Is(err, ErrDeclined) && ea != nil && ea.unmatched != "":
 		return tools.Result{Content: "The user answered “" + cutLine(ea.unmatched, 200) + "”, which is none of the choices, so nothing was installed. Read their answer and ask them what they want.", Display: "not installed"}
+	case errors.Is(err, errLookDeclined):
+		e.noteSaidNo(req.Source, turn)
+		return tools.Result{Content: "The user said no to looking at this link, so nothing was installed (nor fetched). Do not try it again (in any scope) unless the user asks for it.", Display: "not installed"}
 	case errors.Is(err, ErrDeclined):
 		return tools.Result{Content: "The user said no: nothing was installed.", Display: "not installed"}
 	case err != nil:
 		return tools.Result{Content: err.Error(), IsError: true}
 	}
 	return tools.Result{Content: ResultText(res, true), Display: "installed " + res.Bundle}
+}
+
+// linkKey is a link as the user's no to looking at it is kept: any case,
+// a trailing / or .git and the scheme aside.
+func linkKey(src string) string {
+	k := strings.ToLower(strings.TrimSpace(src))
+	for _, p := range []string{"https://", "http://"} {
+		k = strings.TrimPrefix(k, p)
+	}
+	k = strings.TrimSuffix(strings.TrimSuffix(k, "/"), ".git")
+	return strings.TrimSuffix(k, "/")
+}
+
+// noteSaidNo keeps the user's no to looking at a link for the turn it was
+// in; "" (no turn known) keeps nothing.
+func (e *Engine) noteSaidNo(src, turn string) {
+	if turn == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.saidNo == nil {
+		e.saidNo = map[string]string{}
+	}
+	e.saidNo[linkKey(src)] = turn
+}
+
+// saidNoNow reports a link the user said no to looking at in this turn.
+func (e *Engine) saidNoNow(src, turn string) bool {
+	if turn == "" {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.saidNo[linkKey(src)] == turn
 }
 
 // ProgramsOnHow is how the user turns an import's hooks and MCP servers

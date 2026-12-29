@@ -13,6 +13,7 @@ package skillimport
 import (
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
@@ -242,7 +243,16 @@ type Record struct {
 }
 
 // Engine runs imports.
-type Engine struct{ o Options }
+type Engine struct {
+	o Options
+
+	// saidNo are the links the model found itself that the user said no
+	// to looking at, each with the turn it was in (the user's words then):
+	// the model's next try in that turn (another scope, the same link) is
+	// not asked about again.
+	mu     sync.Mutex
+	saidNo map[string]string
+}
 
 // New is an engine with these options.
 func New(o Options) *Engine {
