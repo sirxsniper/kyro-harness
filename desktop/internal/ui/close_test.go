@@ -158,3 +158,25 @@ func TestOpenAgainANewConversationWithNoTurn(t *testing.T) {
 		t.Fatalf("an id: %s", got)
 	}
 }
+
+// kd-014: the owner's desktop.log said "import: 5 copied, 1 problems" and
+// nothing more, so it could not be told whether the import failed (it
+// had not: the one line was to sign in to his Kyro server again). The log
+// names each problem.
+func TestImportLogNamesItsProblems(t *testing.T) {
+	advice := "kyro: sign in to it again in Kyro Desktop (Settings › Servers). A Kyro sign-in belongs to one app: a shared copy would sign Kyro Code out."
+	d := testDesktop(t, func(req map[string]any, out any) error {
+		if req["op"] == "import" {
+			*(out.(*api.ImportResult)) = api.ImportResult{Copied: []string{"a", "b", "c", "d", "e"}, Problems: []string{advice}}
+		}
+		return nil
+	})
+	if _, err := d.Import(api.ImportChoice{}); err != nil {
+		t.Fatal(err)
+	}
+	d.log.close()
+	b, _ := os.ReadFile(filepath.Join(d.Paths.Logs, "desktop.log"))
+	if !strings.Contains(string(b), "INFO import: 5 copied, 1 problem: "+advice) {
+		t.Fatalf("desktop.log: %s", b)
+	}
+}
