@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
 func TestNewer(t *testing.T) {
@@ -190,6 +192,9 @@ func TestUninstallRemovesOnlyItsOwnLinks(t *testing.T) {
 // Desktop uses this folder's memory and imports, when it is on this
 // computer and shares them.
 func TestUninstallSaysDesktopShares(t *testing.T) {
+	was := product.Get()
+	defer product.Set(was)
+	product.Set(product.KyroCode)
 	desk := t.TempDir()
 	t.Setenv("KYRO_DESKTOP_HOME", desk)
 	if got := desktopSharesNote(); got != "" {
