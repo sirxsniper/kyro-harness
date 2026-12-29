@@ -97,6 +97,9 @@ export function installKeys(): () => void {
         e.preventDefault();
         return;
       }
+      // Settings' own Esc decides (SettingsWindow's key): one Esc never
+      // throws away a form typed in there
+      if (app.ui.view === "settings") return;
       if (app.ui.view !== "conversation") {
         app.back();
         e.preventDefault();

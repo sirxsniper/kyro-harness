@@ -1,10 +1,11 @@
 // The kd-014 review's window findings against the mock (the frontend in
 // the installed Edge, headless): a long conversation's "Your messages" in
 // the Sessions view scrolls to its last message; after a chat is picked in
-// the rail, the chat's keys (Page Up) work at once.
+// the rail, the chat's keys (Page Up) work at once; one Esc never throws
+// away a form typed in Settings.
 
 import { test, expect } from "../lib/fixtures.ts";
-import { send, start } from "./settings-mock-lib.ts";
+import { openSection, send, start } from "./settings-mock-lib.ts";
 import type { Page } from "@playwright/test";
 
 async function idle(page: Page): Promise<void> {
@@ -71,5 +72,29 @@ test("after a chat is picked in the rail, Page Up moves the chat at once", async
   await page.keyboard.press("PageUp");
   await expect.poll(() => log.evaluate((el) => el.scrollTop)).toBeLessThan(end);
   expect(await inBox()).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("one Esc keeps a form typed in Settings, the next closes Settings; with nothing typed one Esc closes it", async ({ page, mockURL }) => {
+  const errors = await start(page, mockURL, "dark");
+  const settings = page.locator("[data-testid=settings]");
+  const sec = await openSection(page, "extensions");
+  await sec.getByRole("button", { name: "Add an MCP server" }).click();
+  const form = sec.getByRole("form", { name: "Add an MCP server" });
+  const name = form.getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("sentry");
+  await name.press("Escape");
+  // Settings and the form stay, with the name, and the window says what the next Esc does
+  await expect(settings).toBeVisible();
+  await expect(name).toHaveValue("sentry");
+  await expect(page.getByText("What you typed is kept")).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(settings).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  // nothing typed: one Esc closes Settings, as before
+  await openSection(page, "extensions");
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
   expect(errors).toEqual([]);
 });
