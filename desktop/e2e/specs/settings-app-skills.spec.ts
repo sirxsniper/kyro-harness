@@ -21,7 +21,7 @@
 // Not run where the owner works: it opens the window (SPEC 10.4, e2e.ps1
 // -Grep "settings-app-skills").
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../lib/fixtures.ts";
@@ -166,11 +166,16 @@ test("Found on this computer lists a fake Kyro Code home's skills, and Import co
       "skills/kd-code-skill/SKILL.md": skillFile("kd-code-skill", "A skill of Kyro Code's own."),
     },
   });
+  // The other apps' folders the cores look in are the test's (its user folder), never the real ~/.claude.
+  const claude = join(app.home.user, ".claude", "skills", "kd-claude-skill");
+  mkdirSync(claude, { recursive: true });
+  writeFileSync(join(claude, "SKILL.md"), skillFile("kd-claude-skill", "A skill in the test's own .claude folder."));
   const page = app.page;
   const sec = await openSettings(app, "skills", "Skills");
   const found = group(sec, page, "Found on this computer");
   const code = found.locator(".item").filter({ hasText: "Kyro Code" });
   await expect(code).toContainText("kd-code-skill", { timeout: 60_000 });
+  await expect(found.locator(".item").filter({ hasText: "Claude Code" })).toContainText("kd-claude-skill");
   await shot(app, "skills-found");
   await code.getByRole("button", { name: /^Import from/ }).click();
   const q = page.getByRole("dialog", { name: /^Install/ });

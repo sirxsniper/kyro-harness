@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sirxsniper/kyro-harness/internal/product"
@@ -32,5 +33,44 @@ func TestPortableKeepsAThrowawayHome(t *testing.T) {
 	u := newUpdater(&Desktop{Paths: p})
 	if !u.off || u.info.State != "off" || u.feed != "" {
 		t.Fatalf("the portable app's updater: off %v, state %q, feed %q", u.off, u.info.State, u.feed)
+	}
+}
+
+// A test's user folder for the cores ($KYRO_DESKTOP_CORE_PROFILE) is taken
+// only with a throwaway home: the cores get it as USERPROFILE and HOME
+// (last, so it wins), and the real app never does, whatever is set.
+func TestCoreProfileOnlyWithAThrowawayHome(t *testing.T) {
+	was := product.Get()
+	t.Cleanup(func() { product.Set(was) })
+	home, profile := t.TempDir(), t.TempDir()
+	t.Setenv("KYRO_DESKTOP_CORE", filepath.Join(home, "core.exe"))
+	t.Setenv("KYRO_DESKTOP_CORE_PROFILE", profile)
+	last := func(env []string, key string) string {
+		v := ""
+		for _, kv := range env {
+			if k, val, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, key) {
+				v = val
+			}
+		}
+		return v
+	}
+
+	t.Setenv("KYRO_DESKTOP_HOME", home)
+	p := NewPaths()
+	d := &Desktop{Paths: p, prefs: LoadPrefs(p.Own)}
+	env := d.coreEnv()
+	if d.Paths.CoreProfile != profile || last(env, "USERPROFILE") != profile || last(env, "HOME") != profile {
+		t.Fatalf("throwaway home: profile %q, USERPROFILE %q, HOME %q", d.Paths.CoreProfile, last(env, "USERPROFILE"), last(env, "HOME"))
+	}
+
+	t.Setenv("KYRO_DESKTOP_HOME", "")
+	os.Unsetenv("KYRO_DESKTOP_HOME")
+	if p := NewPaths(); p.CoreProfile != "" {
+		t.Fatalf("the real app took a profile: %q", p.CoreProfile)
+	}
+	t.Setenv("KYRO_DESKTOP_HOME", home)
+	t.Setenv("KYRO_DESKTOP_CORE_PROFILE", "relative\folder")
+	if p := NewPaths(); p.CoreProfile != "" {
+		t.Fatalf("a relative profile was taken: %q", p.CoreProfile)
 	}
 }

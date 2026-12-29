@@ -20,7 +20,13 @@ it. The plan behind it is [PLAN.md](PLAN.md) (c) and (d).
 - **Throwaway folders only.** Every app or core a test starts gets
   `KYRO_DESKTOP_HOME` in a throwaway folder; the E2E library also points
   `KYRO_HOME` (Kyro Code's home, which the import offer reads) into it, and
-  the core tests also `USERPROFILE` and `HOME`. The real
+  the core tests also `USERPROFILE` and `HOME`. The window itself keeps the
+  real profile folder (WebView2 opens no debugging port otherwise); its
+  cores get the throwaway one through `KYRO_DESKTOP_CORE_PROFILE` (honoured
+  only with a throwaway home), so what they read from the user's folder
+  (other apps' skills in `~/.claude`, `~/.pi` …, `~/.ssh/config`) is the
+  test's. Keys, tokens and the ssh agent of the shell running the tests are
+  not passed to the app. The real
   `%APPDATA%\Kyro Desktop`, `%LOCALAPPDATA%\Kyro Desktop` and `~/.kyro` are
   never read or written. Root Go tests run with
   `KH=$(mktemp -d /d/temp/kd-XXXX); KYRO_HOME=$KH KYRO_DESKTOP_HOME=$KH KYRO_KILL_SCOPE=$KH go test ./...; rm -rf $KH`.

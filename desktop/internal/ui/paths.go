@@ -35,6 +35,13 @@ type Paths struct {
 	// tests ($KYRO_DESKTOP_CDP_PORT, honoured only with a throwaway home:
 	// the real app never opens one).
 	DebugPort int
+	// CoreProfile is the user folder the cores get (USERPROFILE and HOME)
+	// for the E2E tests ($KYRO_DESKTOP_CORE_PROFILE, a full path, honoured
+	// only with a throwaway home): the window keeps the real one, which
+	// WebView2 needs for its debugging port, while what the cores read from
+	// the user's folder (the other apps' skills in ~/.claude, ~/.pi …,
+	// ~/.ssh/config) is the test's own. "" for the real app.
+	CoreProfile string
 }
 
 // NewPaths works the folders out (it makes none).
@@ -63,6 +70,9 @@ func NewPaths() Paths {
 	p := Paths{Home: home, Isolated: isolated, Portable: portable, Env: env}
 	if n, err := strconv.Atoi(os.Getenv("KYRO_DESKTOP_CDP_PORT")); err == nil && p.Isolated && n > 1024 && n < 65536 && !reservedPorts[n] {
 		p.DebugPort = n
+	}
+	if v := os.Getenv("KYRO_DESKTOP_CORE_PROFILE"); p.Isolated && v != "" && filepath.IsAbs(v) {
+		p.CoreProfile = filepath.Clean(v)
 	}
 	p.Own = filepath.Join(home, "desktop")
 	p.Logs = filepath.Join(home, "logs", "desktop")
