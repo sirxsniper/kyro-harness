@@ -240,3 +240,27 @@ test("Settings adds a server while the session on screen has ended, and a new se
     await second.stop();
   }
 });
+
+test("On start: Reopen goes on with the conversation left at the last quit", async ({ launch }) => {
+  test.setTimeout(180_000);
+  const fake = await FakeModel.start(script);
+  try {
+    const a = await launch({ fake, script, prefs: { onStart: "reopen" } });
+    await a.sendMessage("first words");
+    await a.waitForText("Fake reply to: first words");
+    const conv = (await a.sessions())[0].conversation;
+    expect(conv).toMatch(/\.jsonl$/i);
+    await a.quit({ keep: true });
+    // Started again in the same home with no folder named: the last project's last conversation.
+    const b = await launch({ fake, home: a.home, folder: false, waitReady: true });
+    const s = (await b.sessions())[0];
+    expect(s.conversation.toLowerCase(), "the conversation it goes on with").toBe(conv.toLowerCase());
+    await b.waitForText("Fake reply to: first words");
+    await expect(b.composer()).toBeEnabled();
+    await b.sendMessage("second words");
+    await b.waitForText("Fake reply to: second words");
+    await b.screenshot("close-08-reopened-at-start");
+  } finally {
+    await fake.stop();
+  }
+});

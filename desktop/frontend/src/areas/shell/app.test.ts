@@ -50,3 +50,25 @@ describe("an ended session opened again (kd-014)", () => {
     a.close();
   });
 });
+
+describe("the window's start with On start: Reopen (kd-014)", () => {
+  it("goes on with the last project's conversation though Boot's list has not read it yet", async () => {
+    const { a, asked } = app();
+    // Boot's projects never wait on the logs: the conversation left at the
+    // last quit (written to as it closed) is not in recent yet.
+    a.projects = [{ folder: "D:\\Projects\\Kyro", name: "Kyro", pinned: false, lastOpened: 2, missing: false, trusted: true, live: [], recent: [] }];
+    await (a as unknown as { startUp(how: string): Promise<void> }).startUp("reopen");
+    expect(asked).toEqual([{ folder: "D:\\Projects\\Kyro", conversation: "continue" }]);
+    // "continue" is no saved conversation the rail lists as opened
+    expect(Object.values(a.openedFrom)).toEqual([]);
+    a.close();
+  });
+
+  it("starts a new session there with On start: New session", async () => {
+    const { a, asked } = app();
+    a.projects = [{ folder: "D:\\Projects\\Kyro", name: "Kyro", pinned: false, lastOpened: 2, missing: false, trusted: true, live: [], recent: [] }];
+    await (a as unknown as { startUp(how: string): Promise<void> }).startUp("new");
+    expect(asked).toEqual([{ folder: "D:\\Projects\\Kyro" }]);
+    a.close();
+  });
+});

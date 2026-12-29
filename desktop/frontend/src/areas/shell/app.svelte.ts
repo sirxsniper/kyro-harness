@@ -208,11 +208,15 @@ export class App {
 
   /** The window's start after the first run (Settings › Behaviour › On
    * start, spec 8k): the last project's last conversation again, or a new
-   * session there. No project yet, or the last one gone: the start view. */
+   * session there. No project yet, or the last one gone: the start view.
+   * Reopen always asks the core to go on (-c), which starts a new
+   * conversation when the folder has none: Boot's project list never waits
+   * on the logs, so the one the user left (written to at its close) is not
+   * in its recent list yet, and is the one -c finds. */
   private async startUp(how: Prefs["onStart"] | undefined): Promise<void> {
     const last = this.projects.filter((p) => !p.missing).reduce<Project | undefined>((a, p) => (!a || p.lastOpened > a.lastOpened ? p : a), undefined);
     if (!last) return;
-    if (how !== "new" && last.recent?.length) await this.openConversation(last.folder, "continue");
+    if (how !== "new") await this.openConversation(last.folder, "continue");
     else await this.openFolder(last.folder);
   }
 
@@ -496,7 +500,7 @@ export class App {
     if (session && this.sessions.get(session)) return this.show(session);
     try {
       const info = await this.backend.openSession({ folder, conversation });
-      this.openedFrom[info.id] = conversation;
+      if (conversation !== "continue" && conversation !== "new") this.openedFrom[info.id] = conversation;
       this.adopt(info);
       this.show(info.id);
     } catch (e) {
