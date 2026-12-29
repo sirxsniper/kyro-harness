@@ -429,6 +429,11 @@ test("a password typed into a message: the message shows $KYRO_SECRET_1 and the 
   await expect(log.locator(".kept")).toHaveText(/1 password kept out of the chat as \$KYRO_SECRET_1: the commands that need it get it/);
   expect((await log.innerText()).split("kept out of the chat").length - 1).toBe(1);
   expect(await app.screenText()).not.toContain("Hunter2-Zebra-77");
-  expect((await app.fake!.chats()).at(-1)?.user).toContain("$KYRO_SECRET_1");
+  // The model got the message with the name in the password's place. It is not the last request: "please
+  // remember" brings memory's reminder to save something after the reply, as a message of its own.
+  const chats = await app.fake!.chats();
+  const asked = chats.find((r) => /^my password is /.test(r.user ?? ""));
+  expect(asked?.user, JSON.stringify(chats.map((r) => r.user))).toBe("my password is $KYRO_SECRET_1 please remember");
+  expect(JSON.stringify(await app.fake!.requests())).not.toContain("Hunter2-Zebra-77");
   await shot(app, "conversation-secret-kept-out");
 });
