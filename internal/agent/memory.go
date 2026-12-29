@@ -31,10 +31,10 @@ type memState struct {
 	reminded map[string]bool // the machines a reminder asked about
 	contact  map[string]bool // the machines a command reached that it was told of
 	// For the turn under way.
-	remember bool // the user's message asked to remember something
-	saved    bool // a memory save or update ran
-	kyroMD   bool // a KYRO.md was written or changed
-	asked    bool // the reminder was given (at most one step more a turn)
+	remember bool   // the user's message asked to remember something
+	saved    bool   // a memory save or update ran
+	kyroMD   bool   // a KYRO.md was written or changed
+	asked    bool   // the reminder was given (at most one step more a turn)
 	shown    string // what the turn's message brought from memory, for the screen ("" none)
 	order    []string
 	used     map[string]*machineUse // the machines reached, by key
