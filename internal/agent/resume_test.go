@@ -309,3 +309,42 @@ func TestAtClose(t *testing.T) {
 		t.Fatalf("at close: %+v %v", c, busy)
 	}
 }
+
+// kd-014: the owner's last reply said the site was "live on
+// http://127.0.0.1:8579/ (background job 1, still running)"; the job
+// stopped when the session closed, and nothing in the conversation said
+// so when it was opened again. Reopened, the screen and the model are
+// told which jobs stopped; a close older than the last message is an
+// earlier run's and says nothing.
+func TestReopenSaysTheJobsThatStoppedAtClose(t *testing.T) {
+	root := t.TempDir()
+	a := agentAt(t, root, "http://127.0.0.1:1", "", &recUI{})
+	path := a.cfg.Log.Path
+	job := `cd /d/Kyro && python -m http.server "$KYRO_PORT" --bind 127.0.0.1`
+	a.cfg.Log.Message(provider.Message{Role: "user", Content: "build the landing page"})
+	a.cfg.Log.Message(provider.Message{Role: "assistant", Content: "Done. It is live on http://127.0.0.1:8579/ (background job 1, still running)."})
+	time.Sleep(5 * time.Millisecond)
+	a.cfg.Log.Event("closed", Closed{Jobs: []string{job}})
+	a.cfg.Log.Close()
+
+	b := agentAt(t, root, "http://127.0.0.1:1", path, &recUI{})
+	r := reopen(t, b, path)
+	if want := "Its background job stopped when Kyro closed: " + job + ". What it served is down until it is started again."; r.Notice() != want {
+		t.Fatalf("notice %q, want %q", r.Notice(), want)
+	}
+	b.mu.Lock()
+	note := b.resumeNote
+	b.mu.Unlock()
+	if !strings.Contains(note, "[Kyro] The background jobs this session left running stopped when Kyro closed ("+job+")") || !strings.Contains(note, "Start them again before you say it runs") {
+		t.Fatalf("the model's note: %q", note)
+	}
+	// Talked on after the reopen, then closed with nothing running: no
+	// close is written, and the old one is an earlier run's.
+	time.Sleep(5 * time.Millisecond)
+	b.cfg.Log.Message(provider.Message{Role: "user", Content: "change the title"})
+	b.cfg.Log.Close()
+	c := agentAt(t, root, "http://127.0.0.1:1", path, &recUI{})
+	if r := reopen(t, c, path); len(r.Jobs) != 0 || r.Notice() != "" {
+		t.Fatalf("an older close: %+v %q", r, r.Notice())
+	}
+}

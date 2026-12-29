@@ -1082,6 +1082,10 @@ type Resumed struct {
 	// HeldGoal is the goal still set in the other Kyro window, for a copy
 	// (Elsewhere): its words. The copy does not take it.
 	HeldGoal string
+	// Jobs are the background jobs (a server, a watcher) running when
+	// Kyro last closed this conversation, after its last message: they
+	// stopped with it, and what they served is down.
+	Jobs []string
 }
 
 // Notice says it for the screen: "The workflow was in Review when Kyro
@@ -1091,11 +1095,47 @@ func (r Resumed) Notice() string {
 	n, gn := r.FlowNotice(), r.GoalNotice()
 	switch {
 	case gn == "":
-		return n
 	case n == "":
-		return gn
+		n = gn
+	default:
+		n += ". " + gn
 	}
-	return n + ". " + gn
+	if jn := r.JobsNotice(); jn != "" {
+		if n != "" && !strings.HasSuffix(n, ".") {
+			n += "."
+		}
+		n = strings.TrimSpace(n + " " + jn)
+	}
+	return n
+}
+
+// JobsNotice says the background jobs that stopped when Kyro closed ("" for
+// none): the owner's reply said its page was "still running" on its
+// address, which was down once the session closed (kd-014).
+func (r Resumed) JobsNotice() string {
+	switch len(r.Jobs) {
+	case 0:
+		return ""
+	case 1:
+		return "Its background job stopped when Kyro closed: " + jobWords(r.Jobs) + ". What it served is down until it is started again."
+	}
+	return "Its background jobs stopped when Kyro closed: " + jobWords(r.Jobs) + ". What they served is down until they are started again."
+}
+
+// jobWords are jobs by their commands, each cut short, at most four.
+func jobWords(jobs []string) string {
+	var out []string
+	for i, j := range jobs {
+		if i == 4 {
+			out = append(out, fmt.Sprintf("and %d more", len(jobs)-4))
+			break
+		}
+		if r := []rune(strings.TrimSpace(j)); len(r) > 120 {
+			j = string(r[:119]) + "…"
+		}
+		out = append(out, strings.TrimSpace(j))
+	}
+	return strings.Join(out, "; ")
 }
 
 // GoalNotice is the goal still set, as sentences of their own ("" when none
@@ -1150,6 +1190,14 @@ func (r Resumed) FlowNotice() string {
 // modelNote says it for the model, at the next turn.
 func (r Resumed) modelNote() string {
 	n := r.flowNote()
+	if len(r.Jobs) > 0 {
+		jn := "[Kyro] The background jobs this session left running stopped when Kyro closed (" + jobWords(r.Jobs) + "): what they served (a page at its address) is down now. Start them again before you say it runs or give its address."
+		if n == "" {
+			n = jn
+		} else {
+			n += " " + jn
+		}
+	}
 	if r.HeldGoal != "" {
 		gn := "[Kyro] This conversation goes on in a copy of a session still open in another Kyro window, which holds its goal: " + tools.FullStop(strings.TrimSpace(r.HeldGoal)) + " Kyro does not carry the goal on here: do not work towards it unless the user asks."
 		if n == "" {
@@ -1217,14 +1265,21 @@ func agentList(list []ClosedAgent) string {
 // When a workflow was running, the model is told at the next turn where it
 // stood. A log from before Kyro kept its state loads as it is.
 func (a *Agent) ResumeFrom(path string) Resumed {
-	evs := session.LastEvents(path, "state", "closed")
+	evs := session.LastEvents(path, "state", "closed", "message")
+	jobs := closedJobs(evs)
 	st, ok := evs["state"]
 	var rec tools.StateRecord
 	if !ok || json.Unmarshal(st.Data, &rec) != nil {
-		return Resumed{}
+		r := Resumed{Jobs: jobs}
+		if len(jobs) > 0 {
+			a.mu.Lock()
+			a.resumeNote = r.modelNote()
+			a.mu.Unlock()
+		}
+		return r
 	}
 	a.state.Restore(rec)
-	r := Resumed{Goal: a.state.GoalSnapshot()}
+	r := Resumed{Goal: a.state.GoalSnapshot(), Jobs: jobs}
 	if r.Goal != nil {
 		a.goalMu.Lock()
 		a.goalSaid = r.Goal.Seq // said by the notice
@@ -1255,6 +1310,24 @@ func (a *Agent) ResumeFrom(path string) Resumed {
 	a.mu.Unlock()
 	a.logState() // this log keeps it from now on
 	return r
+}
+
+// closedJobs are the background jobs the log's last close stopped, when
+// that close came after its last message (an older close belongs to an
+// earlier run, whose jobs were started again or not needed since).
+func closedJobs(evs map[string]session.Event) []string {
+	c, ok := evs["closed"]
+	if !ok {
+		return nil
+	}
+	if m, ok := evs["message"]; ok && m.T.After(c.T) {
+		return nil
+	}
+	var cl Closed
+	if json.Unmarshal(c.Data, &cl) != nil {
+		return nil
+	}
+	return cl.Jobs
 }
 
 // ResumeCopyOf is ResumeFrom for a conversation that goes on in a copy of
