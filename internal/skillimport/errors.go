@@ -157,3 +157,27 @@ func shown(s string) string {
 	s = strings.TrimPrefix(strings.TrimPrefix(s, "https://"), "http://")
 	return strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".git")
 }
+
+// notAPlugin is kyro plugin add's error for a source that is no Kyro
+// plugin: what it is instead, and that kyro skill add imports it.
+func notAPlugin(src, kind string) error {
+	what := map[string]string{
+		"claude-plugin": "a Claude Code plugin", "claude-marketplace": "a Claude Code marketplace", "pi-package": "a pi package",
+		"dsh-bundle": "a DeepSeek Harness plugin", "dsh-index": "a DeepSeek Harness plugin index", "skill": "a skill",
+		"skill-collection": "a folder of skills", "flat-skills": "a folder of skills",
+	}[kind]
+	if what == "" {
+		return fmt.Errorf("%s is not a plugin: it has no plugin.json", src)
+	}
+	return fail("E10", "%s is not a Kyro plugin: it is %s. Add it with kyro skill add %s: its skills come as they are, and its hooks and MCP servers stay off until you say yes.", src, what, src)
+}
+
+// NotAPluginAt is kyro plugin add's error for a folder with no Kyro
+// plugin in it: what it holds, when Kyro can import that.
+func NotAPluginAt(src, dir string) error {
+	lay, err := Detect(dir, nil)
+	if err != nil {
+		return fmt.Errorf("%s is not a plugin: it has no plugin.json", src)
+	}
+	return notAPlugin(src, lay.Kind)
+}

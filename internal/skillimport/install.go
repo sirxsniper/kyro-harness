@@ -211,17 +211,23 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 			return Result{}, err
 		}
 	}
-	if s := e.o.Settings; s != nil && withPrograms && !r.Native {
+	if s := e.o.Settings; s != nil && !r.Native {
 		changed := false
 		for _, b := range fresh {
-			if !b.programs() {
-				continue
-			}
-			if s.SetProgramsOn(b.name, true) {
-				changed = true
-			}
-			if rec, ok := ReadRecord(b.dest); ok && s.SetProgramsRuns(b.name, rec.Runs) {
-				changed = true
+			switch {
+			case withPrograms && b.programs():
+				if s.SetProgramsOn(b.name, true) {
+					changed = true
+				}
+				if rec, ok := ReadRecord(b.dest); ok && s.SetProgramsRuns(b.name, rec.Runs) {
+					changed = true
+				}
+			case !b.addMore && s.ProgramsOn(b.name):
+				// A new install, programs off: a yes left from a bundle of
+				// that name removed some other way is not this one's.
+				if s.SetProgramsOn(b.name, false) {
+					changed = true
+				}
 			}
 		}
 		if changed {
@@ -390,7 +396,7 @@ func (e *Engine) plan(ctx context.Context, r Request, a Asker) (*Plan, error) {
 		return plan, err
 	}
 	if r.Native && lay.Kind != "kyro-plugin" {
-		return plan, fmt.Errorf("%s is not a plugin: it has no plugin.json", r.Source)
+		return plan, notAPlugin(r.Source, lay.Kind)
 	}
 	if harness == "" {
 		harness = sourceHarness(st.source, lay.Harness)

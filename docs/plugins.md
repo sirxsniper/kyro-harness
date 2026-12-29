@@ -94,7 +94,9 @@ It lists the files that changed and the hooks and servers added, changed or remo
 
 ## Imports
 
-A plugin `kyro skill add` made is an import: its record says so. Its hooks and MCP servers are not loaded until its name is in `"plugin_programs_on"` (`kyro skill programs on <name>`, or "Install with them on" when it was added), since they came from someone else; its skills, commands and agents load at once. `/plugins` shows "programs off" and the command that turns them on. Plugins added with `kyro plugin add` keep running theirs, as you saw and confirmed them when you added it.
+A plugin `kyro skill add` made is an import: its record says so. Its hooks and MCP servers are not loaded until its name is in `"plugin_programs_on"` (`kyro skill programs on <name>`, or "Install with them on" when it was added), since they came from someone else; its skills, commands and agents load at once. `/plugins` shows "programs off" and the command that turns them on, `kyro mcp list` shows its servers "off until kyro skill programs on <name>", and `kyro mcp doctor` never starts them until then, even named. Plugins added with `kyro plugin add` keep running theirs, as you saw and confirmed them when you added it.
+
+`kyro plugin update` leaves an import to `kyro skill update` and says so (its source is a Claude Code plugin or a skills folder, not a Kyro plugin). `kyro plugin remove` removes an import as `kyro skill remove` does, its yes to its programs included. `kyro plugin add` of a Claude Code plugin, a marketplace, a pi package or a skills folder says what it is: `kyro skill add` imports it.
 
 ## Making one
 

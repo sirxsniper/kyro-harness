@@ -162,6 +162,9 @@ func pluginAdd(src string, o pluginOpts) error {
 	if kind == "folder" {
 		// Check before copying, so a wrong folder is not copied at all.
 		if _, err := ext.ReadPlugin(location); err != nil {
+			if os.IsNotExist(err) || strings.Contains(err.Error(), "has no plugin.json") {
+				return skillimport.NotAPluginAt(src, location)
+			}
 			return fmt.Errorf("%s is not a plugin: %v", src, err)
 		}
 	}
@@ -194,6 +197,9 @@ func pluginAdd(src string, o pluginOpts) error {
 	}
 	p, err := ext.ReadPlugin(stage)
 	if err != nil {
+		if strings.Contains(err.Error(), "has no plugin.json") {
+			return skillimport.NotAPluginAt(src, stage)
+		}
 		return fmt.Errorf("%s is not a plugin: %v", src, err)
 	}
 	dest := filepath.Join(dir, p.Name)
@@ -579,6 +585,21 @@ func pluginRemove(name string, o pluginOpts) error {
 			return nil
 		}
 	}
+	if p.Imported() {
+		// An import: the import engine removes it with its yeses (its
+		// programs', its skills' off), so a later install starts clean.
+		s, err := config.Load()
+		if err != nil {
+			return err
+		}
+		e := newImporterIn(s, filepath.Dir(p.Dir))
+		e.SetOut(func(string, string) {})
+		if err := e.Remove(p.Bundle(), o.project, o.root, skillimport.YesAsker{}); err != nil {
+			return err
+		}
+		tui.Say("ok", "Removed "+p.Name+". Kyro stops loading it at the next start.")
+		return nil
+	}
 	if err := os.RemoveAll(p.Dir); err != nil {
 		return err
 	}
@@ -631,6 +652,12 @@ func pluginUpdate(name string, o pluginOpts) error {
 }
 
 func updateOne(p ext.Plugin, o pluginOpts) error {
+	if p.Imported() {
+		// An import's record names what it was made from (a Claude plugin,
+		// a skills folder…), never a plugin of Kyro's: kyro skill updates it.
+		tui.Say("dim", p.Name+" was added with kyro skill add: kyro skill update "+p.Bundle()+" updates it.")
+		return nil
+	}
 	rec, hasRec := readRecord(p.Dir)
 	var c *candidate
 	var err error

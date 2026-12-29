@@ -160,6 +160,9 @@ var deskWordsFor = []struct {
 	{regexp.MustCompile(`not with kyro plugin add`), "not from Kyro"},
 	{regexp.MustCompile(`A running Kyro Code (loads|drops)`), "An open session $1"},
 	{regexp.MustCompile(`kyro mcp logout \S+ tries again`), "removing it again tries again"},
+	{regexp.MustCompile(`kyro skill programs on \S+ turns them on \(it shows each command first\)`), "Turn on… in its row in Settings › Skills turns them on"},
+	{regexp.MustCompile(`kyro skill update \S+ updates it`), "Settings › Skills updates it (Check for updates)"},
+	{regexp.MustCompile(`Add it with kyro skill add \S+:`), "Add it in Settings › Skills (Add from a link):"},
 }
 
 // deskWords is a line of the command line's in the window's words.
@@ -443,6 +446,9 @@ func deskMCPDoctor(name string, o mcpOpts) ([]deskMCPCheck, error) {
 	m := ext.NewMCP(o.root, dir)
 	defer m.Close()
 	for _, e := range list {
+		if name != "" && e.held != "" {
+			return nil, errors.New(deskWords(e.heldLine()))
+		}
 		if name != "" && !e.cfg.IsEnabled() {
 			e.cfg.Enabled = nil // named: tried though it is off
 		}

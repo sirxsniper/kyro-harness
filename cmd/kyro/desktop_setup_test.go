@@ -407,3 +407,27 @@ func TestDeskEngineFileMemoryShared(t *testing.T) {
 		t.Fatalf("settings %v", set)
 	}
 }
+
+// Check (doctor) in the window never starts an import's server while its
+// programs are off in Kyro Desktop: named, it says why in the window's
+// words; all, it is left off and not tried.
+func TestDesktopCheckLeavesHeldServers(t *testing.T) {
+	deskHome(t)
+	marker := filepath.Join(t.TempDir(), "mcp-ran")
+	src := markPlugin(t, marker)
+	folder := t.TempDir()
+	if out, err := kyroSkill(t, "add", src, "-y"); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	_, err := deskTool(t, map[string]any{"op": "mcp", "action": "doctor", "name": "kmark", "folder": folder})
+	if err == nil || !strings.Contains(err.Error(), "Turn on… in its row in Settings › Skills turns them on") || strings.Contains(err.Error(), "kyro skill") {
+		t.Fatalf("named: %v", err)
+	}
+	r, err := deskTool(t, map[string]any{"op": "mcp", "action": "doctor", "folder": folder})
+	if err != nil || !r.Done || len(r.Servers) != 1 || r.Servers[0].State != "off" {
+		t.Fatalf("all: %+v %v", r, err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a server whose programs are off was started")
+	}
+}
