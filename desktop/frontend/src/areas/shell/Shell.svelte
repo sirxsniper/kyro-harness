@@ -74,15 +74,21 @@
   const statusH = 28;
   // the right panel's foot: 10 px padding either side of a 20 px line, its rule
   const panelFootH = 41;
-  const toastRoom = $derived(Math.min(380, app.width - 32));
-  const toastBottom = $derived.by(() => {
-    if (fullView || whole || !s || !zoneH || !columnW) return statusH + 16;
+  const toastPlace = $derived.by(() => {
+    const room = Math.min(380, app.width - 32);
+    if (fullView || whole || !s || !zoneH || !columnW) return { width: room, bottom: statusH + 16 };
     const card = Math.min(760, columnW - 56);
     // from the window's right edge to the composer card's
     const free = (rightCol ? rightW : 0) + (columnW - card) / 2;
-    if (16 + toastRoom + 8 > free) return statusH + zoneH + 8;
-    return rightCol ? statusH + panelFootH + 8 : statusH + 16;
+    if (16 + room + 8 <= free) return { width: room, bottom: rightCol ? statusH + panelFootH + 8 : statusH + 16 };
+    // too wide for the room beside the composer, with the right panel
+    // there: it keeps to the panel's column, as wide as it is (above the
+    // composer it covered the newest reply's Copy and its lines)
+    if (rightCol && rightW - 32 >= 240) return { width: Math.min(room, rightW - 32), bottom: statusH + panelFootH + 8 };
+    return { width: room, bottom: statusH + zoneH + 8 };
   });
+  const toastRoom = $derived(toastPlace.width);
+  const toastBottom = $derived(toastPlace.bottom);
 </script>
 
 <div class="window" data-view={view} data-platform={app.platform}>
@@ -93,7 +99,7 @@
         {#if app.info}
           {#await settings() then m}
             {#if view === "settings"}
-              <m.SettingsWindow backend={app.backend} app={app.info} prefs={app.prefs} session={s} section={app.ui.nav.arg} onclose={() => app.back()} />
+              <m.SettingsWindow backend={app.backend} app={app.info} prefs={app.prefs} session={app.settingsSession} section={app.ui.nav.arg} onclose={() => app.back()} />
             {:else}
               <m.FirstRun
                 backend={app.backend}
@@ -137,7 +143,7 @@
               {#if s.info.state === "ended"}
                 <div class="ended">
                   <span>{endedLine(s.info.why, trustDeclined(s.t.items))}</span>
-                  <button type="button" onclick={() => app.openConversation(s.info.folder, s.info.conversation || "continue")}>Open it again</button>
+                  <button type="button" onclick={() => app.reopen(s)}>Open it again</button>
                 </div>
               {/if}
             </div>

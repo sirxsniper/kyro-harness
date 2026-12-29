@@ -23,10 +23,10 @@ import (
 )
 
 // devVersion is a development build's version: the release being made, -dev.
-const devVersion = "0.1.3-dev"
+const devVersion = "0.1.4-dev"
 
 // Version is the app's version, set at release time with -ldflags
-// "-X github.com/sirxsniper/kyro-harness/desktop/internal/ui.Version=0.1.3".
+// "-X github.com/sirxsniper/kyro-harness/desktop/internal/ui.Version=0.1.4".
 var Version = devVersion
 
 // Desktop is the service the frontend calls.
@@ -59,6 +59,8 @@ type Desktop struct {
 	// toolHook answers the engine's requests in tests (nil: the core's
 	// program does, tool.go).
 	toolHook func(req map[string]any, out any) error
+	// emitHook sees the events sent to the frontend in tests (no window).
+	emitHook func(name string, data any)
 	upd      *updater // Kyro Desktop's own updates (updates.go)
 	stop     chan struct{}
 }
@@ -132,6 +134,9 @@ func (d *Desktop) ServiceShutdown() error {
 }
 
 func (d *Desktop) emit(name string, data any) {
+	if d.emitHook != nil {
+		d.emitHook(name, data)
+	}
 	if d.app != nil {
 		d.app.Event.Emit(name, data)
 	}

@@ -39,13 +39,20 @@ trap 'rm -f cmd/kyro/zz_kyro_code_windows_*.syso' EXIT
 trap 'exit 130' INT TERM
 go run ./internal/winres -version "$tag" -out cmd/kyro -arch amd64,arm64
 
+# The version is the tag the -ldflags stamp, and nothing git says: Go would
+# record the module's version from the commit's tags (a pseudo-version here,
+# v0.1.81-0.<time>-<commit>, as the tag is made after the build, where
+# kyro-code-release.yml's build of the tag records v0.1.81) and the tree's
+# state, and those bytes would differ. -buildvcs=false keeps git out, as the
+# workflow's build and Kyro Desktop's (build.ps1, package.ps1) do, so the
+# same commit builds the same bytes here and there.
 ld="-s -w -X github.com/sirxsniper/kyro-harness/internal/version.Version=$tag"
 for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
   os=${target%/*}; arch=${target#*/}
   out="dist/kyro-$os-$arch"
   [ "$os" = windows ] && out="$out.exe"
   echo "Building $out"
-  CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$ld" -o "$out" ./cmd/kyro
+  CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -buildvcs=false -ldflags "$ld" -o "$out" ./cmd/kyro
 done
 (cd dist && sha256sum kyro-* > checksums.txt)
 ls -la dist

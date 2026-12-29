@@ -164,7 +164,7 @@
     <button type="button" class="link" onclick={() => (host.open("settings", "models"), onclose())}>Defaults in Settings<Icon name="external" size={12} /></button>
   </header>
 
-  <div class="cols">
+  <div class="cols kd-thin-scroll">
     <div class="col">
       <section>
         <div class="cap"><h3>Permission mode</h3><Kbd keys="Shift+Tab" /></div>

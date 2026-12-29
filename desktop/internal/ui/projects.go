@@ -31,6 +31,9 @@ type projectRec struct {
 	Pinned     bool   `json:"pinned,omitempty"`
 	LastOpened int64  `json:"lastOpened,omitempty"` // Unix ms
 	Added      int64  `json:"added,omitempty"`      // Unix ms
+	// Left is the conversation (its log's path) of the session of this
+	// folder the user last looked at: On start's Reopen goes on with it.
+	Left string `json:"left,omitempty"`
 }
 
 // projects is the list and its file.
@@ -442,6 +445,52 @@ func (d *Desktop) AddProject(folder string) (api.Project, error) {
 		}
 	}
 	return api.Project{}, errors.New("the folder could not be added")
+}
+
+// noteLeft keeps the conversation of a session the user looks at as the
+// one its folder goes on with at the next start (On start: Reopen, which
+// asks for "continue"): the newest conversation -c would find is the one
+// started last, not the one the user went back to and left. A session in
+// a worktree keeps its conversation in the worktree's folder, so it is not
+// kept for its project.
+func (d *Desktop) noteLeft(s *session) {
+	d.mu.Lock()
+	conv, folder, project := s.info.Conversation, s.info.Folder, s.project
+	d.mu.Unlock()
+	if conv == "" || !sameFile(folder, project) {
+		return
+	}
+	d.projects.mu.Lock()
+	i := d.projects.find(project)
+	if i < 0 || sameFile(d.projects.list[i].Left, conv) {
+		d.projects.mu.Unlock()
+		return
+	}
+	d.projects.list[i].Left = conv
+	err := d.projects.save()
+	d.projects.mu.Unlock()
+	if err != nil {
+		d.log.warn("the conversation left in %s could not be kept: %v", filepath.Base(project), err)
+	}
+}
+
+// leftIn is the conversation the user left in folder (noteLeft), when it
+// can be gone on with: one of the folder's own saved conversations, with
+// a turn, not open in a session here or in another Kyro. "" otherwise.
+func (d *Desktop) leftIn(folder string) string {
+	left := ""
+	for _, r := range d.projects.all() {
+		if sameFile(r.Folder, folder) {
+			left = r.Left
+		}
+	}
+	if left == "" || !sameFile(filepath.Dir(left), home.SessionsDir(d.Paths.Home, folder)) {
+		return ""
+	}
+	if d.openConversations()[convKey(left)] != "" || !d.resumable(left) || inUse(left) {
+		return ""
+	}
+	return left
 }
 
 // opened marks a folder opened now (a session of it started).

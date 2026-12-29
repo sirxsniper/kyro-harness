@@ -17,7 +17,7 @@ import { look } from "../../lib/ui/theme.svelte";
 import { applyOwnTheme, ownID } from "../../lib/ui/owntheme";
 import { folderName } from "../../lib/ui/format";
 import { tidy } from "../../lib/ui/memory";
-import { crashWords, sessionName } from "./session";
+import { crashWords, sameFolder, sessionName } from "./session";
 
 export type View = "conversation" | "work" | "changes" | "sessions" | "pictures" | "settings";
 export type PopoverName = "" | "options" | "attach" | "context" | "history" | "model" | "machine";
@@ -161,7 +161,9 @@ export class App {
         if (crash && e.session !== this.sessions.activeId) {
           this.toast({ level: "error", title: "The session ended", body: crash, session: e.session, action: { label: "Open", run: () => this.show(e.session) } });
         }
-        if (e.what === "ended" || e.what === "changed") void this.loadProjects();
+        // closed (here or in another window): it leaves the list
+        if (e.what === "ended" && e.info.why === "closed") this.forget(e.session);
+        else if (e.what === "ended" || e.what === "changed") void this.loadProjects();
       }),
     );
     this.listenWindow();
@@ -206,11 +208,15 @@ export class App {
 
   /** The window's start after the first run (Settings › Behaviour › On
    * start, spec 8k): the last project's last conversation again, or a new
-   * session there. No project yet, or the last one gone: the start view. */
+   * session there. No project yet, or the last one gone: the start view.
+   * Reopen always asks the core to go on (-c), which starts a new
+   * conversation when the folder has none: Boot's project list never waits
+   * on the logs, so the one the user left (written to at its close) is not
+   * in its recent list yet, and is the one -c finds. */
   private async startUp(how: Prefs["onStart"] | undefined): Promise<void> {
     const last = this.projects.filter((p) => !p.missing).reduce<Project | undefined>((a, p) => (!a || p.lastOpened > a.lastOpened ? p : a), undefined);
     if (!last) return;
-    if (how !== "new" && last.recent?.length) await this.openConversation(last.folder, "continue");
+    if (how !== "new") await this.openConversation(last.folder, "continue");
     else await this.openFolder(last.folder);
   }
 
@@ -380,8 +386,11 @@ export class App {
     if (id === this.looked) return;
     const before = this.looked;
     this.looked = id;
-    if (before && this.sessions.get(before)?.info.state !== "ended") void this.backend.focus(before, false).catch(() => {});
-    if (id && this.sessions.get(id)?.info.state !== "ended") void this.backend.focus(id, true).catch(() => {});
+    // never a session closed meanwhile (the backend has no such session)
+    const was = before ? this.sessions.get(before) : undefined;
+    const now = id ? this.sessions.get(id) : undefined;
+    if (was && was.info.state !== "ended") void this.backend.focus(before, false).catch(() => {});
+    if (now && now.info.state !== "ended") void this.backend.focus(id, true).catch(() => {});
   }
 
   // ---------------------------------------------------------------- views
@@ -450,14 +459,37 @@ export class App {
     return this.active?.info.folder || this.active?.hello?.root || this.projects[0]?.folder || "";
   }
 
-  /** Opens a folder (asks for one without it) in a new session. */
-  async openFolder(folder?: string): Promise<void> {
+  /** The session Kyro's settings are read and changed through: the one on
+   * screen while it runs, else another that runs in the same project
+   * (Settings needs a running core; an ended row on screen is none). Never
+   * one of another project while a project is on screen: its "this
+   * project" rows (instructions, memory, rules, a shared MCP server) would
+   * read and write that project's files. With none, the ended one on
+   * screen: Settings offers to start a session in its project. With
+   * nothing on screen, one of the newest project first, else any. */
+  get settingsSession(): Session | undefined {
+    const runs = (s: Session) => s.info.state !== "ended" && !s.bye;
+    const a = this.active;
+    if (a && runs(a)) return a;
+    const live = this.sessions.list.filter(runs);
+    const f = a ? a.info.folder || a.hello?.root : this.folder;
+    const same = live.find((s) => sameFolder(s.info.folder || s.hello?.root, f));
+    if (same || a) return same ?? a;
+    return live[0];
+  }
+
+  /** Opens a folder (asks for one without it) in a new session; with stay
+   * the view stays as it is (Settings), the new session the one on screen. */
+  async openFolder(folder?: string, o: { stay?: boolean } = {}): Promise<void> {
     try {
       const f = folder || (await this.backend.pickFolder({ title: "Open a folder" }));
       if (!f) return;
       const info = await this.backend.openSession({ folder: f });
       this.adopt(info);
-      this.show(info.id);
+      if (o.stay) {
+        this.sessions.activeId = info.id;
+        this.lookAt();
+      } else this.show(info.id);
       void this.loadProjects();
     } catch (e) {
       this.toast({ level: "error", title: "The folder did not open", body: e instanceof Error ? e.message : String(e) });
@@ -475,13 +507,39 @@ export class App {
     if (session && this.sessions.get(session)) return this.show(session);
     try {
       const info = await this.backend.openSession({ folder, conversation });
-      this.openedFrom[info.id] = conversation;
+      if (conversation !== "continue" && conversation !== "new") this.openedFrom[info.id] = conversation;
       this.adopt(info);
       this.show(info.id);
     } catch (e) {
       this.toast({ level: "error", title: "The conversation did not open", body: e instanceof Error ? e.message : String(e) });
     }
   }
+
+  /** An ended session opened again in its place: its conversation in a
+   * new session (a click on its row, its bar's "Open it again"), and the
+   * ended one leaves the list. With no conversation known (it ended before
+   * it had one), a new session in its folder: never another session's
+   * newest conversation (-c). */
+  async reopen(s: Session): Promise<void> {
+    const folder = s.info.folder || s.hello?.root || this.folder;
+    const conversation = s.t.state.desktop?.conversation || s.info.conversation;
+    // once at a time: a double-click on an ended row is two clicks, and two
+    // sessions could open the same conversation (one of them as a copy)
+    if (!folder || this.reopening.has(s.id)) return;
+    this.reopening.add(s.id);
+    try {
+      const info = await this.backend.openSession(conversation ? { folder, conversation } : { folder });
+      if (conversation) this.openedFrom[info.id] = conversation;
+      this.adopt(info);
+      this.show(info.id);
+      this.forget(s.id);
+    } catch (e) {
+      this.toast({ level: "error", title: "The conversation did not open", body: e instanceof Error ? e.message : String(e) });
+    } finally {
+      this.reopening.delete(s.id);
+    }
+  }
+  private reopening = new Set<string>();
 
   private adopt(info: import("../../lib/contract").SessionInfo): void {
     if (!this.sessions.get(info.id)) this.sessions.list.push(new Session(this.backend, info));
@@ -512,10 +570,13 @@ export class App {
     this.forget(id);
   }
 
+  /** Takes a closed session off the list for good (Sessions.forget: its
+   * core's last frames and its end, which come later, are dropped), and its
+   * toasts with it: a crash's "Open" would show a session no longer there
+   * (the window's "No session" while others run). */
   private forget(id: string): void {
-    const i = this.sessions.list.findIndex((x) => x.id === id);
-    if (i >= 0) this.sessions.list.splice(i, 1);
-    if (this.sessions.activeId === id) this.sessions.activeId = this.sessions.list[0]?.id;
+    this.sessions.forget(id);
+    for (const t of this.toasts) if (t.session === id) this.dismiss(t.id);
     this.lookAt();
     void this.loadProjects();
   }

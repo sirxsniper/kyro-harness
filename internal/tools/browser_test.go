@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -175,9 +176,9 @@ func TestBrowserUsesAForm(t *testing.T) {
 	u.not("click", nil, "ref is required")
 	u.do("click", list("ref", u.ref(`button "Slow"`)))
 	u.do("wait", list("text", "here at last"), "is on the page", `The title is now "Late"`)
-	u.do("scroll", nil, "Scrolled: 640 to 1440 of")
+	u.do("scroll", nil, "Scrolled down 640 px: 640 to 1440 of")
 	u.do("scroll", list("text", "bottom"))
-	u.do("scroll", nil, "does not scroll any further")
+	u.do("scroll", nil, "does not scroll any further down")
 	u.do("press", list("text", "Home"), "Pressed Home")
 	r := u.try("screenshot")
 	if img, err := png.Decode(bytes.NewReader(r.Images[0].Data)); r.IsError || err != nil || img.Bounds().Dx() != browserWide || img.Bounds().Dy() != browserHigh || !stillThere(r.Link) {
@@ -402,6 +403,8 @@ func TestBrowserWords(t *testing.T) {
 		{map[string]any{"action": "press", "text": "Enter"}, "press Enter"},
 		{map[string]any{"action": "select", "ref": "e4", "text": "Red"}, `select "Red" in list "Colour"`},
 		{map[string]any{"action": "scroll"}, "scroll down"},
+		{map[string]any{"action": "scroll", "direction": "up", "amount": 330.0}, "scroll up 330 px"},
+		{map[string]any{"action": "scroll", "text": "#identity"}, "scroll to #identity"},
 		{map[string]any{"action": "wait", "text": "Saved"}, `wait for "Saved"`},
 		{map[string]any{"action": " Read "}, "read the page"},
 	} {
@@ -438,4 +441,140 @@ func TestPageLog(t *testing.T) {
 	if lines, more = l.since(4, 9); fmt.Sprint(lines, more) != "[d] 0" {
 		t.Fatal(lines, more)
 	}
+}
+
+// kd-014: the owner's model scrolled with direction and amount, and with
+// #id, as models do; the tool went down 640 px whatever was asked and did
+// not say which way, so "up 330" landed 640 px lower and "up 700" at the
+// bottom said the page did not scroll any further.
+func TestBrowserScrollGoesWhereAsked(t *testing.T) {
+	u := newBrowserUser(t, nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/long", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><title>Long</title><style>html{scroll-behavior:smooth}body{margin:0}h1,h2{margin:0;height:100px}</style>`+
+			`<h1 id="top">Top</h1><div style="height:3900px"></div><h2 id="identity">Identity</h2><div style="height:6000px"></div><p>The end</p>`)
+	})
+	s := pageServer(mux)
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
+	u.do("open", list("url", s.URL+"/long"))
+	u.do("scroll", list("direction", "down", "amount", 450), "Scrolled down 450 px: 450 to 1250 of")
+	u.do("scroll", list("direction", "up", "amount", 330), "Scrolled up 330 px: 120 to 920 of")
+	u.do("scroll", list("text", "#identity"), "Scrolled to #identity: 4000 to 4800 of")
+	u.do("scroll", list("text", "up", "amount", "700"), "Scrolled up 700 px: 3300 to 4100 of")
+	u.do("scroll", nil, "Scrolled down 640 px: 3940 to 4740 of")
+	u.not("scroll", list("text", "#nowhere"), "there is no #nowhere on the page")
+	u.not("scroll", list("direction", "sideways"), "scroll goes up, down, top or bottom")
+	u.do("scroll", list("direction", "top"), "Scrolled up 3940 px: 0 to 800 of")
+	u.do("scroll", list("direction", "up", "amount", 330), "does not scroll any further up: 0 to 800 of")
+	u.do("scroll", list("direction", "bottom"), "Scrolled down")
+	u.do("scroll", nil, "does not scroll any further down")
+}
+
+// kd-014: after the model fixed a script, opening the page again ran the
+// old one: the browser kept it (python's http.server sends Last-Modified
+// and no Cache-Control), so the model put ?v=2 … ?v=10 on every address.
+// Every open asks the server again.
+func TestBrowserNeverRunsAnOldCopyOfAFile(t *testing.T) {
+	u := newBrowserUser(t, nil)
+	version := "1"
+	var mu sync.Mutex
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Last-Modified", time.Now().Add(-48*time.Hour).UTC().Format(http.TimeFormat))
+		fmt.Fprint(w, `<!doctype html><title>Page</title><p id="o">none</p><script src="/app.js"></script>`)
+	})
+	mux.HandleFunc("/app.js", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		v := version
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Header().Set("Last-Modified", time.Now().Add(-48*time.Hour).UTC().Format(http.TimeFormat))
+		fmt.Fprintf(w, "document.getElementById('o').textContent = 'script version %s';", v)
+	})
+	s := pageServer(mux)
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
+	u.do("open", list("url", s.URL+"/page"), "script version 1")
+	mu.Lock()
+	version = "2"
+	mu.Unlock()
+	u.do("open", list("url", s.URL+"/page"), "script version 2")
+	u.do("press", list("text", "F5"))
+	mu.Lock()
+	version = "3"
+	mu.Unlock()
+	u.do("open", list("url", s.URL+"/page"), "script version 3")
+}
+
+// kd-014: every picture of what was in view said "top 800 of N px" and
+// "no proof: it shows the top 800 px", wherever the page was scrolled; the
+// model repeated "only the top" in its reply. A picture says where it is.
+func TestBrowserPictureSaysWhereThePageWas(t *testing.T) {
+	u := newBrowserUser(t, nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/long", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><title>Long</title><style>body{margin:0}</style><div style="height:16000px;background:linear-gradient(#fff,#99c)">Top</div>`)
+	})
+	s := pageServer(mux)
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
+	u.do("open", list("url", s.URL+"/long"))
+	r := u.try("screenshot")
+	if r.IsError || !strings.Contains(r.Images[0].Note, ", top 800 of 16000 px") || !strings.Contains(r.Content, "It shows the top 800 px of the page's 16000") {
+		t.Fatalf("at the top: %s | %s", r.Images[0].Note, r.Content)
+	}
+	u.do("scroll", list("direction", "down", "amount", 9915), "Scrolled down 9915 px")
+	r = u.try("screenshot")
+	if r.IsError || !strings.Contains(r.Images[0].Note, ", px 9915–10715 of 16000") || !strings.Contains(r.Content, "It shows px 9915–10715 of the page's 16000") || strings.Contains(r.Content, "top 800") {
+		t.Fatalf("scrolled: %s | %s", r.Images[0].Note, r.Content)
+	}
+	pics := u.env.State.Pictures(time.Time{})
+	if last := pics[len(pics)-1]; last.NoProof != "it shows px 9915–10715 of the page's 16000" {
+		t.Fatalf("its record: %+v", last)
+	}
+}
+
+// kd-014: a full-page picture of the owner's page held its hero, then about
+// 4,000 px of empty bands: its sections fade in once scrolled to, and the
+// picture was taken without scrolling. The picture walks the page first;
+// the view stays where it was.
+func TestBrowserFullPictureDrawsWhatShowsOnScroll(t *testing.T) {
+	u := newBrowserUser(t, nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/reveal", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><title>Reveal</title><style>body{margin:0}section{height:1000px}.r{opacity:0;background:#f00}.r.in{opacity:1}</style>`+
+			`<section style="background:#00f">Hero</section><section class="r">One</section><section class="r">Two</section><section class="r">Three</section><section class="r">Four</section>`+
+			`<script>const o = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && e.target.classList.add('in')));document.querySelectorAll('.r').forEach(s => o.observe(s));</script>`)
+	})
+	s := pageServer(mux)
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
+	u.do("open", list("url", s.URL+"/reveal"))
+	r := u.try("screenshot", "full", true)
+	if r.IsError {
+		t.Fatal(r.Content)
+	}
+	b, err := os.ReadFile(r.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds().Dy() != 5000 {
+		t.Fatalf("the picture is %v", img.Bounds())
+	}
+	for _, y := range []int{500, 1500, 2500, 3500, 4500} {
+		cr, cg, cb, _ := img.At(640, y).RGBA()
+		want := [3]uint32{0xffff, 0, 0}
+		if y == 500 {
+			want = [3]uint32{0, 0, 0xffff}
+		}
+		if [3]uint32{cr, cg, cb} != want {
+			t.Errorf("at %d px the picture is %04x %04x %04x, want %04x %04x %04x", y, cr, cg, cb, want[0], want[1], want[2])
+		}
+	}
+	u.do("scroll", nil, "Scrolled down 640 px: 640 to 1440 of") // the view is where it was: at the top
 }

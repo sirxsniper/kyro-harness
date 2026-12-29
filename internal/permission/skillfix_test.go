@@ -140,7 +140,7 @@ func TestSkillFolderWordsFitTheCall(t *testing.T) {
 	} {
 		v := c.Shell(line)
 		if v.Decision != AskUser || !strings.Contains(v.Declined, ", so none of that line ran.") ||
-			!strings.HasSuffix(v.Declined, "Otherwise do not try to reach the same effect another way (git, a copy, a script, the rest of the line on its own); ask or stop.") {
+			!strings.HasSuffix(v.Declined, "Otherwise do not try to reach the same effect another way (git, a copy, a script, the rest of the line on its own); ask or stop. "+notInstalled) {
 			t.Errorf("%q: %+v", line, v)
 		}
 	}
@@ -247,7 +247,7 @@ func TestWindowsPathFormsAsk(t *testing.T) {
 			t.Errorf("%s: %+v", p, v)
 		}
 	}
-	for _, line := range []string{`git clone https://x/y .pi/skills./x`, `git clone https://x/y '\\?\D:\work\proj\.pi\skills\x'`, `git clone https://x/y 'D:.pi\skills\x'`, `git clone https://x/y .kyro./x`} {
+	for _, line := range []string{`git clone https://x/y .pi/skills./x`, `git clone https://x/y '\\?\D:\work\proj\.pi\skills\x'`, `git clone https://x/y 'D:.pi\skills\x'`, `git clone https://x/y .kyro./skills`, `git clone https://x/y .kyro.`} {
 		if v := c.Shell(line); v.Decision != AskUser || v.Category != CatKyro {
 			t.Errorf("%q: %+v", line, v)
 		}

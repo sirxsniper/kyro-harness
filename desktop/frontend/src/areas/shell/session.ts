@@ -54,11 +54,12 @@ export function working(s: Session | undefined): boolean {
 
 /** An end the user did not choose, in plain words ("Kyro stopped
  * unexpectedly (exit status 1)."); "" for an end that was asked for: Quit,
- * closed while idle, or the engine closing as it was told (/exit, the trust
- * question answered no), which the window gets as why "ended". */
+ * closed (why "closed"), ended while idle, or the engine closing as it was
+ * told (/exit, the trust question answered no), which the window gets as
+ * why "ended". */
 export function crashWords(why: string | undefined): string {
   const first = (why ?? "").split("\n")[0].trim();
-  if (!first || first === "idle" || first === "quit" || first === "ended") return "";
+  if (!first || first === "idle" || first === "quit" || first === "ended" || first === "closed") return "";
   const m = /^exit status (-?\d+)$/i.exec(first);
   if (m) return `Kyro stopped unexpectedly (exit status ${m[1]}).`;
   return `Kyro stopped unexpectedly: ${first.replace(/[.:]$/, "")}.`;

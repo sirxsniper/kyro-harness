@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -70,5 +71,41 @@ func TestIdleCompactSettings(t *testing.T) {
 	s.IdleCompactMinutes = &zero
 	if idleCompactText(s) != "off" {
 		t.Fatal(idleCompactText(s))
+	}
+}
+
+// kd-014: ten minutes after the owner's last turn, with nobody there, the
+// compaction Kyro starts by itself found velo not loaded (his console
+// loads models only when he says so): nothing was sent, yet the window got
+// a red error line and a failure alert for work nobody asked for. It waits
+// again, quietly; a compaction asked for (/compact) still says why it
+// failed.
+func TestIdleCompactWithTheModelNotLoadedWaitsQuietly(t *testing.T) {
+	m, got := alertModel(t, "")
+	for _, err := range []error{&provider.NotLoadedError{Model: "velo"}, &provider.ConnError{URL: "https://kyro.example/v1", Err: errors.New("connection refused")}} {
+		m.printed = nil
+		m.lastAlertText = ""
+		m.workStart = time.Now().Add(-11 * time.Minute)
+		m.lastInput = m.workStart
+		m.running, m.compacting, m.idleCompact = true, true, true
+		m.turnID++
+		gen := m.idleGen
+		m.Update(turnDoneMsg{id: m.turnID, err: err})
+		if out := printed(m); strings.Contains(out, "not loaded") || strings.Contains(out, "refused") || strings.Contains(out, "does not answer") {
+			t.Errorf("%v: said %q", err, out)
+		}
+		if m.lastAlertText != "" || len(*got) != 0 {
+			t.Errorf("%v: called you: %q %v", err, m.lastAlertText, *got)
+		}
+		if m.idleGen == gen || m.running || m.idleCompact {
+			t.Errorf("%v: does not wait again (gen %d -> %d, running %v)", err, gen, m.idleGen, m.running)
+		}
+	}
+	m.printed = nil
+	m.running, m.compacting, m.idleCompact = true, true, false
+	m.turnID++
+	m.Update(turnDoneMsg{id: m.turnID, err: &provider.NotLoadedError{Model: "velo"}})
+	if out := printed(m); !strings.Contains(out, "velo is not loaded on the server") {
+		t.Errorf("/compact: %q", out)
 	}
 }

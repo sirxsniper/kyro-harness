@@ -52,7 +52,9 @@ export function installKeys(): () => void {
     rightTab3: () => toggleRight("pictures"),
     rightTab4: () => toggleRight("session"),
     rename: (e) => {
-      if (editable(e.target) || !app.active) return false;
+      // from the message box too (where the keys are after a send): F2 is nothing to it
+      const box = (e.target as HTMLElement | null)?.dataset?.messageBox !== undefined;
+      if ((editable(e.target) && !box) || !app.active) return false;
       app.ui.rename = app.active.id;
     },
     help: () => app.openView("help"),
@@ -80,8 +82,11 @@ export function installKeys(): () => void {
     if (e.defaultPrevented || e.isComposing) return;
     const name = keyName(e);
     if (name === "Escape") {
-      // the picture viewer closes on its own Esc (its dialog's), and nothing else does
-      if (app.ui.output || app.ui.picture || app.dialogs.length || app.ui.palette || document.querySelector(":popover-open")) return;
+      // the picture viewer closes on its own Esc (its dialog's), and nothing
+      // else does; so does any open <dialog> (a box in Settings, the
+      // sessions view's rewind, a lightbox): one Esc closes that box only,
+      // never the view under it too
+      if (app.ui.output || app.ui.picture || app.dialogs.length || app.ui.palette || document.querySelector(":popover-open, dialog[open]")) return;
       if (app.ui.help) {
         app.ui.help = false;
         e.preventDefault();
@@ -92,6 +97,9 @@ export function installKeys(): () => void {
         e.preventDefault();
         return;
       }
+      // Settings' own Esc decides (SettingsWindow's key): one Esc never
+      // throws away a form typed in there
+      if (app.ui.view === "settings") return;
       if (app.ui.view !== "conversation") {
         app.back();
         e.preventDefault();

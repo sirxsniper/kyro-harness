@@ -144,3 +144,43 @@ func TestTestDataOfChecks(t *testing.T) {
 		}
 	}
 }
+
+// kd-014: the owner's checks ran the project's generator (node
+// tools/probe.mjs, writing snapshot.json and snapshot.js) and fetched the
+// page from the agent's own python -m http.server job. A request to a
+// local server counted as one that may save what it sends, so every data
+// file was put back: snapshot.json went back to before the run while
+// snapshot.js stayed new, and the two disagreed. A server that only
+// serves files saves nothing: the generator's output stays whole.
+func TestVerifyKeepsTheProgramsOutputWhenAChecksFetchesFromAFileServer(t *testing.T) {
+	env := newEnv(t)
+	gen := func(v string) string {
+		return "mkdir -p data\nprintf '{\"v\":" + v + "}' > data/snapshot.json\nprintf 'window.SNAP={\"v\":" + v + "}' > data/snapshot.js\n"
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "gen.sh", "content": gen("1")})
+	if r := run(t, env, RunShell{}, map[string]any{"command": "sh gen.sh"}); r.IsError {
+		t.Fatalf("gen.sh: %+v", r)
+	}
+	run(t, env, WriteFile{}, map[string]any{"file_path": "gen.sh", "content": gen("2")})
+	env.BG = NewBackground()
+	env.BG.add(&bgItem{BackgroundItem: BackgroundItem{Kind: KindShell, Command: "cd /d/Kyro && python -m http.server 8471 --bind 127.0.0.1", Ports: []int{8471}}})
+	r := run(t, env, Verify{}, map[string]any{"checks": []any{
+		"sh gen.sh && grep -q 2 data/snapshot.json",
+		"curl -fsS http://127.0.0.1:8471/ | grep -c 'An AI system' | grep -qx 1 || true",
+	}})
+	if r.IsError || strings.Contains(r.Content, "put back") {
+		t.Fatalf("verify: %+v", r)
+	}
+	if json, js := projectFile(env, "data/snapshot.json"), projectFile(env, "data/snapshot.js"); json != `{"v":2}` || js != `window.SNAP={"v":2}` {
+		t.Fatalf("the generator's output: %q and %q, want both of the run", json, js)
+	}
+	for check, want := range map[string]bool{
+		"curl -fsS http://127.0.0.1:8471/":            false, // the agent's own server of files
+		"curl -fsS -d a=1 http://127.0.0.1:8471/vote": false,
+		"curl -fsS -d a=1 localhost:8472/vote":        true, // no job of the agent's: it may save
+	} {
+		if _, served := testData(env, []string{check}); served != want {
+			t.Errorf("%s: served %v, want %v", check, served, want)
+		}
+	}
+}

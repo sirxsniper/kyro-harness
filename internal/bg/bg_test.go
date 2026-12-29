@@ -338,6 +338,47 @@ func TestIdentityKyroCode(t *testing.T) {
 	}
 }
 
+// A release build records nothing from git (-buildvcs=false, so release.sh
+// and the release workflow build the same bytes): a Windows one's version
+// is the product version its version resource names, as internal/winres
+// makes it. A program with no version resource, or no Windows program,
+// names none.
+func TestVersionFromTheWindowsResource(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module rvtest\n\ngo 1.21\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644)
+	build := func(name string) string {
+		t.Helper()
+		exe := filepath.Join(t.TempDir(), name)
+		cmd := exec.Command(goTool(), "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", exe, ".")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "CGO_ENABLED=0", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("building %s: %v\n%s", name, err, out)
+		}
+		return exe
+	}
+	bare := build("bare.exe")
+	if out, err := exec.Command(goTool(), "run", "../winres", "-version", "v0.1.82-rc.1", "-out", dir, "-arch", "amd64").CombinedOutput(); err != nil {
+		t.Fatalf("winres: %v\n%s", err, out)
+	}
+	stamped := build("stamped.exe")
+	if v := resourceVersion(stamped); v != "v0.1.82-rc.1" {
+		t.Fatalf("the version resource's version: %q", v)
+	}
+	// A script is no Windows program.
+	script := filepath.Join(dir, "script.cmd")
+	os.WriteFile(script, []byte("@echo kyro"), 0o644)
+	for _, p := range []string{bare, script, filepath.Join(dir, "missing.exe")} {
+		if v := resourceVersion(p); v != "" {
+			t.Errorf("%s: %q, want none", p, v)
+		}
+	}
+}
+
 // None of these is Kyro Code, whatever its name: a system program copied
 // as kyro (the engine's kyro.exe is a C++ program like it), an empty file,
 // a script, a Go program of another module, another main package of this

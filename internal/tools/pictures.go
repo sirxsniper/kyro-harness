@@ -38,6 +38,7 @@ type Pic struct {
 	Own     bool   // the model took it itself: of no page or window Kyro knows
 	Full    bool   // it shows the whole page: a full-page picture, or a page that fits the view
 	PageH   int    // the page's height, when known
+	Top     int    // how far down the page the view was scrolled (0: its top), in the picture's pixels
 	State   string // what was done on the page before it ("" nothing: as it loaded)
 	Act     string // the last of that, when it made a screen of its own (screenAct)
 	Covered string // what covers the page in it ("" nothing)
@@ -90,9 +91,19 @@ func screenAct(act string) string {
 	return ""
 }
 
-// part reports whether the picture is known to show only the top of a page
-// taller than its view.
+// part reports whether the picture is known to show only a part of a page
+// taller than its view (its top, or where it was scrolled to).
 func (p *Pic) part() bool { return !p.Full && p.PageH > p.H }
+
+// partWords is the part of the page a picture of what was in view shows:
+// "the top 800 px", or where it was scrolled to, "px 9915–10715" (kd-014:
+// every picture said "top 800" wherever the page was).
+func (p *Pic) partWords() string {
+	if p.Top <= 0 {
+		return fmt.Sprintf("the top %d px", p.H)
+	}
+	return fmt.Sprintf("px %d–%d", p.Top, min(p.Top+p.H, p.PageH))
+}
 
 // Line is the picture in a few words, as a list shows it: "#3 /index.php
 // 1280×800, full page, after click on button "Send"".
@@ -104,6 +115,8 @@ func (p Pic) Line() string {
 		s += fmt.Sprintf(", full page (its top %d of %d px)", fullMost, p.PageH)
 	case p.Full:
 		s += ", full page"
+	case p.PageH > p.H && p.Top > 0:
+		s += fmt.Sprintf(", px %d–%d of %d", p.Top, min(p.Top+p.H, p.PageH), p.PageH)
 	case p.PageH > p.H:
 		s += fmt.Sprintf(", top %d of %d px", p.H, p.PageH)
 	default:

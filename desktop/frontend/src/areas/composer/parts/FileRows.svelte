@@ -11,7 +11,7 @@
   const picture = (p: string) => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(p);
 </script>
 
-<div class="rows" role="listbox" {id} aria-label={label}>
+<div class="rows kd-thin-scroll" role="listbox" {id} aria-label={label}>
   {#each rows as r, i (r.path)}
     {const parts = $derived(splitPath(r.path, r.hits))}
     <!-- svelte-ignore a11y_click_events_have_key_events (the field's keys drive the list) -->

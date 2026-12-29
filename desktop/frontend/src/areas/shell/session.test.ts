@@ -28,7 +28,7 @@ describe("an ended session", () => {
   it("says a crash in plain words, and nothing for an end that was asked for", () => {
     expect(crashWords("exit status 1\npanic: boom")).toBe("Kyro stopped unexpectedly (exit status 1).");
     expect(crashWords("read |0: file already closed")).toBe("Kyro stopped unexpectedly: read |0: file already closed.");
-    for (const why of [undefined, "", "idle", "quit", "ended"]) expect(crashWords(why)).toBe("");
+    for (const why of [undefined, "", "idle", "quit", "ended", "closed"]) expect(crashWords(why)).toBe("");
   });
 
   it("gives the bar's line: the crash, the trust question's no, or the plain end", () => {

@@ -259,7 +259,25 @@
     if (!want || want === "machine") return;
     const which: Popover = want === "model" ? "options" : (want as Popover);
     if (open === which && !(want === "model" && flyout !== "model")) return;
-    queueMicrotask(() => show(which, want === "model" ? "model" : undefined, true));
+    // (still asked by then: a closed model flyout's ask ends below)
+    queueMicrotask(() => host.popover === want && show(which, want === "model" ? "model" : undefined, true));
+  });
+
+  // The model flyout the window asked for (the status bar's model, /model):
+  // once it closes (a model picked, Esc), that ask is done and Options goes
+  // with it. The ask stayed, so the flyout opened again at once and Options
+  // stayed over the conversation whatever was pressed.
+  let askedModel = false;
+  $effect(() => {
+    const f = flyout;
+    untrack(() => {
+      if (f && host.popover === "model") askedModel = true;
+      else if (!f && askedModel) {
+        askedModel = false;
+        if (host.popover === "model") host.popover = "";
+        if (pops.options?.matches(":popover-open")) pops.options.hidePopover();
+      }
+    });
   });
 
   // ---- a card docks in the box's place: the popovers close; keys typed
@@ -420,6 +438,8 @@
     draft.tray = draft.tray.filter((x) => !tray.includes(x));
     draft.walk = -1;
     draft.sending = true;
+    // what is sent shows: the conversation goes to its end and follows the reply
+    window.dispatchEvent(new CustomEvent("kd:conversation", { detail: { to: "end" } }));
     if (shell) {
       draft.mode = "message";
       draft.keep = false;
@@ -985,8 +1005,11 @@
 
   // ---- what the box says
 
+  // An ended session's box takes nothing: it says so, never "Ask Kyro…" (review ux q02).
   const placeholder = $derived(
-    draft.mode === "shell"
+    ended
+      ? "This session has ended · Open it again to go on"
+      : draft.mode === "shell"
       ? `Run a command in ${folderName}`
       : draft.mode === "goal"
         ? "What must be true when Kyro is done?"
@@ -1101,7 +1124,7 @@
         </div>
       {/if}
 
-      <div class={["frame", { slash: slashOpen, flowing, bypass: mode === "bypass" }]}>
+      <div class={["frame", { slash: slashOpen, flowing, bypass: mode === "bypass", shut: ended }]}>
         {#if flowing}<span class="flow kd-flow" aria-hidden="true"></span>{/if}
         <div class="card" role="group" aria-label="Message">
           {#if draft.tray.length}
@@ -1142,6 +1165,7 @@
             {/if}
             <textarea
               id={ids.text}
+              data-message-box
               bind:this={ta}
               bind:value={draft.text}
               rows="1"
@@ -1239,7 +1263,9 @@
     </div>
 
     <div class="hints" id="kdc-hint-{uid}">
-      {#if slashOpen}
+      {#if ended}
+        <span>Nothing typed here is sent: the session has ended</span>
+      {:else if slashOpen}
         <span>Enter runs it · Tab completes · Esc closes the list</span>
       {:else if mentionOpen}
         <span>Tab or Enter attaches · Esc closes the list · @"path with spaces" works too</span>
@@ -1294,7 +1320,7 @@
     popover="auto"
     role="dialog"
     aria-label="Attach"
-    class="pop attach kd-popover"
+    class="pop attach kd-popover kd-thin-scroll"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     inert={closing === "attach" && open !== "attach"}
     aria-hidden={closing === "attach" && open !== "attach" ? "true" : undefined}
@@ -1488,6 +1514,14 @@
     background: var(--surface-2);
     display: flex;
     flex-direction: column;
+  }
+  /* an ended session's box: drawn as one that takes nothing */
+  .frame.shut .card {
+    background: var(--surface-1);
+    opacity: 0.62;
+  }
+  .frame.shut textarea {
+    cursor: not-allowed;
   }
   .textrow {
     display: flex;

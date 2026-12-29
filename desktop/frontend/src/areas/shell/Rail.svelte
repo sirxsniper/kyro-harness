@@ -9,7 +9,8 @@
   import { openBackgroundTask } from "../prompts";
   import { getApp } from "./app.svelte";
   import { toggleSidebar } from "./actions";
-  import { mark, sameFolder, sessionName, working } from "./session";
+  import { crashWords, mark, sameFolder, sessionName, working } from "./session";
+  import { focusBox } from "../composer/draft.svelte";
 
   let { compact = false }: { compact?: boolean } = $props();
   const app = getApp();
@@ -55,10 +56,11 @@
     const list: Group[] = [];
     const seen = new Set<string>();
     const projects = [...app.projects].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastOpened - a.lastOpened);
-    // A session of a folder the list does not have yet still shows.
+    // A running session of a folder the list does not have yet still shows
+    // (an ended one of a folder taken off the list does not bring it back).
     for (const s of app.sessions.list) {
       const f = s.info.folder || s.hello?.root || "";
-      if (f && !projects.some((p) => sameFolder(p.folder, f))) {
+      if (f && !ended(s) && !projects.some((p) => sameFolder(p.folder, f))) {
         projects.unshift({ folder: f, name: app.projectName(s), pinned: false, lastOpened: s.info.started, missing: false, trusted: true, recent: [], live: [s.id] });
       }
     }
@@ -94,9 +96,24 @@
     return g.rows.some((r) => r.session && r.session.id === app.sessions.activeId) || g === groups[0];
   }
 
-  function pick(r: Row, g: Group) {
-    if (r.session) app.show(r.session.id);
+  function ended(s: Session): boolean {
+    return s.info.state === "ended" || !!s.bye;
+  }
+
+  /** A row's click: a running session is shown; one that ended as it was
+   * asked to (idle, its trust question's no) opens again with its
+   * conversation (ARCHITECTURE 2: "reopened on a click"); a crash is shown
+   * first, with why in its bar and "Open it again". The chat's keys go to
+   * the chat picked (Page Up, Home, Ctrl ↑): the row lets the focus go and
+   * the message box takes it (an ended one's cannot; the keys work from
+   * nowhere too), also when the row was the one on screen already. */
+  function pick(r: Row, g: Group, e?: MouseEvent) {
+    const s = r.session;
+    if (s && ended(s) && !crashWords(s.info.why)) void app.reopen(s);
+    else if (s) app.show(s.id);
     else if (r.conversation) void app.openConversation(g.project.folder, r.conversation.path, r.conversation.session);
+    (e?.currentTarget as HTMLElement | null | undefined)?.blur();
+    focusBox.n += 1;
   }
 
   function showMenu(e: MouseEvent, label: string, items: MenuItem[]) {
@@ -105,10 +122,23 @@
     menuOpen = true;
   }
 
+  /** A right-click on a row: its ⋯ menu, under the row (the window has no menu of its own there). */
+  function context(e: MouseEvent, label: string, items: MenuItem[]) {
+    e.preventDefault();
+    showMenu(e, label, items);
+  }
+
   function rowMenu(r: Row, g: Group): MenuItem[] {
     const s = r.session;
     const items: MenuItem[] = [];
-    if (s) {
+    if (s && ended(s)) {
+      // its core is gone: what it can do is open again or leave the list
+      items.push(
+        { label: "Open it again", icon: "chevron-right", run: () => app.reopen(s) },
+        { separator: true },
+        { label: "Remove from the list", icon: "close", run: () => app.closeSession(s.id) },
+      );
+    } else if (s) {
       items.push(
         { label: "Rename", icon: "pen", kbd: "F2", run: () => { app.show(s.id); app.ui.rename = s.id; } },
         { label: "Fork…", icon: "fork", run: () => { app.show(s.id); void app.run("fork"); } },
@@ -211,7 +241,7 @@
     <Button variant="icon" icon="search" label="All sessions" onclick={() => app.openView("sessions")} />
     <div class="dots">
       {#each groups as g (g.project.folder)}
-        <button type="button" class="pdot" aria-label={g.project.name} {@attach tooltip(g.project.name)} onclick={() => (g.rows[0] ? pick(g.rows[0], g) : app.newSession(g.project.folder))}>
+        <button type="button" class="pdot" aria-label={g.project.name} {@attach tooltip(g.project.name)} onclick={(e) => (g.rows[0] ? pick(g.rows[0], g, e) : app.newSession(g.project.folder))}>
           {g.project.name.slice(0, 1).toUpperCase()}
           {#if g.working}<span class="wdot" aria-label="working"></span>{/if}
         </button>
@@ -279,7 +309,8 @@
 {#snippet project(g: Group)}
   {const isOpen = $derived(expanded(g))}
   <div class="prow">
-    <button type="button" class="project" aria-expanded={isOpen} onclick={() => (open[g.project.folder] = !isOpen)}>
+    <!-- a right-click opens the row's ⋯ menu where the row is -->
+    <button type="button" class="project" aria-expanded={isOpen} onclick={() => (open[g.project.folder] = !isOpen)} oncontextmenu={(e) => context(e, g.project.name, projectMenu(g))}>
       <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={12} />
       <Icon name="folder" size={14} />
       <span class="pname" title={g.project.folder}>{g.project.name}</span>
@@ -293,7 +324,7 @@
       {const m = $derived(mark(r.session))}
       {const sel = $derived(!!r.session && r.session.id === app.sessions.activeId)}
       <div class={["srow", { sel }]}>
-        <button type="button" class="session" aria-current={sel ? "page" : undefined} onclick={() => pick(r, g)} ondblclick={() => r.session && (app.ui.rename = r.session.id)}>
+        <button type="button" class="session" aria-current={sel ? "page" : undefined} onclick={(e) => pick(r, g, e)} ondblclick={() => r.session && (app.ui.rename = r.session.id)} oncontextmenu={(e) => context(e, r.title, rowMenu(r, g))}>
           {#if sel}<span class="pill" aria-hidden="true"></span>{/if}
           <span class="stitle">{r.title}</span>
           <span class="smark">

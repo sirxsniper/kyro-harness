@@ -425,6 +425,13 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   elements), Show more brings the next, an opened machine all 30 visits,
   and a focus with nothing changed asks for the stamp alone.
   `KD_SHOTS=<folder>` saves every state's screenshot.
+- `specs/mock-session-review.spec.ts`, the kd-014 review's window findings
+  against the mock in Edge, headless: the Sessions view's "Your messages"
+  drawn whole with its column scrolling to the last message at 1440x440;
+  Page Up moving the chat at once after a chat is picked in the rail (also
+  the one on screen); one Esc keeping a form typed in Settings (Add an MCP
+  server) and the next closing Settings, one Esc closing it with nothing
+  typed.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
 
 ### Adding specs
@@ -510,7 +517,7 @@ Kyro Cloud check of SPEC 7.3 is `pwsh desktop/scripts/measure.ps1 -Quick
 
 ## Packages (`desktop/scripts/package.ps1`)
 
-`pwsh desktop/scripts/package.ps1 -Version 0.1.3` builds the app into
+`pwsh desktop/scripts/package.ps1 -Version 0.1.4` builds the app into
 `desktop\bin` (or `-SkipBuild`) and makes, in `-Out` (default
 `desktop\bin\packages`):
 

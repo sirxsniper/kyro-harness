@@ -1023,6 +1023,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.reconnectAfter = ""
 			cmds = append(cmds, m.reconnect(srv))
 		}
+		// A compaction Kyro started while you were away that could not
+		// reach its model (not loaded, or the server not there) is no
+		// error of yours: nothing was sent, and it tries again after the
+		// next wait, saying nothing (kd-014: a red line and an alert for
+		// work nobody asked for).
+		quiet := m.idleEnded && heldBack(msg.err)
+		if quiet {
+			msg.err = nil
+		}
 		if sayStopped {
 			cmds = append(cmds, m.say("Stopped. Tell Kyro what to do differently.", "warn"))
 		} else if msg.err != nil && !stopped {

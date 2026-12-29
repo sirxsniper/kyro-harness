@@ -43,7 +43,7 @@
   let renaming = $state<string | undefined>();
   let newName = $state("");
   let confirmDelete = $state<Row | undefined>();
-  let dialog = $state<{ kind: "rewind" | "fork"; message?: string; session: Session } | undefined>();
+  let dialog = $state<{ kind: "rewind" | "fork"; message?: string; turn?: number; session: Session } | undefined>();
   let loading = $state(true);
   let listEl: HTMLElement | undefined = $state();
   let delDlg: HTMLDialogElement | undefined = $state();
@@ -308,10 +308,10 @@
     }
   }
 
-  async function forkOrRewind(kind: "rewind" | "fork", message?: string) {
+  async function forkOrRewind(kind: "rewind" | "fork", message?: string, turn?: number) {
     if (!current) return;
     if (live) {
-      dialog = { kind, message, session: live };
+      dialog = { kind, message, turn, session: live };
       return;
     }
     // Not open: open it, and once it is ready rewind or fork it there.
@@ -322,7 +322,7 @@
       if (sessions) sessions.activeId = info.id;
       const s = await ready(info.id);
       if (s && !s.prompt) {
-        dialog = { kind, message, session: s };
+        dialog = { kind, message, turn, session: s };
         return;
       }
       navigate("conversation", { session: info.id });
@@ -534,8 +534,8 @@
                   {/each}
                 </span>
                 <span class="macts">
-                  <button type="button" class="kdp-btn ghost small" disabled={liveWorking || m.earlier} onclick={() => forkOrRewind("rewind", m.text)}><Icon name="rewind" size={14} />Rewind to before</button>
-                  <button type="button" class="kdp-btn ghost small" disabled={liveWorking || m.earlier} onclick={() => forkOrRewind("fork", m.text)}><Icon name="fork" size={14} />Fork from here</button>
+                  <button type="button" class="kdp-btn ghost small" disabled={liveWorking || m.earlier} onclick={() => forkOrRewind("rewind", m.text, m.turn)}><Icon name="rewind" size={14} />Rewind to before</button>
+                  <button type="button" class="kdp-btn ghost small" disabled={liveWorking || m.earlier} onclick={() => forkOrRewind("fork", m.text, m.turn)}><Icon name="fork" size={14} />Fork from here</button>
                 </span>
               </li>
             {/each}
@@ -576,6 +576,7 @@
       session={dialog.session}
       kind={dialog.kind}
       message={dialog.message}
+      turn={dialog.turn}
       {toasts}
       onclose={(ok) => {
         const id = dialog?.session.id;
@@ -911,6 +912,8 @@
     background: var(--p-s2);
     overflow: hidden;
     max-width: 920px;
+    /* its full height: the detail column scrolls, never a list cut off at its foot */
+    flex-shrink: 0;
   }
   .timeline li {
     display: grid;

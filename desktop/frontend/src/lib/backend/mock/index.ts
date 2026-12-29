@@ -74,7 +74,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     cores,
     async boot(): Promise<BootInfo> {
       return {
-        app: { name: "Kyro Desktop", version: "0.1.3-mock", coreVersion: "mock", platform: "windows", home: "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop", dev: true, isolated: false, portable: false },
+        app: { name: "Kyro Desktop", version: "0.1.4-mock", coreVersion: "mock", platform: "windows", home: "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop", dev: true, isolated: false, portable: false },
         prefs,
         window: { maximised: false, fullscreen: false, focused: true, name: "main" },
         projects,
@@ -136,7 +136,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       return `${text} (edited in the mock's editor)`;
     },
     async update() {
-      return { current: "0.1.3-mock", latest: "0.1.4", available: true, state: "idle", notes: "- Faster start" };
+      return { current: "0.1.4-mock", latest: "0.1.5", available: true, state: "idle", notes: "- Faster start" };
     },
     async installUpdate() {},
     async installVersion() {},
@@ -234,6 +234,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       if (core.state.status.state === "working" && !force) return { closed: false, working: true };
       core.stop();
       info.state = "ended";
+      info.why = "closed"; // as the backend: every window takes it off its list
       emit("kd:frame", { session: id, frame: { t: "bye", why: "ended" } });
       emit("kd:session", { session: id, what: "ended", info });
       cores.delete(id);

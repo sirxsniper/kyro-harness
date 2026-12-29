@@ -475,9 +475,12 @@ func (e *pathEnv) configRel(parts []string) bool {
 	if len(parts) == 0 {
 		return false
 	}
-	if parts[0] == ".kyro" {
-		return len(parts) == 1 || parts[1] != "plans" && parts[1] != "checks"
+	if parts[0] == ".kyro" && (len(parts) == 1 || kyroProjectName(parts[1])) {
+		return true
 	}
+	// Anything else in .kyro is the project's own and is judged as any
+	// project path: an instruction file or a repository's hooks there
+	// change what Kyro or git do as they do in src/.
 	switch parts[len(parts)-1] {
 	case "kyro.md", "agents.md", "claude.md":
 		return true
@@ -928,11 +931,34 @@ func rawSecretHint(raw string) bool {
 	return false
 }
 
+// kyroProjectNames are what Kyro reads from a project's .kyro folder (as
+// the system writes the names: lowercase on Windows and macOS): its
+// settings (permission rules, hooks, MCP servers), its instructions, the
+// skills, plugins, commands, agents and guides it loads, the tests /bench
+// runs, and the files the console sends (uploads). A change to one of them
+// changes what Kyro does later. Anything else there is the project's own:
+// a model's scratch scripts and pictures were asked about every time and
+// could never be deleted (kd-014: 8 questions in Bypass for mkdir -p .kyro
+// and dbg*.mjs, then rm of them refused for good). The plans and check
+// scripts workflows write are not in it. TestEveryKyroNameIsJudged keeps
+// it whole: a name the engine reads that is in neither list fails it.
+var kyroProjectNames = map[string]bool{
+	"settings.json": true, "settings.local.json": true, "kyro.md": true,
+	"skills": true, "plugins": true, "commands": true, "agents": true, "guides": true,
+	"bench": true, "uploads": true,
+}
+
+// kyroProjectName reports a name in a project's .kyro folder that is Kyro's
+// (any case: a system that ignores it reads .KYRO/Settings.json too).
+func kyroProjectName(name string) bool { return kyroProjectNames[strings.ToLower(name)] }
+
 // kyroFile reports one of Kyro's own files, which the user is asked about
-// every time before a change: the project's KYRO.md and what is under its
-// .kyro folder (but the plans and check scripts workflows write there), and
-// what is under Kyro's own folder (but the scratch folders in it, and the
-// folders /bench runs its tests in, each a project of its own).
+// every time before a change: the project's KYRO.md and what Kyro reads
+// from its .kyro folder (kyroProjectNames), and what is under Kyro's own
+// folder (but the scratch folders in it, and the folders /bench runs its
+// tests in, each a project of its own). The .kyro folder itself is: what
+// is cloned, unpacked or copied as it is unknown (but mkdir of it, see
+// writeCat).
 func (e *pathEnv) kyroFile(abs string) bool {
 	for _, p := range []string{abs, e.realPath(abs)} {
 		if e.inKyroTmp(p) {
@@ -949,7 +975,7 @@ func (e *pathEnv) kyroFile(abs string) bool {
 			if len(parts) == 1 && parts[0] == "kyro.md" {
 				return true
 			}
-			if parts[0] == ".kyro" && (len(parts) == 1 || parts[1] != "plans" && parts[1] != "checks") {
+			if parts[0] == ".kyro" && (len(parts) == 1 || kyroProjectName(parts[1])) {
 				return true
 			}
 		}
@@ -974,6 +1000,19 @@ func (e *pathEnv) kyroFile(abs string) bool {
 	return false
 }
 
+// projectKyroDir reports the project's .kyro folder itself, as written
+// and where it leads.
+func (e *pathEnv) projectKyroDir(abs string) bool {
+	eq := func(a, b string) bool { return a == b || e.fold && strings.EqualFold(a, b) }
+	rp := e.realPath(abs)
+	for _, root := range []string{e.root, e.realRoot} {
+		if root != "" && (eq(path.Clean(abs), root+"/.kyro") || eq(rp, root+"/.kyro")) {
+			return true
+		}
+	}
+	return false
+}
+
 // inBenchRun reports a path inside one of the folders /bench runs its
 // tests in (bench/runs/<run> in Kyro's own folder), the folder itself
 // included: the run's project, not Kyro's.
@@ -991,13 +1030,16 @@ func (e *pathEnv) inBenchRun(p string) bool {
 // it: the file itself, or a folder holding one (the project folder holds
 // its KYRO.md; Kyro's own folder holds its settings).
 func (e *pathEnv) kyroDeleteHit(abs string) bool {
-	if e.kyroFile(abs) {
-		return true
+	if e.kyroFile(abs) && !e.projectKyroDir(abs) {
+		return true // the project's .kyro folder is judged by what it holds, below
 	}
 	held := []string{}
 	for _, root := range []string{e.root, e.realRoot} {
 		if root != "" {
-			held = append(held, path.Join(root, "KYRO.md"), path.Join(root, ".kyro", "settings.json"), path.Join(root, ".kyro", "settings.local.json"))
+			held = append(held, path.Join(root, "KYRO.md"))
+			for _, name := range []string{"settings.json", "settings.local.json", "KYRO.md", "skills", "plugins", "commands", "agents", "guides", "bench", "uploads"} {
+				held = append(held, path.Join(root, ".kyro", name))
+			}
 		}
 	}
 	for _, h := range []string{e.kyroHome, e.realKyroHome} {

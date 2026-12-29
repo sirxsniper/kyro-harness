@@ -8,6 +8,7 @@
   import Icon from "../Icon.svelte";
   import { runCommand, send } from "../lib/commands";
   import { firstLine } from "../lib/format";
+  import { messageOption } from "../lib/rewind";
   import { claimPrompt } from "../../prompts";
   import type { Toasts } from "../lib/host.svelte";
   import type { Item, PickerFields } from "../../../lib/contract";
@@ -17,9 +18,19 @@
     session,
     kind,
     message,
+    turn,
     toasts,
     onclose,
-  }: { session: Session; kind: "rewind" | "fork"; /** The message the user pressed "Rewind to before" or "Fork from here" on. */ message?: string; toasts: Toasts; onclose: (done: boolean) => void } = $props();
+  }: {
+    session: Session;
+    kind: "rewind" | "fork";
+    /** The message the user pressed "Rewind to before" or "Fork from here" on. */
+    message?: string;
+    /** Its turn (from 1), as its user message says it: told from another with the same words. */
+    turn?: number;
+    toasts: Toasts;
+    onclose: (done: boolean) => void;
+  } = $props();
 
   let dlg = $state<HTMLDialogElement>();
   let promptId = $state<string | undefined>();
@@ -54,18 +65,6 @@
     }
   });
 
-  function norm(s: string): string {
-    return firstLine(s, 400).replace(/^Before /, "").replace(/…$/, "").trim().toLowerCase();
-  }
-
-  function matching(): string | undefined {
-    if (!message) return undefined;
-    const want = norm(message);
-    return options.find((o) => {
-      const have = norm(o.label);
-      return have && (want.startsWith(have) || have.startsWith(want));
-    })?.id;
-  }
 
   async function start() {
     busy = true;
@@ -82,11 +81,13 @@
     busy = false;
   }
 
-  // When the first picker comes, choose the row's message; for a rewind, answer it at once.
+  // When the first picker comes, choose the row's message; for a rewind, answer it at once
+  // when it is that message for sure (its turn, or words no other option has).
   $effect(() => {
     if (step !== 1 || !options.length || picked) return;
-    picked = matching() ?? options[0]?.id;
-    if (kind === "rewind" && message && matching() && !autoPicked) {
+    const m = messageOption(options, message, turn);
+    picked = m.id ?? options[0]?.id;
+    if (kind === "rewind" && m.sure && !autoPicked) {
       autoPicked = true;
       void answer();
     }

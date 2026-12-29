@@ -15,6 +15,8 @@
   import { draftOf, focusBox } from "../draft.svelte";
   import { host } from "../host.svelte";
   import { fuzzy, splitPath } from "../text";
+  import { searchIndex } from "../../settings/sections";
+  import { findSettings } from "./settings";
 
   let { text = "", onclose }: { text?: string; onclose: () => void } = $props();
 
@@ -137,10 +139,8 @@
         .filter((c) => c.title.toLowerCase().includes(w))
         .slice(0, 5)
         .forEach((c, i) => out.push({ kind: "session", c, head: i === 0 ? "Sessions" : undefined }));
-      settings
-        .filter((s) => (s.label + " " + s.value).toLowerCase().includes(w))
-        .slice(0, 5)
-        .forEach((s, i) => out.push({ kind: "setting", ...s, head: i === 0 ? "Settings" : undefined }));
+      // Kyro's settings rows and the window's own (theme, text size, keys …)
+      findSettings(w, settings, searchIndex).forEach((s, i) => out.push({ kind: "setting", ...s, head: i === 0 ? "Settings" : undefined }));
       files.forEach((f, i) => out.push({ kind: "file", ...f, head: i === 0 ? "Files" : undefined }));
     }
     return [out];
@@ -159,11 +159,12 @@
 
   const usage = $derived.by(() => {
     const e = chosen;
-    if (!e) return typed ? `No command named /${word.split(/\s/)[0]}.` : "";
+    // nothing matches: the list says so, once
+    if (!e) return "";
     if (e.kind === "cmd") return e.m.cmd.usage ?? "/" + e.m.cmd.name;
     if (e.kind === "choice") return `/${e.cmd.name} ${e.value}`;
     if (e.kind === "session") return `Open “${e.c.title}”`;
-    if (e.kind === "setting") return `Settings › ${e.label} · ${e.value}`;
+    if (e.kind === "setting") return `Settings › ${e.label}${e.value ? " · " + e.value : ""}`;
     return `Attach @${e.path} to your message`;
   });
 

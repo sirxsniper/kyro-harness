@@ -249,3 +249,97 @@ export function layout(items: Item[], elsewhere: (id: string) => boolean = () =>
   }
   return turns;
 }
+
+// ---- how tall a turn draws before it is drawn
+
+/** Lines of about `per` characters a text takes: a blank line half of one. */
+function textLines(text: string, per: number): number {
+  let n = 0;
+  let code = false;
+  for (const line of text.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      code = !code;
+      n += 0.6;
+      continue;
+    }
+    // a code block's lines are shorter and never wrap (it scrolls sideways)
+    if (code) n += 0.9;
+    else n += line.trim() ? Math.ceil(line.length / per) : 0.5;
+  }
+  return n;
+}
+
+const heights = new WeakMap<Item, number>();
+
+function itemLines(it: Item): number {
+  const known = heights.get(it);
+  if (known !== undefined) return known;
+  const f = it.fields as { text?: string; diff?: string; images?: unknown[]; items?: unknown[]; status?: string };
+  let n: number;
+  switch (it.kind) {
+    case "assistant_message":
+      n = textLines(String(f.text ?? "").replace(/^\s*<(think|thinking|thought)>[\s\S]*?<\/\1>/i, ""), 95) + 0.6;
+      break;
+    case "reasoning":
+      n = 1.4;
+      break;
+    case "tool_call":
+      n = 1.55 + (f.diff ? 6 : 0) + (f.images?.length ? 9 : 0);
+      break;
+    case "todo":
+      n = 2 + (Array.isArray(f.items) ? f.items.length : 3);
+      break;
+    case "turn_end":
+      n = 2.6;
+      break;
+    case "agent":
+    case "job":
+    case "guide":
+      n = 2.6;
+      break;
+    case "history": {
+      // a reopened conversation: each exchange's message, replies and line of tools
+      const turns = ((it.fields as { turns?: { user?: string; replies?: string[]; tools?: number }[] }).turns ?? []).slice(0, 400);
+      n = 2;
+      for (const t of turns) {
+        n += 1.2 + textLines(String(t.user ?? ""), 95) + (t.tools ? 1 : 0);
+        for (const r of t.replies ?? []) n += 0.4 + textLines(String(r), 95);
+      }
+      break;
+    }
+    default:
+      n = 1.8;
+  }
+  // a finished item no longer changes: its estimate is kept
+  if (f.status !== "running" && f.status !== "writing") heights.set(it, n);
+  return n;
+}
+
+/** About how tall a turn draws, in lines of the conversation's text (22 px
+ * at its 14 px): what a turn that has never been drawn is taken to be
+ * (content-visibility skips the turns out of view), so the scrollbar's
+ * thumb says about where a long chat is and how long it is. A drawn turn
+ * keeps its real size. */
+export function turnLines(t: Turn): number {
+  let n = 0;
+  for (const b of t.blocks) {
+    // the gap between blocks
+    if (n) n += 0.75;
+    if (b.type === "user") {
+      const e = b.entries[0];
+      const it = e?.type === "item" ? e.item : undefined;
+      const f = (it?.fields ?? {}) as { text?: string; attachments?: unknown[]; pastes?: unknown[] };
+      const lines = textLines(String(f.text ?? ""), 80);
+      // the bubble's padding, the folded long message (8 lines, the fold, 2), the files under it
+      n += 1 + Math.min(lines, 11) + (f.attachments?.length || f.pastes?.length ? 1.2 : 0);
+    } else if (b.type === "reply") {
+      // the tile stands beside the reply's first line: a little room above it
+      n += b.cont ? 0 : 0.2;
+      for (const e of b.entries) n += e.type === "reads" ? 1.55 : itemLines(e.item);
+    } else {
+      const e = b.entries[0];
+      n += e?.type === "item" ? itemLines(e.item) : 1.8;
+    }
+  }
+  return Math.max(2, Math.round(n * 10) / 10);
+}

@@ -49,7 +49,8 @@
   const appInfo = $derived<AppInfo>(
     appProp ?? shell?.info ?? { name: "Kyro Desktop", version: "", coreVersion: "", platform: "windows", home: "", dev: false, isolated: false, portable: false },
   );
-  const session = $derived(sessionProp ?? shell?.active);
+  // the one on screen, or another that runs while that one has ended
+  const session = $derived(sessionProp ?? shell?.settingsSession);
   // svelte-ignore state_referenced_locally (the store follows the prefs from here on)
   const store = new PrefsStore(backend, prefsProp ?? defaultPrefs(), shell);
   const engine = new EngineLink();
@@ -210,16 +211,52 @@
     }
   }
 
-  function key(e: KeyboardEvent) {
-    // Esc closes the window, unless a dialog or a menu takes it first.
-    const busy = engine.dialog || dialog || setup.current || document.querySelector("dialog[open], :popover-open");
-    if (e.key === "Escape" && !e.defaultPrevented && !busy) {
-      const t = e.target as HTMLElement;
-      if (t.tagName === "INPUT" && (t as HTMLInputElement).value) return;
-      e.preventDefault();
-      onclose();
-    }
+  // A form of Settings the user typed in (Add an MCP server, a plugin, a
+  // hook, a rule, a memory, skills from a link…) holds work one Esc must
+  // not throw away (review ux, should fix 5): typing marks its form, a
+  // send unmarks it.
+  function typedForm(): HTMLFormElement | undefined {
+    const text = (x: Element) =>
+      (x instanceof HTMLTextAreaElement || (x instanceof HTMLInputElement && !/^(checkbox|radio|hidden|submit|button|range|color|file)$/.test(x.type))) && x.value.trim() !== "";
+    return [...(main?.querySelectorAll<HTMLFormElement>("form[data-typed]") ?? [])].find((f) => [...f.querySelectorAll("input, textarea")].some(text));
   }
+  function typed(e: Event) {
+    if (!e.isTrusted) return;
+    (e.target as HTMLElement).closest?.("form")?.setAttribute("data-typed", "");
+    armed = undefined; // typed on after the first Esc: the next one warns again
+  }
+  function sent(e: Event) {
+    (e.target as HTMLElement).removeAttribute?.("data-typed");
+  }
+  let armed: HTMLFormElement | undefined;
+
+  // Esc closes the window, unless a dialog or a menu takes it first (the
+  // shell leaves Settings' Esc to it): with a form typed in, the first Esc
+  // leaves the field and says what the next one does, and the next closes.
+  function key(e: KeyboardEvent) {
+    const busy = engine.dialog || dialog || setup.current || document.querySelector("dialog[open], :popover-open");
+    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || busy) return;
+    const form = typedForm();
+    if (form && armed !== form) {
+      e.preventDefault();
+      armed = form;
+      if (document.activeElement instanceof HTMLElement && form.contains(document.activeElement)) document.activeElement.blur();
+      const what = form.getAttribute("aria-label");
+      shell?.toast({ level: "info", title: "What you typed is kept", body: `Save it${what ? ` (${what})` : ""}, or press Esc again to close Settings without it.` });
+      return;
+    }
+    armed = undefined;
+    e.preventDefault();
+    onclose();
+  }
+  $effect(() => {
+    main?.addEventListener("input", typed, true);
+    main?.addEventListener("submit", sent, true);
+    return () => {
+      main?.removeEventListener("input", typed, true);
+      main?.removeEventListener("submit", sent, true);
+    };
+  });
 
   // "ext" reads what the session loaded again, so Extensions shows what the reload picked up
   // What changed, as the toast of spec 8i says it ("Reloaded: new skill
@@ -534,7 +571,7 @@
     min-width: 0;
     overflow: auto;
     padding: 32px clamp(16px, 4vw, 40px) 48px;
-    /* the scrollbar: the thin overlay one of styles/base.css */
+    /* the scrollbar: styles/base.css's, its thumb always drawn */
   }
   .page {
     max-width: 760px;

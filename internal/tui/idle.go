@@ -2,9 +2,12 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sirxsniper/kyro-harness/internal/provider"
 )
 
 // Compacting when idle: once nothing has happened for the set minutes and
@@ -53,6 +56,15 @@ func (m *model) idleCheck(msg idleCheckMsg) tea.Cmd {
 		return nil // nothing to do until the next turn
 	}
 	return m.startIdleCompact()
+}
+
+// heldBack reports an error of a request that never reached a model: the
+// model is not loaded on the server (Kyro never loads one by itself), or
+// the server does not answer.
+func heldBack(err error) bool {
+	var nl *provider.NotLoadedError
+	var ce *provider.ConnError
+	return err != nil && (errors.As(err, &nl) || errors.As(err, &ce))
 }
 
 // startIdleCompact runs the compaction as /compact does, but Esc stops it.

@@ -340,6 +340,12 @@ func (s kindSet) without(c Category) kindSet {
 	return s &^ kindSet(0).add(c)
 }
 
+// has reports the danger flag of c in s.
+func (s kindSet) has(c Category) bool {
+	f := kindSet(0).add(c)
+	return f != 0 && s&f == f
+}
+
 // list is the kinds in s, in FlagOrder.
 func (s kindSet) list() []Category {
 	var out []Category

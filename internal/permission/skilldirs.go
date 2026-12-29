@@ -239,10 +239,16 @@ func skillWords(hits []skillHit, line bool) (reason, ask, noOne, declined string
 		rest, others = ", so none of that line ran", ", the rest of the line on its own"
 	}
 	ask = fmt.Sprintf("Write %sinto %s, outside Kyro's own install? Kyro's own install keeps skills on its Skills list, with on/off and updates; skills put there by hand get no updates. Say No and Kyro can install them that way.", what, where)
-	noOne = fmt.Sprintf("Nothing was written: a write into %s outside Kyro's own install is asked every time, and no one can be asked here%s. For skills from a link, call the skill tool with install set to the link instead; do not put them in a skill folder another way (git, a copy, a script).", where, rest)
-	declined = fmt.Sprintf("Nothing was written into %s%s. For skills from a link, call the skill tool with install set to the link instead: Kyro asks the user itself, and keeps them on its Skills list with on/off and updates. Otherwise do not try to reach the same effect another way (git, a copy, a script%s); ask or stop.", where, rest, others)
+	noOne = fmt.Sprintf("Nothing was written: a write into %s outside Kyro's own install is asked every time, and no one can be asked here%s. For skills from a link, call the skill tool with install set to the link instead; do not put them in a skill folder another way (git, a copy, a script). %s", where, rest, notInstalled)
+	declined = fmt.Sprintf("Nothing was written into %s%s. For skills from a link, call the skill tool with install set to the link instead: Kyro asks the user itself, and keeps them on its Skills list with on/off and updates. Otherwise do not try to reach the same effect another way (git, a copy, a script%s); ask or stop. %s", where, rest, others, notInstalled)
 	return reasonSkill, ask, noOne, declined
 }
+
+// notInstalled ends the words after a write into a skill folder is not
+// made: the reply must not say the skills are installed. After the skill
+// tool's own question, v0.1.81's live run replied "I installed it via the
+// skill tool — but you said no to the link, so nothing was installed".
+const notInstalled = "Until the skill tool's result says installed, nothing is installed: your reply must not say that you installed these skills or put them there."
 
 // firstOf is the first n of list, then how many more.
 func firstOf(list []string, n int) []string {

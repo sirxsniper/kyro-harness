@@ -136,7 +136,7 @@ with a later `kd:projects`. Paths must be the app's own conversations
 
 | Method | Does |
 |---|---|
-| `openSession(req): SessionInfo` | Starts a session core: `folder` (required), `conversation` (`new` default, `continue` = the newest here, or a saved conversation's path or id), `mode`, `model` (`<server>/<id>`), `effort`, `worktree` (`auto` or a name: a git worktree of its own), `host` (`user@host[:/path]`), `sandbox`, `message` (a first message, sent once the session is ready: after the trust question). A conversation already open in a session returns that session |
+| `openSession(req): SessionInfo` | Starts a session core: `folder` (required), `conversation` (`new` default, `continue` = the conversation of the session of this folder the user last looked at, kept in projects.json, when it has a turn and is open nowhere, else the newest here; or a saved conversation's path or id), `mode`, `model` (`<server>/<id>`), `effort`, `worktree` (`auto` or a name: a git worktree of its own), `host` (`user@host[:/path]`), `sandbox`, `message` (a first message, sent once the session is ready: after the trust question). A conversation already open in a session returns that session |
 | `sessions(): SessionInfo[]` | The running sessions |
 | `closeSession(id, force): CloseResult` | Ends it as `/exit` does. Without `force` a session that works or waits is refused (`working: true`): ask, then close with force |
 | `focus(id, focused)` | The user looks at this session (the window has the focus and shows it) or not. Alerts wait while they do; the machine's figures are sampled only then (S6); a session not looked at sends at most 2 frames a second (S6) |
@@ -163,7 +163,11 @@ error and the last lines of its log) and `code`; the window offers "Open it
 again" (the conversation is saved: `openSession({folder, conversation:
 info.conversation})`). A session nobody looked at that stayed idle for
 `prefs.idleSessionMinutes` ends with `why: "idle"` (open it again the same
-way). `command(id, cmd, files)` refuses a `files` entry that is not a
+way). A session closed with `closeSession` ends with `why: "closed"`: every
+window takes it off its list. Its core stops in the background, so its last
+frames, its `bye` and its end come after `closeSession` returned; the store
+drops them (`Sessions.forget`), and an end or a `bye` of a session a window
+does not have makes no session. `command(id, cmd, files)` refuses a `files` entry that is not a
 SHA-256 with an absolute path of a file that exists.
 
 ## 4b. The engine's setup outside a session
@@ -331,7 +335,7 @@ Answer with `{type: "answer", request_id: <the prompt's id>, …}`:
 | `permission` | title, tool, summary, category, input, reason ("why it asks"), detail, sub, remember (what "don't ask again" covers), preview {path, added, removed, new_file, diff, diff_format, error}, options | `option_id: "once"` · `"always"` (only when offered: the every-time guards offer two choices) · `"no"` with `text` (what to do instead) · `dismiss: true` (as Esc: no answer) |
 | `question` | text, header (Plan, Goal, Checks, Workflow, …), options[{id o0…, label, description, recommended}], allow_text, text_label, placeholder, text_max, document (the item shown above) | `option_id: "oN"` · `text` (the user's own answer) · `dismiss` |
 | `field` | label, hint, mask (a key: never shown, never echoed), value, text_max | `text` · `dismiss` |
-| `picker` | title, options[{id i0…, label, description, group, current, disabled}], selected, filter (typing filters), required (no dismiss), wrap, note, actions[{id, label}] (the picker's own keys) | `option_id: "iN"` · `option_id` + `action` (a key; `text` too when that key opens a field) · `dismiss` (not when required) |
+| `picker` | title, options[{id i0…, label, description, group, current, disabled, turn (/rewind's and /fork's: the message's turn, from 1, as its user_message's `turn`)}], selected, filter (typing filters), required (no dismiss), wrap, note, actions[{id, label}] (the picker's own keys) | `option_id: "iN"` · `option_id` + `action` (a key; `text` too when that key opens a field) · `dismiss` (not when required) |
 
 A refused answer (the prompt closed meanwhile) comes back `refused`.
 

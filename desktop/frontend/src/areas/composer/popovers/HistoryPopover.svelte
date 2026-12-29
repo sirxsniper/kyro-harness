@@ -64,7 +64,7 @@
     onkeydown={key} />
   {#if q.trim() && ready}<span class="found">{rows.length} found</span>{/if}
 </label>
-<div class="list" role="listbox" id="kdc-hist-{uid}" aria-label="Your messages">
+<div class="list kd-thin-scroll" role="listbox" id="kdc-hist-{uid}" aria-label="Your messages">
   {#each rows as r, i (i)}
     <!-- svelte-ignore a11y_click_events_have_key_events (the field's keys drive the list) -->
     <div

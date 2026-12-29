@@ -238,11 +238,18 @@ func (m *model) rcPicker(p *picker) remote.Fields {
 	m.rc.ask.opts = items
 	f := remote.Fields{"title": remote.Clean(product.Say(p.title))}
 	var options []any
+	nTurns := 0
+	if p.turns {
+		nTurns = len(m.a.Turns())
+	}
 	for i, it := range items {
 		if i >= 1000 {
 			break
 		}
 		one := map[string]any{"id": "i" + strconv.Itoa(i), "label": orNoName(it.Label)}
+		if t, ok := it.Value.(int); ok && p.turns && t >= 0 && t < nTurns {
+			one["turn"] = t + 1 // as the user message's own turn says it (fork's "All of it" has none)
+		}
 		if it.Detail != "" {
 			one["description"] = it.Detail
 		}

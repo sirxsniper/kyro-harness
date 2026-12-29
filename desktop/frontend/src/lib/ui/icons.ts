@@ -98,6 +98,8 @@ export const icons = {
   menu: '<path d="M4 6h12M4 10h12M4 14h12"/>',
   "arrow-down": '<path d="M10 4v12M5 11l5 5 5-5"/>',
   "arrow-up": '<path d="M10 16V4M5 9l5-5 5 5"/>',
+  "to-top": '<path d="M5 4h10M10 16V8M6 11.5l4-4 4 4"/>',
+  "to-end": '<path d="M5 16h10M10 4v8M6 8.5l4 4 4-4"/>',
   square: '<rect x="4.5" y="4.5" width="11" height="11" rx="1.5"/>',
   dot: '<circle cx="10" cy="10" r="3" fill="currentColor" stroke="none"/>',
   ring: '<circle cx="10" cy="10" r="6"/>',

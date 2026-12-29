@@ -63,7 +63,11 @@
     queueMicrotask(() => input?.select());
   }
 
+  // Enter, then the blur of the field it takes away: one rename (the
+  // second call found the old title still there and sent /name again); Esc
+  // then the blur: none
   async function rename() {
+    if (!editing) return;
     editing = false;
     const t = draft.trim();
     if (!t || t === title) return;
@@ -114,7 +118,8 @@
           onblur={rename} />
       </label>
     {:else}
-      <h1 ondblclick={startRename} title={title}>{title}</h1>
+      <!-- a right-click: the session's ⋯ menu -->
+      <h1 ondblclick={startRename} oncontextmenu={(e) => { e.preventDefault(); more = true; }} title={title}>{title}</h1>
     {/if}
     <div class="meta">
       {#if branch}<span class="branch"><Icon name="branch" size={12} />{branch}</span>{/if}
@@ -194,6 +199,8 @@
     gap: 8px;
     min-width: 0;
     height: 16px;
+    /* a narrow window: the line gives way, never over Undo and Redo */
+    overflow: hidden;
   }
   .meta :global(.kd-chip) {
     height: 16px;
@@ -207,7 +214,10 @@
     font: 400 12px/16px var(--mono);
     color: var(--text-2);
     white-space: nowrap;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .folder {
     font: 400 12px/16px var(--mono);

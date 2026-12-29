@@ -97,7 +97,7 @@ func addPicture(env *Env, p Pic, why []string) (Pic, string) {
 	case p.Covered != "":
 		p.NoProof = "something covers the page: " + p.Covered
 	case p.part():
-		p.NoProof = fmt.Sprintf("it shows the top %d px of the page's %d", p.H, p.PageH)
+		p.NoProof = fmt.Sprintf("it shows %s of the page's %d", p.partWords(), p.PageH)
 	}
 	env.State.inRoot(env.Root)
 	p = env.State.AddPicture(p)
@@ -107,7 +107,7 @@ func addPicture(env *Env, p Pic, why []string) (Pic, string) {
 	case p.Covered != "":
 		return p, lookNote + " It is no proof of the page under it: " + p.Covered + " is over it (an open menu, a dialog, a banner). If the request asks for that state, look at it as such; for the page, close it (Escape, or its close button) and picture the page again."
 	case p.part():
-		return p, lookNote + fmt.Sprintf(" It shows the top %d px of the page's %d, so it is no proof of all of it: for that, picture all of it (browser screenshot with full, or the screenshot tool).", p.H, p.PageH)
+		return p, lookNote + fmt.Sprintf(" It shows %s of the page's %d, so it is no proof of all of it: for that, picture all of it (browser screenshot with full, or the screenshot tool).", p.partWords(), p.PageH)
 	case !p.Reviewed:
 		return p, reviewNote + p.measured()
 	}

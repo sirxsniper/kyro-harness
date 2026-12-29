@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "../../lib/contract";
-import { layout } from "./blocks";
+import { layout, turnLines } from "./blocks";
 import { parseDiff, wordMarks } from "./diff";
 import { renderMarkdown, stableEnd } from "./markdown";
 import { commandLines, guideText, linesOf, messageParts, pasteTokens, splitThink, withoutAttached } from "./text";
@@ -303,5 +303,40 @@ describe("markdown", () => {
     expect(splitThink("<think>hmm</think>\n\nAnswer")).toEqual({ think: "hmm", closed: true, reply: "Answer" });
     expect(splitThink("<think>still")).toEqual({ think: "still", closed: false, reply: "" });
     expect(splitThink("plain")).toEqual({ closed: true, reply: "plain" });
+  });
+});
+
+describe("a turn's height before it is drawn", () => {
+  it("grows with what the turn holds, not one size for all", () => {
+    const short = layout([it_("u1", "user_message", { text: "hi" }), it_("a1", "assistant_message", { text: "Hello.", done: true })]);
+    const long = layout([
+      it_("u1", "user_message", { text: "build it" }),
+      ...Array.from({ length: 40 }, (_, i) => it_("t" + i, "tool_call", { family: "shell", status: "done", name: "shell" })),
+      it_("a1", "assistant_message", { text: "Done.\n\n" + "A sentence of about sixty characters, written out in full.\n".repeat(30), done: true }),
+      it_("e1", "turn_end", { outcome: "done", tool_calls: 40, checks: "passed" }),
+    ]);
+    const a = turnLines(short[0]);
+    const b = turnLines(long[0]);
+    // about 4 lines (88 px) for a greeting, about 100 lines (2,200 px) for 40 calls and a long reply
+    expect(a).toBeGreaterThan(3);
+    expect(a).toBeLessThan(8);
+    expect(b).toBeGreaterThan(80);
+    expect(b).toBeLessThan(140);
+  });
+
+  it("counts a long message as the bubble folds it and a code block by its lines", () => {
+    const msg = layout([it_("u1", "user_message", { text: "line\n".repeat(200) })]);
+    expect(turnLines(msg[0])).toBeLessThan(14);
+    const code = layout([it_("u1", "user_message", { text: "x" }), it_("a1", "assistant_message", { text: "```go\n" + "fmt.Println(1)\n".repeat(20) + "```", done: true })]);
+    expect(turnLines(code[0])).toBeGreaterThan(18);
+  });
+
+  it("counts a reopened conversation by its exchanges", () => {
+    const turns = layout([
+      it_("h1", "history", {
+        turns: Array.from({ length: 10 }, () => ({ user: "please do it", replies: ["Done:\n- one\n- two"], tools: 3 })),
+      }),
+    ]);
+    expect(turnLines(turns[0])).toBeGreaterThan(50);
   });
 });

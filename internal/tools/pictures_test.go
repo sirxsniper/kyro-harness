@@ -1,6 +1,10 @@
 package tools
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -333,5 +337,71 @@ func TestOwnPicturesProveOnlyTheOnePage(t *testing.T) {
 	seen(s, "shots/wide.png", 1280)
 	if seen(s, "shots/phone.png", 390) || len(s.ShotsMissing()) != 4 {
 		t.Fatalf("two pages are not proven by two pictures of neither: %v", s.ShotsMissing())
+	}
+}
+
+// kd-014: the owner's model read its own full-page pictures, 1280×16876 and
+// 780×52764, which it is shown shrunk to 152×2000 and 30×2000; both
+// counted as the wide and the narrow picture, and its reply described
+// details it could not have seen. A picture of more of the page than a
+// full-page picture holds is no proof; one within it still counts.
+func TestOwnPictureTooTallToSeeIsNoProof(t *testing.T) {
+	withBrowser(t, true)
+	root := t.TempDir()
+	index := filepath.Join(root, "index.html")
+	os.WriteFile(index, []byte(`<!doctype html><p>Hi</p>`), 0o644)
+	env := &Env{Root: root, State: NewState()}
+	markFile(env, index, nil, fileHead(index), true)
+	env.State.RecordChecks(true, "", "test passed")
+	shot := func(name string, w, h int) string {
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				img.Set(x, y, color.RGBA{uint8(y * 255 / h), uint8(x * 255 / w), 90, 255})
+			}
+		}
+		p := filepath.Join(root, "shots", name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		var buf bytes.Buffer
+		png.Encode(&buf, img)
+		os.WriteFile(p, buf.Bytes(), 0o644)
+		fi, _ := os.Stat(p)
+		return ownShot(env, p, fi, buf.Bytes())
+	}
+	for _, c := range []struct {
+		name string
+		w, h int
+		want string
+	}{
+		{"desktop-full.png", 1280, 16876, "it holds 16876 px of the page, so it is shown to you shrunk to 151×2000, too small to see the page"},
+		{"mobile-full.png", 780, 12000, "it holds 6000 px of the page, so it is shown to you shrunk to 130×2000, too small to see the page"},
+		// a 3x phone's past what Kyro's own full-page picture shows of each pixel
+		{"mobile3x-full.png", 1170, 15600, "it holds 5200 px of the page, so it is shown to you shrunk to 150×2000, too small to see the page"},
+		// a wide one is shown shrunk by its width the same way (kd-014 review: it counted)
+		{"desktop-wide.png", 12000, 3000, "it holds a page 12000 px wide, so it is shown to you shrunk to 2000×500, too small to see the page"},
+	} {
+		if got := shot(c.name, c.w, c.h); !strings.Contains(got, "does not count as proof: "+c.want) {
+			t.Errorf("%s: %s", c.name, got)
+		}
+	}
+	if !env.State.Unverified() || len(env.State.ShotsMissing()) != 2 {
+		t.Fatalf("pictures too small to see proved the page: %v", env.State.ShotsMissing())
+	}
+	for _, c := range []struct {
+		name string
+		w, h int
+	}{
+		{"desktop.png", 1280, 4800},
+		// shown at 173×2000: each of the page's pixels at more than Kyro's own 390×5000 (156×2000) shows it
+		{"mobile.png", 780, 9000},
+		{"mobile3x.png", 1170, 15000}, // at Kyro's own: 156×2000
+		{"desktop-side.png", 5000, 1200},
+	} {
+		if got := shot(c.name, c.w, c.h); !strings.Contains(got, "It counts as screenshot #") {
+			t.Errorf("%s: %s", c.name, got)
+		}
+	}
+	if missing := env.State.ShotsMissing(); len(missing) != 0 {
+		t.Fatalf("the pictures within a full page's height: %v", missing)
 	}
 }

@@ -36,7 +36,7 @@ func (m *model) cmdRewind() tea.Cmd {
 		}
 		items = append(items, pickItem{Label: truncate(firstLineOf(t.Text), labelMax), Detail: detail, Value: i})
 	}
-	m.pick = &picker{title: "Go back to before which message?", items: items, labelMax: labelMax, onPick: func(it pickItem) tea.Cmd {
+	m.pick = &picker{title: "Go back to before which message?", items: items, labelMax: labelMax, turns: true, onPick: func(it pickItem) tea.Cmd {
 		return m.rewindChoose(it.Value.(int))
 	}}
 	return nil
@@ -180,7 +180,7 @@ func (m *model) cmdFork() tea.Cmd {
 		}
 		items = append(items, pickItem{Label: "Before " + truncate(firstLineOf(t.Text), labelMax), Detail: whenText(t.When), Value: i})
 	}
-	m.pick = &picker{title: "Fork a new session from where? (from before a message, it comes back to change)", items: items, labelMax: labelMax + 7, onPick: func(it pickItem) tea.Cmd {
+	m.pick = &picker{title: "Fork a new session from where? (from before a message, it comes back to change)", items: items, labelMax: labelMax + 7, turns: true, onPick: func(it pickItem) tea.Cmd {
 		return m.doFork(it.Value.(int))
 	}}
 	return nil

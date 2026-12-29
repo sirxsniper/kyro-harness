@@ -216,6 +216,28 @@ func ownShot(env *Env, p string, fi os.FileInfo, b []byte) string {
 	if blankPicture(b) {
 		why = append(why, "it shows nothing but one colour")
 	}
+	// It is shown at most picture.MaxEdge pixels on its long side, so what
+	// the model sees of the page is the size it is shown at, per pixel of
+	// the page: Kyro's own full-page picture (fullMost pixels of the page,
+	// at one pixel each) is shown at MaxEdge/fullMost of a pixel for each.
+	// One shown smaller than that is too small to see the page (kd-014:
+	// 1280×16876 shown at 151×2000 and 780×52764 at 30×2000 counted as the
+	// wide and the narrow picture, and the model described details it could
+	// not see). A phone's picture at 2x or 3x has two or three pixels for
+	// each of the page's, so 780×9000 (shown at 173×2000) shows more of
+	// each than Kyro's own 390×5000 (156×2000); a picture wider than
+	// MaxEdge is judged the same way.
+	sw, sh := w, h
+	if long := max(w, h); long > picture.MaxEdge {
+		sw, sh = max(1, w*picture.MaxEdge/long), max(1, h*picture.MaxEdge/long)
+	}
+	if sw*fullMost < width*picture.MaxEdge {
+		held := fmt.Sprintf("%d px of the page", h*width/w)
+		if w > h {
+			held = fmt.Sprintf("a page %d px wide", width)
+		}
+		why = append(why, fmt.Sprintf("it holds %s, so it is shown to you shrunk to %d×%d, too small to see the page; picture at most %d px of it at a time", held, sw, sh, fullMost))
+	}
 	pic, look := addPicture(env, Pic{Place: filepath.ToSlash(Rel(env.Root, p)), W: width, H: h, Own: true, Owner: env.Owner}, why)
 	if len(why) > 0 {
 		return " " + look

@@ -65,13 +65,55 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 		}
 	}
 	d.mu.Unlock()
+	args, conv := d.openArgs(folder, req)
+	return d.start(folder, folder, args, conv, req.Message)
+}
+
+// openArgs are a request's core flags and the conversation it resumes
+// (its log's path, "" for none known).
+func (d *Desktop) openArgs(folder string, req api.OpenSessionRequest) ([]string, string) {
 	conv := ""
+	if req.Conversation == "continue" {
+		// The conversation the user left there, when there is one to go
+		// on with; else -c's newest.
+		if left := d.leftIn(folder); left != "" {
+			req.Conversation = left
+		}
+	}
 	if c := req.Conversation; c != "" && c != "new" && c != "continue" {
 		if p, err := filepath.Abs(c); err == nil && strings.HasSuffix(strings.ToLower(p), ".jsonl") {
 			conv = p
+			if !d.resumable(p) {
+				// A session that ended before its first message ("Open it
+				// again" on it): --resume finds no conversation without a
+				// turn and the core ends with exit status 1, so it goes on in
+				// a new one in its folder, as it was.
+				d.log.info("%s has no turn yet: a new conversation in its place", filepath.Base(p))
+				req.Conversation, conv = "", ""
+			}
 		}
 	}
-	return d.start(folder, folder, coreArgs(folder, req), conv, req.Message)
+	return coreArgs(folder, req), conv
+}
+
+// resumable says whether a saved conversation can be resumed: --resume
+// finds only one with a turn (session.List leaves the others out), so one
+// whose session ended before its first message, or one that is gone,
+// cannot. What is not known (the engine could not read it) is left to
+// --resume.
+func (d *Desktop) resumable(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	f := logFile{path: path, size: fi.Size(), mod: fi.ModTime().UnixNano()}
+	if e, ok := d.convs.cached(f); ok {
+		return e.OK
+	}
+	for _, e := range d.convs.read([]logFile{f}) {
+		return e.OK
+	}
+	return true
 }
 
 // start starts a session core with its flags: for the folder project
@@ -254,7 +296,11 @@ func (d *Desktop) frame(s *session, line []byte) {
 			s.info.Conversation = f.Conversation
 		}
 		info := s.info
+		looked := d.onScreen == info.ID
 		d.mu.Unlock()
+		if looked {
+			d.noteLeft(s)
+		}
 		d.emit(api.EvSession, api.SessionEvent{Session: s.info.ID, What: "ready", Info: info})
 		d.emit(api.EvProjects, nil)
 	case wire.Events:
@@ -354,11 +400,15 @@ func (d *Desktop) takeState(s *session, state json.RawMessage) {
 		}
 	}
 	info := s.info
+	looked := d.onScreen == info.ID
 	d.mu.Unlock()
 	if changed {
 		d.retitle()
 	}
 	if conv {
+		if looked {
+			d.noteLeft(s) // /new or /resume in the session on screen
+		}
 		d.emit(api.EvSession, api.SessionEvent{Session: info.ID, What: "changed", Info: info})
 		d.emit(api.EvProjects, nil)
 	}
@@ -377,7 +427,11 @@ func (d *Desktop) ended(s *session, err error) {
 	s.info.State = "ended"
 	asked := s.asked || d.quitting
 	if err != nil {
-		s.info.Why = err.Error()
+		// An end the window asked for keeps its reason (closed, idle): a
+		// core stopped by force after the wait is still that end.
+		if !asked || s.info.Why == "" {
+			s.info.Why = err.Error()
+		}
 		var ee interface{ ExitCode() int }
 		if errors.As(err, &ee) {
 			s.info.Code = ee.ExitCode()
@@ -481,7 +535,11 @@ func (d *Desktop) CloseSession(id string, force bool) (api.CloseResult, error) {
 	d.mu.Lock()
 	b := busy(s.state)
 	if !b || force {
+		// Its end says it was closed (kd:session ended, why "closed"): every
+		// window drops it, and its last frames, which come after this
+		// returns, are no session to show again.
 		s.asked = true
+		s.info.Why = "closed"
 	}
 	d.mu.Unlock()
 	if b && !force {
@@ -606,6 +664,9 @@ func (d *Desktop) Focus(id string, focused bool) error {
 	}
 	shown := d.shown
 	d.mu.Unlock()
+	if focused {
+		d.noteLeft(s)
+	}
 	d.retitle()
 	// Looked at only while a window can be seen (windowsShown).
 	return s.core.Send(wire.In{T: wire.Focus, Focused: focused && shown})
