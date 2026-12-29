@@ -23,6 +23,11 @@ import (
 func desktopHomes(t *testing.T) (code, desk string) {
 	t.Helper()
 	code, desk = t.TempDir(), t.TempDir()
+	// Kyro Code is on this computer: its first start wrote settings.json
+	// (Kyro Desktop shares with a Kyro Code home only then).
+	if err := os.WriteFile(filepath.Join(code, "settings.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("KYRO_HOME", code)
 	t.Setenv("KYRO_DESKTOP_HOME", desk)
 	product.Set(product.KyroDesktop)
