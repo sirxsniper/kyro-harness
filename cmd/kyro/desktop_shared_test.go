@@ -19,6 +19,7 @@ import (
 func deskSharing(t *testing.T) (code, desk string) {
 	t.Helper()
 	code, desk = t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(code, "settings.json"), "{}") // Kyro Code is on this computer
 	t.Setenv("KYRO_HOME", code)
 	t.Setenv("KYRO_DESKTOP_HOME", desk)
 	was := product.Get()

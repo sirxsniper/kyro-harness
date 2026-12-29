@@ -1542,20 +1542,13 @@ func deskMemory(raw json.RawMessage) (any, error) {
 	}
 	u, p, h := st.Count(slug)
 	res.Counts = deskMemoryCounts{Yours: u, Project: p, Machines: h}
-	code, codeOK := config.CodeHome()
+	_, codeOK := config.CodeHome()
 	res.Settings = deskMemorySettings{On: s.MemoryOn(), Auto: s.MemoryAutoOn(), Shared: s.SharesWithCode() && codeOK,
-		SharedAvailable: product.Get().ID == product.KyroDesktop.ID && codeOK && dirThere(code), Where: config.MemoryRoot(s)}
+		SharedAvailable: product.Get().ID == product.KyroDesktop.ID && codeOK, Where: config.MemoryRoot(s)}
 	// The line is the window's own words, a note's text the user's: neither
 	// is the command line's (deskWords would make "Kyro Code" Kyro Desktop).
 	res.Line = plain(res.Line)
 	return res, nil
-}
-
-// dirThere reports a folder that is there (Kyro Code's home: Kyro Code is
-// on this computer, or has been).
-func dirThere(dir string) bool {
-	fi, err := os.Stat(dir)
-	return err == nil && fi.IsDir()
 }
 
 // deskHost is a machine as the window shows it.

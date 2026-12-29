@@ -324,14 +324,34 @@ func (s *Settings) SharesWithCode() bool {
 
 // CodeHome is Kyro Code's home folder (~/.kyro, or $KYRO_HOME), whichever
 // app runs: Kyro Desktop shares its memory and imports from there. It is
-// not ok when there is none, and when Kyro Desktop runs on a home of its
-// own ($KYRO_DESKTOP_HOME: a test, or the portable app) with no $KYRO_HOME,
-// so an isolated home never reaches the real ~/.kyro.
+// not ok when there is none (Kyro Code is not on this computer: no
+// settings.json and no bin folder there, so Kyro Desktop keeps its own
+// memory and imports, and makes no ~/.kyro; installing Kyro Code later
+// starts the sharing at Kyro Desktop's next start), and when Kyro Desktop
+// runs on a home of its own ($KYRO_DESKTOP_HOME: a test, or the portable
+// app) with no $KYRO_HOME, so an isolated home never reaches the real
+// ~/.kyro.
 func CodeHome() (string, bool) {
 	if product.Get().ID == product.KyroDesktop.ID && os.Getenv(product.KyroDesktop.HomeEnv) != "" && os.Getenv(product.KyroCode.HomeEnv) == "" {
 		return "", false
 	}
-	return product.HomeOf(product.KyroCode)
+	d, ok := product.HomeOf(product.KyroCode)
+	if !ok || !CodeThere(d) {
+		return "", false
+	}
+	return d, true
+}
+
+// CodeThere reports a Kyro Code home that Kyro Code made: its settings.json
+// (its first start) or its bin folder (its installer). A ~/.kyro with
+// neither is not Kyro Code's.
+func CodeThere(home string) bool {
+	for _, p := range []string{"settings.json", "bin"} {
+		if _, err := os.Stat(filepath.Join(home, p)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // sharedHome is Kyro Code's home when this app is Kyro Desktop and shares

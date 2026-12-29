@@ -378,6 +378,7 @@ func TestDeskMemoryOps(t *testing.T) {
 // Kyro Desktop shares it, else Kyro Desktop's own.
 func TestDeskEngineFileMemoryShared(t *testing.T) {
 	code, desk := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(code, "settings.json"), "{}") // Kyro Code is on this computer
 	t.Setenv("KYRO_HOME", code)
 	t.Setenv("KYRO_DESKTOP_HOME", desk)
 	was := product.Get()

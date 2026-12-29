@@ -16,6 +16,7 @@ import (
 // still offered).
 func TestImportFromThisPCListsOtherAppOnce(t *testing.T) {
 	code, desk, user := t.TempDir(), t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(code, "settings.json"), "{}") // Kyro Code is on this computer
 	t.Setenv("KYRO_HOME", code)
 	t.Setenv("KYRO_DESKTOP_HOME", desk)
 	t.Setenv("USERPROFILE", user) // no other app's folders of the real user's

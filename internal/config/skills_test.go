@@ -97,6 +97,7 @@ func TestTakeExtensionsNewKeys(t *testing.T) {
 // shares and may, and in its own when it runs on a home of its own only.
 func TestMemoryRootSharing(t *testing.T) {
 	code, desk := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(code, "settings.json"), []byte("{}"), 0o600) // Kyro Code is on this computer
 	t.Setenv("KYRO_HOME", code)
 	t.Setenv("KYRO_DESKTOP_HOME", desk)
 	s := &Settings{}
@@ -191,5 +192,39 @@ func TestTakeMemorySwitches(t *testing.T) {
 	// They are no part of what decides the skills a conversation lists.
 	if strings.Contains(SkillSettingsText(), "memory") {
 		t.Fatalf("in the skills' fingerprint: %s", SkillSettingsText())
+	}
+}
+
+// Without Kyro Code on this computer (no settings.json and no bin folder
+// in its home), Kyro Desktop shares nothing: it keeps its own memory and
+// imports, and makes no ~/.kyro. Once Kyro Code is there, it shares.
+func TestNoSharingWithoutKyroCode(t *testing.T) {
+	user, desk := t.TempDir(), t.TempDir()
+	t.Setenv("KYRO_HOME", "")
+	t.Setenv("KYRO_DESKTOP_HOME", "")
+	t.Setenv("USERPROFILE", user)
+	t.Setenv("HOME", user)
+	t.Setenv("APPDATA", desk)
+	product.Set(product.KyroDesktop)
+	defer product.Set(product.KyroCode)
+	s := &Settings{}
+	code := filepath.Join(user, ".kyro")
+	if _, ok := CodeHome(); ok {
+		t.Fatal("CodeHome is ok with no Kyro Code")
+	}
+	if got := MemoryRoot(s); strings.HasPrefix(got, code) || SharedPluginsDir(s) != "" || strings.HasPrefix(ImportsDir(s), code) {
+		t.Fatalf("shares with no Kyro Code: %s %q %q", got, SharedPluginsDir(s), ImportsDir(s))
+	}
+	if _, err := os.Stat(code); err == nil {
+		t.Fatal("~/.kyro was made")
+	}
+	// An empty ~/.kyro (made by something else) is not Kyro Code either.
+	os.MkdirAll(filepath.Join(code, "memory"), 0o700)
+	if _, ok := CodeHome(); ok {
+		t.Fatal("CodeHome is ok for a ~/.kyro Kyro Code never made")
+	}
+	os.MkdirAll(filepath.Join(code, "bin"), 0o700)
+	if got := MemoryRoot(s); got != filepath.Join(code, "memory") {
+		t.Fatalf("Kyro Code installed later: %s", got)
 	}
 }
