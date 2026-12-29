@@ -268,8 +268,8 @@
   }
 
   // Asked from elsewhere: sending brings the view to the end (your message,
-  // and the reply as it comes); the palette's or a menu's top, previous and
-  // next message.
+  // and the reply as it comes); any of top, end, prev, next, pageUp and
+  // pageDown may be asked for.
   $effect(() => {
     const nav = (e: Event) => go((e as CustomEvent<{ to: string }>).detail?.to ?? "");
     window.addEventListener("kd:conversation", nav);
@@ -348,7 +348,7 @@
     <button type="button" aria-label="The conversation's start" {@attach tooltip("The conversation's start · Ctrl Home")} onclick={() => void toTop()}><Icon name="to-top" size={14} /></button>
     <button type="button" aria-label="Your previous message" {@attach tooltip(`Your previous message · ${keycap(app.keys("prevMessage") || "Ctrl+ArrowUp")}`)} onclick={() => void toMessage(-1)}><Icon name="chevron-up" size={14} /></button>
     <button type="button" aria-label="Your next message" {@attach tooltip(`Your next message · ${keycap(app.keys("nextMessage") || "Ctrl+ArrowDown")}`)} onclick={() => void toMessage(1)}><Icon name="chevron-down" size={14} /></button>
-    <button type="button" aria-label="The latest" {@attach tooltip("The latest, followed · Ctrl End")} onclick={toEnd}><Icon name="to-end" size={14} /></button>
+    <button type="button" aria-label="The latest" {@attach tooltip("The latest · Ctrl End follows")} onclick={toEnd}><Icon name="to-end" size={14} /></button>
   </div>
 {/if}
 </div>
