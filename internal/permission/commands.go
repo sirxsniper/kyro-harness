@@ -3760,6 +3760,7 @@ func (cl *classifier) mv(args []arg, sc *scope) result {
 			r.meet(cl.writeCat(d, sc))
 		}
 	})
+	r.meet(cl.skillInto(srcs, dest, sc, false))
 	for _, s := range srcs {
 		if abs, ok := cl.resolve(s, sc); ok && cl.pe.critical(abs, true) {
 			return result{cat: CatDisaster}
@@ -3800,6 +3801,9 @@ func (cl *classifier) cp(args []arg, sc *scope) result {
 	cl.keepLinks(keeps, parents, srcs, dest, deep, sc, func() {
 		r.meet(cl.copyWrites(parents, srcs, dest, sc))
 	})
+	if parents == nil {
+		r.meet(cl.skillInto(srcs, dest, sc, false))
+	}
 	if optHas(opts, "-s", "--symbolic-link", "-l", "--link") {
 		// Links, not copies: what is written through them later lands where
 		// the sources are.
@@ -3827,6 +3831,43 @@ func (cl *classifier) copyWrites(parents func(arg) string, srcs, dests []arg, sc
 		for _, s := range srcs {
 			if ok && parents != nil && s.known {
 				cat = stricter(cat, cl.writeCat(arg{val: path.Join(abs, parents(s)), known: true}, sc))
+			}
+		}
+	}
+	return cat
+}
+
+// skillInto judges where a copy or move into a folder puts each source:
+// under its own name there (cp -r skills .claude/ writes .claude/skills),
+// which may be a skill folder (see skillWrite); the destination itself is
+// judged as a write. With contents, a source ending in / puts what it
+// holds there instead (rsync).
+func (cl *classifier) skillInto(srcs, dests []arg, sc *scope, contents bool) Category {
+	cat := CatShell
+	for _, d := range dests {
+		abs, ok := cl.resolve(d, sc)
+		if !ok {
+			continue
+		}
+		dir := len(srcs) > 1 || strings.HasSuffix(d.val, "/") || strings.HasSuffix(d.val, `\`)
+		if !dir && !cl.pe.remote {
+			fi, err := statPath(abs)
+			dir = err == nil && fi.IsDir()
+		}
+		if !dir {
+			continue
+		}
+		for _, s := range srcs {
+			if !s.known || hasGlob(s.val) || contents && strings.HasSuffix(s.val, "/") {
+				continue
+			}
+			name := path.Base(strings.TrimRight(cl.pe.canon(s.val), "/"))
+			if name == "." || name == ".." || name == "/" || name == "" {
+				continue
+			}
+			if h, ok := cl.pe.skillWrite(path.Join(abs, name), s.val); ok {
+				cl.skillHits = append(cl.skillHits, h)
+				cat = CatKyro
 			}
 		}
 	}
@@ -3942,6 +3983,7 @@ func (cl *classifier) ln(args []arg, sc *scope) result {
 func (cl *classifier) lnTargetCat(abs string) Category {
 	c := CatShell
 	if cl.pe.kyroFile(abs) {
+		cl.ownHits++
 		c = stricter(c, CatKyro)
 	}
 	if !cl.pe.inside(abs) && !cl.pe.isTemp(abs) && !devSink(abs) || cl.pe.configFile(abs) {
@@ -4081,6 +4123,7 @@ func (cl *classifier) chperm(args []arg, sc *scope) result {
 			return result{cat: CatDisaster}
 		}
 		if cl.pe.kyroFile(abs) {
+			cl.ownHits++
 			r.meet(CatKyro)
 		} else if c := cl.reachCat(abs); c != "" {
 			r.meet(c)
@@ -5091,6 +5134,9 @@ func (cl *classifier) rsync(args []arg, sc *scope) result {
 			cl.keepLinks(keeps, parents, srcs, pos[len(pos)-1:], anyFlag(args, "ar", "--archive", "--recursive"), sc, func() {
 				r.meet(cl.copyWrites(parents, srcs, pos[len(pos)-1:], sc))
 			})
+			if parents == nil {
+				r.meet(cl.skillInto(srcs, pos[len(pos)-1:], sc, true))
+			}
 			if abs, ok := cl.resolve(dest, sc); ok && deletes && cl.pe.critical(abs, true) {
 				r.cat = CatDisaster
 			}

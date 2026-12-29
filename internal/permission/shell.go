@@ -43,6 +43,11 @@ type Finding struct {
 	stops      []stopTarget
 	only       []userOnly
 	ask, noOne string
+	// skills are the writes into skill folders that made it a change to
+	// Kyro's own files (see skillWrite); ownKyro is set when one of Kyro's
+	// own files did too, or nothing else made it one (kyro update).
+	skills  []skillHit
+	ownKyro bool
 }
 
 // Classify parses a shell line and judges every simple command in it,
@@ -180,6 +185,11 @@ type classifier struct {
 	// judged in pieces, by the word that stands in each one's place (see
 	// psPieces): its raw word is the group.
 	groups map[string]string
+	// skillHits are the writes into skill folders met since the last
+	// change to Kyro's own files was added, and ownHits the writes to its
+	// other files (see classifier.add).
+	skillHits []skillHit
+	ownHits   int
 	// inAside is set while aside walks, whose steps asideSteps counts.
 	inAside    bool
 	asideSteps int
@@ -520,6 +530,11 @@ func (cl *classifier) add(f Finding) {
 	}
 	if f.Reason == "" {
 		f.Reason = reasonFor(f.Category)
+	}
+	if f.Category == CatKyro {
+		// The writes met for it: into skill folders, or Kyro's other files.
+		f.skills, f.ownKyro = cl.skillHits, cl.ownHits > 0 || len(cl.skillHits) == 0
+		cl.skillHits, cl.ownHits = nil, 0
 	}
 	cl.out = append(cl.out, f)
 }
@@ -2484,7 +2499,13 @@ func (cl *classifier) writeCat(a arg, sc *scope) Category {
 		return CatLeave
 	case devSink(abs):
 		return CatShell
-	case cl.pe.kyroFile(abs):
+	}
+	if h, ok := cl.pe.skillWrite(abs, a.val); ok {
+		cl.skillHits = append(cl.skillHits, h)
+		return CatKyro
+	}
+	if cl.pe.kyroFile(abs) {
+		cl.ownHits++
 		return CatKyro
 	}
 	if c := cl.reachCat(abs); c != "" {

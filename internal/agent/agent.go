@@ -3387,7 +3387,11 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 			if ans.Reason != "" {
 				msg += " They said: " + ans.Reason
 			}
-			reply(msg + " " + tools.NoWayAround)
+			after := tools.NoWayAround
+			if v.Declined != "" {
+				after = v.Declined // the check's own words: what to do instead (a skill folder: Kyro's install)
+			}
+			reply(msg + " " + after)
 			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "declined", IsError: true, Sub: a.sub})
 			return nil
 		}

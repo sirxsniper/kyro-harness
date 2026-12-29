@@ -21,11 +21,14 @@ type pathEnv struct {
 	// this app's own are, so one app's session never changes the other's
 	// checks or reads its keys unasked.
 	appHomes []string
-	tmp      []string
-	fold     bool // file names ignore case (macOS, Windows)
-	win      bool // Windows: paths are compared in Kyro's one form (see winCanon)
-	remote   bool // a host's paths, which are never looked up here
-	ps       bool // the commands run in PowerShell (see Checker.PowerShell)
+	// homeShown names Kyro's own folder and the other app's in the skill
+	// question, as given (see shownDir), by their form here.
+	homeShown map[string]string
+	tmp       []string
+	fold      bool // file names ignore case (macOS, Windows)
+	win       bool // Windows: paths are compared in Kyro's one form (see winCanon)
+	remote    bool // a host's paths, which are never looked up here
+	ps        bool // the commands run in PowerShell (see Checker.PowerShell)
 	// steps counts the lookups on disk realPath makes while a line is
 	// judged (see classifier.spend), and reals keeps what it found.
 	steps func(int)
@@ -95,11 +98,13 @@ func newPathEnv(root, home, scratch string) *pathEnv {
 // home folder, Kyro's own folder is inside the project, and the scratch
 // folder in its tmp is still Kyro's, never the user's.
 func (e *pathEnv) setKyroHome(kh, scratch string) {
+	raw := kh
 	if kh = e.canon(kh); kh == "" || !path.IsAbs(kh) {
 		return
 	}
 	e.kyroHome = path.Clean(kh)
 	e.realKyroHome = e.realPath(e.kyroHome)
+	e.noteShown(raw, e.kyroHome, e.realKyroHome)
 	s := path.Clean(e.canon(scratch))
 	if e.scratch != "" || scratch == "" || !path.IsAbs(s) {
 		return
@@ -117,6 +122,7 @@ func (e *pathEnv) setKyroHome(kh, scratch string) {
 
 // setAppHome records the other Kyro app's own folder (appHomes).
 func (e *pathEnv) setAppHome(dir string) {
+	raw := dir
 	if dir = e.canon(dir); dir == "" || !path.IsAbs(dir) {
 		return
 	}
@@ -127,8 +133,21 @@ func (e *pathEnv) setAppHome(dir string) {
 		}
 	}
 	e.appHomes = append(e.appHomes, dir)
-	if r := e.realPath(dir); r != dir {
+	r := e.realPath(dir)
+	if r != dir {
 		e.appHomes = append(e.appHomes, r)
+	}
+	e.noteShown(raw, dir, r)
+}
+
+// noteShown keeps how the skill question names a folder of Kyro's, given
+// as raw, by its forms here.
+func (e *pathEnv) noteShown(raw string, forms ...string) {
+	if e.homeShown == nil {
+		e.homeShown = map[string]string{}
+	}
+	for _, f := range forms {
+		e.homeShown[f] = e.shownDir(raw)
 	}
 }
 
