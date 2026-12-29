@@ -73,6 +73,13 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 // (its log's path, "" for none known).
 func (d *Desktop) openArgs(folder string, req api.OpenSessionRequest) ([]string, string) {
 	conv := ""
+	if req.Conversation == "continue" {
+		// The conversation the user left there, when there is one to go
+		// on with; else -c's newest.
+		if left := d.leftIn(folder); left != "" {
+			req.Conversation = left
+		}
+	}
 	if c := req.Conversation; c != "" && c != "new" && c != "continue" {
 		if p, err := filepath.Abs(c); err == nil && strings.HasSuffix(strings.ToLower(p), ".jsonl") {
 			conv = p
@@ -289,7 +296,11 @@ func (d *Desktop) frame(s *session, line []byte) {
 			s.info.Conversation = f.Conversation
 		}
 		info := s.info
+		looked := d.onScreen == info.ID
 		d.mu.Unlock()
+		if looked {
+			d.noteLeft(s)
+		}
 		d.emit(api.EvSession, api.SessionEvent{Session: s.info.ID, What: "ready", Info: info})
 		d.emit(api.EvProjects, nil)
 	case wire.Events:
@@ -389,11 +400,15 @@ func (d *Desktop) takeState(s *session, state json.RawMessage) {
 		}
 	}
 	info := s.info
+	looked := d.onScreen == info.ID
 	d.mu.Unlock()
 	if changed {
 		d.retitle()
 	}
 	if conv {
+		if looked {
+			d.noteLeft(s) // /new or /resume in the session on screen
+		}
 		d.emit(api.EvSession, api.SessionEvent{Session: info.ID, What: "changed", Info: info})
 		d.emit(api.EvProjects, nil)
 	}
@@ -649,6 +664,9 @@ func (d *Desktop) Focus(id string, focused bool) error {
 	}
 	shown := d.shown
 	d.mu.Unlock()
+	if focused {
+		d.noteLeft(s)
+	}
 	d.retitle()
 	// Looked at only while a window can be seen (windowsShown).
 	return s.core.Send(wire.In{T: wire.Focus, Focused: focused && shown})

@@ -136,7 +136,7 @@ with a later `kd:projects`. Paths must be the app's own conversations
 
 | Method | Does |
 |---|---|
-| `openSession(req): SessionInfo` | Starts a session core: `folder` (required), `conversation` (`new` default, `continue` = the newest here, or a saved conversation's path or id), `mode`, `model` (`<server>/<id>`), `effort`, `worktree` (`auto` or a name: a git worktree of its own), `host` (`user@host[:/path]`), `sandbox`, `message` (a first message, sent once the session is ready: after the trust question). A conversation already open in a session returns that session |
+| `openSession(req): SessionInfo` | Starts a session core: `folder` (required), `conversation` (`new` default, `continue` = the conversation of the session of this folder the user last looked at, kept in projects.json, when it has a turn and is open nowhere, else the newest here; or a saved conversation's path or id), `mode`, `model` (`<server>/<id>`), `effort`, `worktree` (`auto` or a name: a git worktree of its own), `host` (`user@host[:/path]`), `sandbox`, `message` (a first message, sent once the session is ready: after the trust question). A conversation already open in a session returns that session |
 | `sessions(): SessionInfo[]` | The running sessions |
 | `closeSession(id, force): CloseResult` | Ends it as `/exit` does. Without `force` a session that works or waits is refused (`working: true`): ask, then close with force |
 | `focus(id, focused)` | The user looks at this session (the window has the focus and shows it) or not. Alerts wait while they do; the machine's figures are sampled only then (S6); a session not looked at sends at most 2 frames a second (S6) |

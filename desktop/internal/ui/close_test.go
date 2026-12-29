@@ -180,3 +180,66 @@ func TestImportLogNamesItsProblems(t *testing.T) {
 		t.Fatalf("desktop.log: %s", b)
 	}
 }
+
+// On start, Reopen asks for "continue": the conversation the user left
+// there, not -c's newest-started one (kd-014 review: an older conversation
+// opened again and left was not the one the next start went on with).
+func TestContinueGoesOnWithTheConversationLeft(t *testing.T) {
+	d := testDesktop(t, nil)
+	folder := t.TempDir()
+	if _, err := d.AddProject(folder); err != nil {
+		t.Fatal(err)
+	}
+	fakeLogs(t, d, folder, "2026-12-29T09-00-00", "2026-12-29T12-45-06", "2026-12-29T13-38-23-empty")
+	dir := home.SessionsDir(d.Paths.Home, folder)
+	older := filepath.Join(dir, "2026-12-29T09-00-00.jsonl")
+	open := func() string {
+		args, _ := d.openArgs(folder, api.OpenSessionRequest{Folder: folder, Conversation: "continue"})
+		return strings.Join(args, " ")
+	}
+	if got := open(); got != "-C "+folder+" -c" {
+		t.Fatalf("nothing left yet: %s", got)
+	}
+	looked := func(conv, in string) {
+		d.noteLeft(&session{info: api.SessionInfo{ID: "s9", Folder: in, Conversation: conv}, project: folder})
+	}
+	looked(older, folder)
+	if got := open(); got != "-C "+folder+" --resume=2026-12-29T09-00-00" {
+		t.Fatalf("the older conversation left: %s", got)
+	}
+	// kept in projects.json, for the next start
+	if got := loadProjects(d.Paths.Own); len(got.list) != 1 || got.list[0].Left != older {
+		t.Fatalf("projects.json: %+v", got.list)
+	}
+	// open in a session here: -c, as before (the same conversation is never opened twice)
+	d.mu.Lock()
+	d.sessions["s1"] = &session{info: api.SessionInfo{ID: "s1", Folder: folder, Conversation: older, State: "ready"}, project: folder}
+	d.mu.Unlock()
+	if got := open(); got != "-C "+folder+" -c" {
+		t.Fatalf("left, but open in a session: %s", got)
+	}
+	d.mu.Lock()
+	delete(d.sessions, "s1")
+	d.mu.Unlock()
+	// a worktree's session keeps the one left in its project
+	looked(filepath.Join(t.TempDir(), "x.jsonl"), filepath.Join(folder, ".kyro", "worktrees", "a"))
+	if got := open(); got != "-C "+folder+" --resume=2026-12-29T09-00-00" {
+		t.Fatalf("after a worktree's session: %s", got)
+	}
+	// one with no turn yet, or one gone: -c
+	looked(filepath.Join(dir, "2026-12-29T13-38-23-empty.jsonl"), folder)
+	if got := open(); got != "-C "+folder+" -c" {
+		t.Fatalf("left a conversation with no turn: %s", got)
+	}
+	looked(filepath.Join(dir, "2026-12-29T08-00-00.jsonl"), folder)
+	if got := open(); got != "-C "+folder+" -c" {
+		t.Fatalf("left a conversation that is gone: %s", got)
+	}
+	// one of another folder's is never resumed here
+	other := t.TempDir()
+	fakeLogs(t, d, other, "2026-12-29T07-00-00")
+	looked(filepath.Join(home.SessionsDir(d.Paths.Home, other), "2026-12-29T07-00-00.jsonl"), folder)
+	if got := open(); got != "-C "+folder+" -c" {
+		t.Fatalf("left another folder's conversation: %s", got)
+	}
+}
