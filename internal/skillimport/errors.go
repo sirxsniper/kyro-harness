@@ -107,6 +107,12 @@ func errModelHeadless() *Error {
 	return fail("E14", "This link did not come from the user and no one can be asked here, so Kyro does not install it. Give the user the link to add.")
 }
 
+// errModelSource: a link the model found itself that names a variable or
+// a shared folder, which Kyro never looks at (no question either).
+func errModelSource() *Error {
+	return fail("E14", `This link did not come from the user and names a variable ($…) or a shared or device path (\\host\…), which Kyro never opens for a link the model found. Give the user the link to add.`)
+}
+
 func errHeadless(link string) *Error {
 	return fail("E15", "Installing needs a yes and no one can answer here: run `kyro skill add %s` in a terminal.", link)
 }

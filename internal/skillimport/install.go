@@ -88,6 +88,26 @@ func (b *bundle) programs() bool { return len(b.servers) > 0 || b.hooks.Count() 
 func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 	begun := time.Now()
 	ctx = context.WithValue(ctx, startKey{}, begun)
+	if r.Model && !r.UserGave {
+		// A link the model found itself: nothing is looked up, fetched or
+		// opened before the user's yes to looking at it (a fetch is a
+		// request the link's host sees, its query and name included).
+		if !modelSourceOK(r.Source) {
+			return Result{}, errModelSource()
+		}
+		if a == nil {
+			return Result{}, errModelHeadless()
+		}
+		ok, err := a.Confirm("The model wants to look at a link it found itself: "+cutLine(strings.TrimSpace(r.Source), 200),
+			"You did not give this link. Kyro fetches it to show you what it holds; nothing is installed or run until you say yes to that too.",
+			"Look at it", "No")
+		switch {
+		case errors.Is(err, ErrNoOneToAsk):
+			return Result{}, errModelHeadless()
+		case err != nil || !ok:
+			return Result{}, ErrDeclined
+		}
+	}
 	plan, err := e.plan(ctx, r, a)
 	if plan != nil {
 		defer plan.cleanup()
@@ -1785,16 +1805,20 @@ func (e *Engine) Install(ctx context.Context, env *tools.Env, req ext.InstallReq
 	}
 	r := Request{Source: req.Source, Pick: req.Pick, Project: req.Project, Model: true}
 	var a Asker
+	var ea *envAsker
 	if env != nil {
 		r.Root = env.Root
 		r.UserGave = env.UserSaid != nil && env.UserSaid(req.Source)
 		r.Bypass = env.Bypass != nil && env.Bypass()
 		if env.Ask != nil {
-			a = &envAsker{ctx: ctx, env: env}
+			ea = &envAsker{ctx: ctx, env: env}
+			a = ea
 		}
 	}
 	res, err := e.Add(ctx, r, a)
 	switch {
+	case errors.Is(err, ErrDeclined) && ea != nil && ea.unmatched != "":
+		return tools.Result{Content: "The user answered “" + cutLine(ea.unmatched, 200) + "”, which is none of the choices, so nothing was installed. Read their answer and ask them what they want.", Display: "not installed"}
 	case errors.Is(err, ErrDeclined):
 		return tools.Result{Content: "The user said no: nothing was installed.", Display: "not installed"}
 	case err != nil:

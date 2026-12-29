@@ -54,7 +54,7 @@ What it finds is shown before anything is written: each skill with its descripti
 
 Git fetches only what is needed: the trees of one commit, then the manifests and every `SKILL.md` to list the skills, then only the folders you picked; a skill from a 500 MB repository costs a few MB. No git hook, submodule, link or line-ending change ever applies, and nothing in an import runs when it is installed (no `npm install`, no scripts, no `` !`command` `` lines, no hooks, no MCP servers). Files that hold keys (`.env`, `*.pem`, `id_rsa`, `auth.json`, `.npmrc`, text with a key in it) are left out and named; Markdown that shows an example key is kept and named. An import stops past 100 MB, 5000 files, a file of more than 20 MB, or 3 minutes. A marketplace or index on the internet can name only sources on the internet (https), and its commits and refs are plain refs, never git options.
 
-When the model installs one in a chat, a link you typed is installed after one question (none in Bypass for a single skill with no hooks or servers); a link the model found itself is always asked about, Bypass too, and the question says so. Subagents and read-only turns never install.
+When the model installs one in a chat, a link you typed is installed after one question (none in Bypass for a single skill with no hooks or servers); a link the model found itself is always asked about, Bypass too: first whether Kyro may look at it (nothing is fetched before that yes), then the install, and the question says the model found it. Subagents and read-only turns never install.
 
 ## Where an import goes
 
@@ -115,10 +115,10 @@ rows add more:
 
 Or say it in the chat: "add this skill https://github.com/anthropics/skills/tree/main/skills/pdf". The model installs
 it with the skill tool, the same preview and question come up, and it can load the new skill at once; a link the model
-found itself (a web search, a page) is always asked about, in Bypass too, and the question says so. A change made in
-the session is loaded again at once when Kyro is idle, else when it finishes. `/settings` → Connections has the same
-list (Skills) and the folders (Other tools' skill folders); `/settings` → Plugins turns a whole import on or off, and
-`p` its programs.
+found itself (a web search, a page) is always asked about, in Bypass too: first whether Kyro may look at it, then the
+install, and the question says so. A change made in the session is loaded again at once when Kyro is idle, else when
+it finishes. `/settings` → Connections has the same list (Skills) and the folders (Other tools' skill folders);
+`/settings` → Plugins turns a whole import on or off, and `p` its programs.
 
 ## On and off
 

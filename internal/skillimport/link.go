@@ -178,7 +178,36 @@ func parseOne(s, base, home string) (Link, error) {
 	return Link{}, errUnknown(s)
 }
 
-// localPath is s as a path that is there: ~/ and %VAR% spelled out,
+// modelSourceOK is false for a link the model found itself that names a
+// variable ($NAME: localPath would spell it out with this computer's value,
+// which a share's or a host's name then carries away) or a path to another
+// computer or a device (\\host\share, //host, \\?\…, \??\…: opening one
+// sends this computer's sign-in to that host). Such a link is never looked
+// at, and nothing is asked.
+func modelSourceOK(s string) bool {
+	t := cleanTyped(strings.TrimSpace(s))
+	if strings.Contains(t, "$") {
+		return false
+	}
+	var words []string
+	for _, w := range append(splitWords(t), t) {
+		words = append(words, strings.Split(w, "=")...)
+	}
+	for _, w := range words {
+		w = cleanTyped(w)
+		for _, p := range []string{"git:", "file:"} {
+			if len(w) >= len(p) && strings.EqualFold(w[:len(p)], p) {
+				w = w[len(p):]
+			}
+		}
+		if strings.HasPrefix(w, `\??\`) || len(w) >= 2 && strings.ContainsRune(`/\`, rune(w[0])) && strings.ContainsRune(`/\`, rune(w[1])) {
+			return false
+		}
+	}
+	return true
+}
+
+// localPath is s as a path that is there: ~/ and $VAR spelled out,
 // relative to base.
 func localPath(s, base, home string) (string, bool) {
 	p := s

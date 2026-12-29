@@ -38,13 +38,16 @@ func (YesAsker) ChooseMany(title, detail string, items []Item) ([]int, error) {
 }
 
 // envAsker asks through the conversation's ask (the skill tool's install):
-// the screen's dialog, Kyro Desktop's window, rpc's ask. No answer (Esc), a
-// typed answer that is not an option, or an error is No; a pick list takes
-// the names typed for "Only some".
+// the screen's dialog, Kyro Desktop's window, rpc's ask. A typed answer
+// takes a choice's words or its number, as the box shows it; one that is
+// neither is asked once more, then is No (what was typed is kept for the
+// model's line). No answer (Esc) or an error is No; a pick list takes the
+// names typed for "Only some".
 type envAsker struct {
-	ctx   context.Context
-	env   *tools.Env
-	typed string // the names typed for "Only some"
+	ctx       context.Context
+	env       *tools.Env
+	typed     string // the names typed for "Only some"
+	unmatched string // a typed answer that was none of the choices, twice
 }
 
 func (a *envAsker) ask(q tools.Question) (string, error) {
@@ -59,35 +62,52 @@ func (a *envAsker) ask(q tools.Question) (string, error) {
 }
 
 func (a *envAsker) Confirm(title, detail, yes, no string) (bool, error) {
-	ans, err := a.ask(tools.Question{Header: "Install", Text: title, Show: detail, Options: []string{yes, no}, Recommended: -1})
-	if err != nil {
-		return false, err
-	}
-	return strings.EqualFold(ans, yes), nil
+	i, err := a.Choose(title, detail, []string{yes, no})
+	return err == nil && i == 0, err
 }
 
 func (a *envAsker) Choose(title, detail string, options []string) (int, error) {
-	q := tools.Question{Header: "Install", Text: title, Show: detail, Options: options, Recommended: -1}
+	q := tools.Question{Header: "Install", Text: title, Show: detail, Options: options, Recommended: -1,
+		Other: "Something else", OtherDetail: "type one of the choices, or its number"}
 	pick := len(options) == 3 && options[1] == "Choose"
 	if pick {
 		// A pick list: all, or only some by name, in one question.
 		q.Options = []string{options[0], options[2]}
 		q.Other, q.OtherDetail = "Only some", "type their names, separated by commas"
 	}
-	ans, err := a.ask(q)
-	if err != nil {
-		return len(options) - 1, err
-	}
-	for i, o := range options {
-		if strings.EqualFold(ans, o) {
-			return i, nil
+	shownOpts := q.Options
+	for tries := 0; ; tries++ {
+		ans, err := a.ask(q)
+		if err != nil {
+			return len(options) - 1, err
 		}
+		for i, o := range options {
+			if strings.EqualFold(ans, o) {
+				return i, nil
+			}
+		}
+		if n, err := strconv.Atoi(ans); err == nil && n >= 1 && n <= len(shownOpts) {
+			for i, o := range options {
+				if o == shownOpts[n-1] {
+					return i, nil
+				}
+			}
+		}
+		switch {
+		case ans == "" || ans == tools.NoAnswer:
+			return len(options) - 1, nil
+		case pick:
+			if !strings.EqualFold(ans, "Only some") {
+				a.typed = ans
+			}
+			return 1, nil
+		case tries >= 1:
+			a.unmatched = ans
+			return len(options) - 1, nil
+		}
+		// Not one of the choices: asked again (what it adds is shown already).
+		q.Show, q.Text = "", "“"+cutLine(ans, 60)+"” is not one of the choices. "+title
 	}
-	if pick && ans != "" && ans != tools.NoAnswer && !strings.EqualFold(ans, "Only some") {
-		a.typed = ans
-		return 1, nil
-	}
-	return len(options) - 1, nil
 }
 
 func (a *envAsker) ChooseMany(title, detail string, items []Item) ([]int, error) {

@@ -143,7 +143,7 @@ func TestFileLinkStaysInQuarantine(t *testing.T) {
 		"/x/a%3Ab.md",
 	} {
 		a := &asker{err: ErrNoOneToAsk}
-		_, err := env.add(Request{Source: srv.URL + p, Model: true}, a)
+		_, err := env.add(Request{Source: srv.URL + p, Model: true, UserGave: true}, a)
 		if err == nil {
 			t.Errorf("%s: installed", p)
 		}
