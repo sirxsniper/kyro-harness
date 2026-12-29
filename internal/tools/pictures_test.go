@@ -375,6 +375,10 @@ func TestOwnPictureTooTallToSeeIsNoProof(t *testing.T) {
 	}{
 		{"desktop-full.png", 1280, 16876, "it holds 16876 px of the page, so it is shown to you shrunk to 151×2000, too small to see the page"},
 		{"mobile-full.png", 780, 12000, "it holds 6000 px of the page, so it is shown to you shrunk to 130×2000, too small to see the page"},
+		// a 3x phone's past what Kyro's own full-page picture shows of each pixel
+		{"mobile3x-full.png", 1170, 15600, "it holds 5200 px of the page, so it is shown to you shrunk to 150×2000, too small to see the page"},
+		// a wide one is shown shrunk by its width the same way (kd-014 review: it counted)
+		{"desktop-wide.png", 12000, 3000, "it holds a page 12000 px wide, so it is shown to you shrunk to 2000×500, too small to see the page"},
 	} {
 		if got := shot(c.name, c.w, c.h); !strings.Contains(got, "does not count as proof: "+c.want) {
 			t.Errorf("%s: %s", c.name, got)
@@ -386,7 +390,13 @@ func TestOwnPictureTooTallToSeeIsNoProof(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		w, h int
-	}{{"desktop.png", 1280, 4800}, {"mobile.png", 780, 9000}} {
+	}{
+		{"desktop.png", 1280, 4800},
+		// shown at 173×2000: each of the page's pixels at more than Kyro's own 390×5000 (156×2000) shows it
+		{"mobile.png", 780, 9000},
+		{"mobile3x.png", 1170, 15000}, // at Kyro's own: 156×2000
+		{"desktop-side.png", 5000, 1200},
+	} {
 		if got := shot(c.name, c.w, c.h); !strings.Contains(got, "It counts as screenshot #") {
 			t.Errorf("%s: %s", c.name, got)
 		}
