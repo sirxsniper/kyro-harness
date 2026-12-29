@@ -475,9 +475,12 @@ func (e *pathEnv) configRel(parts []string) bool {
 	if len(parts) == 0 {
 		return false
 	}
-	if parts[0] == ".kyro" {
-		return len(parts) == 1 || kyroProjectName(parts[1])
+	if parts[0] == ".kyro" && (len(parts) == 1 || kyroProjectName(parts[1])) {
+		return true
 	}
+	// Anything else in .kyro is the project's own and is judged as any
+	// project path: an instruction file or a repository's hooks there
+	// change what Kyro or git do as they do in src/.
 	switch parts[len(parts)-1] {
 	case "kyro.md", "agents.md", "claude.md":
 		return true

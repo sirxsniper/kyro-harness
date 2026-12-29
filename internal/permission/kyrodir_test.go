@@ -115,3 +115,41 @@ func TestEveryKyroNameIsJudged(t *testing.T) {
 		}
 	}
 }
+
+// A scratch folder in .kyro is the project's, and is judged as any folder
+// of it: an instruction file Kyro gives the model there, or a repository's
+// hooks and config, ask as they do in src/ (kd-014 review: in Auto
+// .kyro/scratch/AGENTS.md and .kyro/x/.git/hooks/pre-commit were let
+// through as a plain edit).
+func TestKyroFolderScratchKeepsTheInstructionAndGitAsks(t *testing.T) {
+	root := t.TempDir()
+	for _, mode := range []Mode{Auto, Full} {
+		c := &Checker{Root: root, Home: t.TempDir(), Mode: mode}
+		for _, pair := range [][2]string{
+			{".kyro/scratch/AGENTS.md", "src/AGENTS.md"},
+			{".kyro/scratch/KYRO.md", "src/KYRO.md"},
+			{".kyro/a/b/CLAUDE.md", "src/b/CLAUDE.md"},
+			{".kyro/x/.git/hooks/pre-commit", "vendor/x/.git/hooks/pre-commit"},
+			{".kyro/x/.git/config", "vendor/x/.git/config"},
+			{".kyro/x/.git", "vendor/x/.git"},
+		} {
+			for _, tool := range []string{"write_file", "edit"} {
+				got := c.Tool(tool, map[string]any{"file_path": pair[0], "content": "x"})
+				want := c.Tool(tool, map[string]any{"file_path": pair[1], "content": "x"})
+				if got.Decision != want.Decision || got.Category != want.Category {
+					t.Errorf("mode %v, %s %s: %+v, but %s: %+v", mode, tool, pair[0], got, pair[1], want)
+				}
+				if mode == Auto && (got.Decision != AskUser || got.Category != CatSystem) {
+					t.Errorf("Auto, %s %s must ask as a change to what runs later: %+v", tool, pair[0], got)
+				}
+			}
+		}
+		if v := c.Shell(`echo x > .kyro/scratch/AGENTS.md`); mode == Auto && v.Decision != AskUser {
+			t.Errorf("Auto, a shell write of .kyro/scratch/AGENTS.md: %+v", v)
+		}
+		// A plain scratch file there stays a plain project write.
+		if v := c.Tool("write_file", map[string]any{"file_path": ".kyro/scratch/notes.md", "content": "x"}); v.Decision != Allow {
+			t.Errorf("mode %v, .kyro/scratch/notes.md: %+v", mode, v)
+		}
+	}
+}
