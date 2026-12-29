@@ -82,13 +82,13 @@ describe("the session Settings works through (kd-014 review)", () => {
 
   it("is never one of another project while a project's ended session is on screen", () => {
     const { a } = app();
-    const gone = ended(a, "s80", { folder: "D:\Projects\A" });
-    const b = live(a, "s81", "D:\Projects\B");
+    const gone = ended(a, "s80", { folder: "D:\\Projects\\A" });
+    const b = live(a, "s81", "D:\\Projects\\B");
     a.sessions.activeId = gone.id;
     // only B runs: Settings offers to start one in A, never reads or writes B's files as "this project"
     expect(a.settingsSession).toBe(gone);
     // another session of A runs: that one
-    const a2 = live(a, "s82", "d:\projects\a");
+    const a2 = live(a, "s82", "d:\\projects\\a");
     expect(a.settingsSession).toBe(a2);
     // the one on screen while it runs
     a.sessions.activeId = b.id;
@@ -98,11 +98,11 @@ describe("the session Settings works through (kd-014 review)", () => {
 
   it("with nothing on screen, is one of the newest project first, else any that runs", () => {
     const { a } = app();
-    a.projects = [{ folder: "D:\Projects\A", name: "A", pinned: false, lastOpened: 2, missing: false, trusted: true, live: [], recent: [] }];
-    const b = live(a, "s83", "D:\Projects\B");
+    a.projects = [{ folder: "D:\\Projects\\A", name: "A", pinned: false, lastOpened: 2, missing: false, trusted: true, live: [], recent: [] }];
+    const b = live(a, "s83", "D:\\Projects\\B");
     a.sessions.activeId = undefined;
     expect(a.settingsSession).toBe(b);
-    const a1 = live(a, "s84", "D:\Projects\A");
+    const a1 = live(a, "s84", "D:\\Projects\\A");
     expect(a.settingsSession).toBe(a1);
     a.close();
   });
@@ -111,7 +111,7 @@ describe("the session Settings works through (kd-014 review)", () => {
 describe("a crashed session opened again (kd-014 review)", () => {
   it("takes its crash toast with it, so its Open never shows a session that is gone", async () => {
     const { a } = app();
-    const conv = "C:\home\sessions\kyro\2026-12-29T12-45-06.jsonl";
+    const conv = "C:\\home\\sessions\\kyro\\2026-12-29T12-45-06.jsonl";
     const s = ended(a, "s95", { conversation: conv, why: "crash" });
     a.toast({ level: "error", title: "The session ended", body: "it stopped unexpectedly", session: s.id, action: { label: "Open", run: () => a.show(s.id) } });
     const other = a.toast({ level: "error", title: "Another", session: "s96" });
