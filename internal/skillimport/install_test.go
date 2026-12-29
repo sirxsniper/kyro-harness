@@ -19,6 +19,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -807,5 +808,28 @@ func TestSecondPickNamesItsSkill(t *testing.T) {
 	env.e.Remove("alpha", false, env.project, r)
 	if len(r.details) != 1 || !strings.Contains(r.details[0], "Its skills go with it: alpha, beta.") {
 		t.Fatalf("remove: %v", r.details)
+	}
+}
+
+// A chat in Kyro Desktop is told, and shows, the window's way to turn an
+// import's programs on, never Kyro Code's terminal command.
+func TestDesktopChatInstallWords(t *testing.T) {
+	env := newEnv(t)
+	was := product.Get()
+	product.Set(product.KyroDesktop)
+	defer product.Set(was)
+	src := filepath.Join(t.TempDir(), "hookdemo")
+	writeAll(t, src, map[string]string{
+		".claude-plugin/plugin.json":     `{"name":"hookdemo"}`,
+		"skills/hookdemo-guide/SKILL.md": skillMD("hookdemo-guide", "How to use it.", "x"),
+		"hooks/hooks.json":               `{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo ran"}]}]}}`,
+	})
+	var shown string
+	res := env.e.Install(context.Background(), modelEnv(env, true, false, func(_ context.Context, q tools.Question) (string, error) {
+		shown += q.Text + "\n" + q.Show
+		return q.Options[0], nil
+	}), ext.InstallRequest{Source: src})
+	if res.IsError || strings.Contains(shown+res.Content, "kyro skill") || !strings.Contains(shown, "Turn on… in its row in Settings › Skills") || !strings.Contains(res.Content, "Turn on… in its row in Settings › Skills turns them on") {
+		t.Fatalf("question:\n%s\nto the model: %s", shown, res.Content)
 	}
 }

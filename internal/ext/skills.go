@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -729,6 +730,9 @@ type TextOptions struct {
 
 // The refusals of a skill the model may not load.
 func offText(name string) string {
+	if product.Get().ID == product.KyroDesktop.ID {
+		return fmt.Sprintf("The skill %s is turned off. The user can turn it on in Settings › Skills.", name)
+	}
 	return fmt.Sprintf("The skill %s is turned off. The user can turn it on with /skills (or kyro skill on %s).", name, name)
 }
 

@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/skillimport"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -500,10 +501,19 @@ func skillInstalledLine(res skillimport.Result) string {
 		if res.ProgramsOn {
 			line += " Its hooks and MCP servers are on from /reload."
 		} else {
-			line += " Its hooks and MCP servers are off: /settings → Plugins, p turns them on."
+			line += " Its hooks and MCP servers are off: " + programsOnLine() + "."
 		}
 	}
 	return line
+}
+
+// programsOnLine is how an import's hooks and MCP servers are turned on,
+// in this app's words.
+func programsOnLine() string {
+	if product.Get().ID == product.KyroDesktop.ID {
+		return "Turn on… in its row in Settings › Skills turns them on"
+	}
+	return "/settings → Plugins, p turns them on"
 }
 
 // tuiAsker asks the import engine's questions on the screen: Confirm and

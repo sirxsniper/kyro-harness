@@ -16,6 +16,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -1799,7 +1800,7 @@ func (bd *bundle) describe(p *Plan) string {
 		b.WriteString("    A hook's command holds what looks like a key or a password (shown as [hidden]). It is kept as written, as the hook needs it to run; a key is better read from an environment variable.\n")
 	}
 	if bd.programs() && !bd.native {
-		b.WriteString("    (off until you turn them on: kyro skill programs on " + bd.name + ")\n")
+		b.WriteString("    (off until you turn them on: " + ProgramsOnHow(bd.name) + ")\n")
 	}
 	if len(bd.notes) > 0 {
 		b.WriteString("  Converted: " + strings.Join(bd.notes, "; ") + "\n")
@@ -1909,6 +1910,16 @@ func (e *Engine) Install(ctx context.Context, env *tools.Env, req ext.InstallReq
 	return tools.Result{Content: ResultText(res, true), Display: "installed " + res.Bundle}
 }
 
+// ProgramsOnHow is how the user turns an import's hooks and MCP servers
+// on, in this app's words: Kyro Code's command, Kyro Desktop's control
+// (a chat in Kyro Desktop is told it, and says it on).
+func ProgramsOnHow(bundle string) string {
+	if product.Get().ID == product.KyroDesktop.ID {
+		return "Turn on… in its row in Settings › Skills"
+	}
+	return "kyro skill programs on " + bundle
+}
+
 // alreadyLine says that what was asked for is installed already: the
 // skills asked for by their names, in the bundle that holds them.
 func alreadyLine(res Result) string {
@@ -1961,7 +1972,7 @@ func ResultText(res Result, model bool) string {
 		if res.ProgramsOn {
 			text += " Its hooks and MCP servers are on."
 		} else {
-			text += " Its hooks and MCP servers are off (kyro skill programs on " + res.Bundle + " turns them on)."
+			text += " Its hooks and MCP servers are off (" + ProgramsOnHow(res.Bundle) + " turns them on)."
 		}
 	}
 	return text
