@@ -734,6 +734,7 @@ func sameSite(a, b string) bool {
 type pageAnswer struct {
 	URL, Title                          string
 	N, Index, Top, Height, View, Share  int
+	From                                int // where a scroll started
 	Across                              int // the view's width, as the page lays out
 	Lines, Went, Options                []string
 	Tight                               []string // what a page at a phone's width does not fit there

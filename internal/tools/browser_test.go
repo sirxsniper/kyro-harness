@@ -175,9 +175,9 @@ func TestBrowserUsesAForm(t *testing.T) {
 	u.not("click", nil, "ref is required")
 	u.do("click", list("ref", u.ref(`button "Slow"`)))
 	u.do("wait", list("text", "here at last"), "is on the page", `The title is now "Late"`)
-	u.do("scroll", nil, "Scrolled: 640 to 1440 of")
+	u.do("scroll", nil, "Scrolled down 640 px: 640 to 1440 of")
 	u.do("scroll", list("text", "bottom"))
-	u.do("scroll", nil, "does not scroll any further")
+	u.do("scroll", nil, "does not scroll any further down")
 	u.do("press", list("text", "Home"), "Pressed Home")
 	r := u.try("screenshot")
 	if img, err := png.Decode(bytes.NewReader(r.Images[0].Data)); r.IsError || err != nil || img.Bounds().Dx() != browserWide || img.Bounds().Dy() != browserHigh || !stillThere(r.Link) {
@@ -402,6 +402,8 @@ func TestBrowserWords(t *testing.T) {
 		{map[string]any{"action": "press", "text": "Enter"}, "press Enter"},
 		{map[string]any{"action": "select", "ref": "e4", "text": "Red"}, `select "Red" in list "Colour"`},
 		{map[string]any{"action": "scroll"}, "scroll down"},
+		{map[string]any{"action": "scroll", "direction": "up", "amount": 330.0}, "scroll up 330 px"},
+		{map[string]any{"action": "scroll", "text": "#identity"}, "scroll to #identity"},
 		{map[string]any{"action": "wait", "text": "Saved"}, `wait for "Saved"`},
 		{map[string]any{"action": " Read "}, "read the page"},
 	} {
@@ -438,4 +440,32 @@ func TestPageLog(t *testing.T) {
 	if lines, more = l.since(4, 9); fmt.Sprint(lines, more) != "[d] 0" {
 		t.Fatal(lines, more)
 	}
+}
+
+// kd-014: the owner's model scrolled with direction and amount, and with
+// #id, as models do; the tool went down 640 px whatever was asked and did
+// not say which way, so "up 330" landed 640 px lower and "up 700" at the
+// bottom said the page did not scroll any further.
+func TestBrowserScrollGoesWhereAsked(t *testing.T) {
+	u := newBrowserUser(t, nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/long", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><title>Long</title><style>html{scroll-behavior:smooth}body{margin:0}h1,h2{margin:0;height:100px}</style>`+
+			`<h1 id="top">Top</h1><div style="height:3900px"></div><h2 id="identity">Identity</h2><div style="height:6000px"></div><p>The end</p>`)
+	})
+	s := pageServer(mux)
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
+	u.do("open", list("url", s.URL+"/long"))
+	u.do("scroll", list("direction", "down", "amount", 450), "Scrolled down 450 px: 450 to 1250 of")
+	u.do("scroll", list("direction", "up", "amount", 330), "Scrolled up 330 px: 120 to 920 of")
+	u.do("scroll", list("text", "#identity"), "Scrolled to #identity: 4000 to 4800 of")
+	u.do("scroll", list("text", "up", "amount", "700"), "Scrolled up 700 px: 3300 to 4100 of")
+	u.do("scroll", nil, "Scrolled down 640 px: 3940 to 4740 of")
+	u.not("scroll", list("text", "#nowhere"), "there is no #nowhere on the page")
+	u.not("scroll", list("direction", "sideways"), "scroll goes up, down, top or bottom")
+	u.do("scroll", list("direction", "top"), "Scrolled up 3940 px: 0 to 800 of")
+	u.do("scroll", list("direction", "up", "amount", 330), "does not scroll any further up: 0 to 800 of")
+	u.do("scroll", list("direction", "bottom"), "Scrolled down")
+	u.do("scroll", nil, "does not scroll any further down")
 }

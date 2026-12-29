@@ -35,7 +35,7 @@ func (BrowserTool) Schema() map[string]any {
 		"action":  map[string]any{"type": "string", "enum": browserActions},
 		"url":     prop("string", "open: http(s) URL or local file."),
 		"ref":     prop("string", "e.g. e12, from read."),
-		"text":    prop("string", "What to type; the key (Enter, Control+a); the option to select; text to wait for; up, down, top or bottom; read: only lines with it."),
+		"text":    prop("string", "What to type; the key (Enter, Control+a); the option to select; text to wait for; read: only lines with it; scroll: up or down (amount: px), top, bottom or #id."),
 		"enter":   prop("boolean", "type: then press Enter."),
 		"width":   prop("integer", "open, viewport: width in pixels."),
 		"height":  prop("integer", "open, viewport: height in pixels."),
@@ -248,7 +248,16 @@ func BrowserWords(args map[string]any, label func(ref string) string) string {
 		if thing != "" {
 			return "scroll to " + thing
 		}
-		return "scroll " + scrollWay(text)
+		to, err := scrollArgs(args)
+		switch {
+		case err != nil:
+			return "scroll"
+		case to.anchor != "":
+			return "scroll to #" + shortLine(to.anchor, 40)
+		case to.px > 0 && (to.way == "up" || to.way == "down"):
+			return fmt.Sprintf("scroll %s %d px", to.way, to.px)
+		}
+		return "scroll " + to.way
 	case "wait":
 		if strings.TrimSpace(text) == "" {
 			return "wait for the page to settle"
@@ -281,12 +290,43 @@ func BrowserWords(args map[string]any, label func(ref string) string) string {
 	}
 }
 
-func scrollWay(text string) string {
-	switch way := strings.ToLower(strings.TrimSpace(text)); way {
-	case "up", "top", "bottom":
-		return way
+// scrollTo is where a scroll goes: a way (up, down, top, bottom) and how
+// far (pixels; 0: most of a screen), or a place on the page (#id).
+type scrollTo struct {
+	way    string
+	px     int
+	anchor string
+}
+
+// scrollArgs reads a scroll's direction and amount (the names models give
+// them) or its text (up, down, top, bottom, #id). Words it does not know
+// are an error: a scroll that went down whatever was asked misled the
+// model (kd-014: "up 330" scrolled down 640 px).
+func scrollArgs(args map[string]any) (scrollTo, error) {
+	text := strings.TrimSpace(str(args, "text"))
+	dir := strings.ToLower(strings.TrimSpace(str(args, "direction")))
+	if strings.HasPrefix(text, "#") && len(text) > 1 && dir == "" {
+		return scrollTo{anchor: text[1:]}, nil
 	}
-	return "down"
+	way := dir
+	if way == "" {
+		way = strings.ToLower(text)
+	}
+	switch way {
+	case "":
+		way = "down"
+	case "up", "down", "top", "bottom":
+	default:
+		return scrollTo{}, fmt.Errorf("scroll goes up, down, top or bottom (direction, with amount in pixels), to a ref, or to #id on the page, not %s", quoted(firstOf(dir, text), 40))
+	}
+	return scrollTo{way: way, px: clamp(num(args, "amount", 0), 0, 1_000_000)}, nil
+}
+
+func firstOf(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // run does one action, once those before it are done.
@@ -693,7 +733,10 @@ func (b *Browser) act(ctx context.Context, env *Env, r *openBrowser, action stri
 	case "select":
 		did, err = r.pick(ctx, ref, text, local, named)
 	case "scroll":
-		did, err = r.scroll(ctx, ref, scrollWay(text))
+		var to scrollTo
+		if to, err = scrollArgs(args); err == nil {
+			did, err = r.scroll(ctx, ref, to)
+		}
 	case "back":
 		did, err = r.goBack(ctx)
 		wait = browserWaiting
@@ -1025,21 +1068,38 @@ func (r *openBrowser) press(ctx context.Context, ref, text string, hold time.Dur
 	return did + ".", nil
 }
 
-func (r *openBrowser) scroll(ctx context.Context, ref, way string) (string, error) {
-	a, err := r.js(ctx, "scroll", way, ref)
+// scroll scrolls the page (or the part of it that scrolls) and says which
+// way it went, how far, and what is in view now.
+func (r *openBrowser) scroll(ctx context.Context, ref string, to scrollTo) (string, error) {
+	a, err := r.js(ctx, "scroll", to.way, ref, to.px, to.anchor)
+	inView := func() string {
+		return fmt.Sprintf("%d to %d of the page's %d pixels are in view.", a.Top, min(a.Top+a.View, a.Height), a.Height)
+	}
 	switch {
 	case err != nil:
 		return "", err
+	case a.Gone && to.anchor != "":
+		return "", fmt.Errorf("there is no #%s on the page: read it for its links, or scroll up or down", shortLine(to.anchor, 40))
 	case a.Gone:
 		return "", goneRef(ref)
 	case ref != "":
 		return "Scrolled to " + a.Label + ".", nil
+	case to.anchor != "":
+		return "Scrolled to #" + shortLine(to.anchor, 40) + ": " + inView(), nil
 	case !a.OK && a.Height <= a.View+1:
 		return "The whole page is in view: there is nothing to scroll.", nil
 	case !a.OK:
-		return "The page does not scroll any further.", nil
+		way := "down"
+		if to.way == "up" || to.way == "top" {
+			way = "up"
+		}
+		return fmt.Sprintf("The page does not scroll any further %s: %s", way, inView()), nil
 	}
-	return fmt.Sprintf("Scrolled: %d to %d of the page's %d pixels are in view.", a.Top, min(a.Top+a.View, a.Height), a.Height), nil
+	moved, way := a.Top-a.From, "down"
+	if moved < 0 {
+		moved, way = -moved, "up"
+	}
+	return fmt.Sprintf("Scrolled %s %d px: %s", way, moved, inView()), nil
 }
 
 // waitFor waits for a text to be on the page.

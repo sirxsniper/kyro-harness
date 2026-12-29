@@ -333,18 +333,25 @@ K.focused = id => {
   if (!el || t === 'body') return at();
   return {...at(), label: kind(el) ? label(el) : '', secret: secret(el), frame: t === 'iframe' || t === 'frame'};
 };
-K.scroll = (to, id) => {
+K.scroll = (to, id, px, anchor) => {
   if (id) { const el = find(id); if (!el) return {...at(), gone: true}; show(el); return {...at(), ok: true, label: label(el)}; }
   const root = document.scrollingElement || document.documentElement;
+  if (anchor) {
+    const el = document.getElementById(anchor) || document.getElementsByName(anchor)[0];
+    if (!el) return {...at(), gone: true};
+    const was = root.scrollTop;
+    el.scrollIntoView({block: 'start', behavior: 'instant'});
+    return {...at(), ok: true, from: Math.round(was), top: Math.round(root.scrollTop), height: Math.round(root.scrollHeight), view: Math.round(window.innerHeight)};
+  }
   let box = root;
   if (root.scrollHeight <= window.innerHeight + 1) {
     for (let n = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2); n; n = n.parentElement) {
       if (n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(styleOf(n).overflowY)) { box = n; break; }
     }
   }
-  const view = box === root ? window.innerHeight : box.clientHeight, was = box.scrollTop;
-  box.scrollTo({top: to === 'top' ? 0 : to === 'bottom' ? box.scrollHeight : was + (to === 'up' ? -1 : 1) * view * .8, behavior: 'instant'});
-  return {...at(), ok: Math.abs(box.scrollTop - was) >= 1, top: Math.round(box.scrollTop), height: Math.round(box.scrollHeight), view: Math.round(view)};
+  const view = box === root ? window.innerHeight : box.clientHeight, was = box.scrollTop, step = px > 0 ? px : view * .8;
+  box.scrollTo({top: to === 'top' ? 0 : to === 'bottom' ? box.scrollHeight : was + (to === 'up' ? -1 : 1) * step, behavior: 'instant'});
+  return {...at(), ok: Math.abs(box.scrollTop - was) >= 1, from: Math.round(was), top: Math.round(box.scrollTop), height: Math.round(box.scrollHeight), view: Math.round(view)};
 };
 // view is the page's height and what covers what is in view: a layer
 // fixed over the page (an open menu, a dialog, a banner), or held in a
