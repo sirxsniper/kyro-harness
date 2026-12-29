@@ -912,6 +912,8 @@
     background: var(--p-s2);
     overflow: hidden;
     max-width: 920px;
+    /* its full height: the detail column scrolls, never a list cut off at its foot */
+    flex-shrink: 0;
   }
   .timeline li {
     display: grid;
