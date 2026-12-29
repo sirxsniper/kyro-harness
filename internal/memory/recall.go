@@ -180,6 +180,13 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 	if ix == nil {
 		return nil // an empty memory never reads the ssh config
 	}
+	return ix.recall(text, project, seen)
+}
+
+// recall is Recall's own work once its index is known to be as memory is
+// (recallIndex: three folders' stats when nothing changed), on text as
+// recallText gave it. Call with s.mu held.
+func (ix *recallIndex) recall(text, project string, seen map[string]bool) []Hit {
 	keys, subjects := ix.scan(text)
 	if len(keys) == 0 && len(subjects[0])+len(subjects[1]) == 0 {
 		return nil

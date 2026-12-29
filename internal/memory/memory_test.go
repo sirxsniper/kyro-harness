@@ -980,7 +980,8 @@ func BenchmarkRecall(b *testing.B) {
 }
 
 // recallMessage is a message TestRecallUnder5ms and BenchmarkRecall time,
-// and the share of a calibration a recall of it may take.
+// and the share of the walk the index replaced (refRecall) a recall's own
+// work on it may take.
 type recallMessage struct {
 	what, msg string
 	share     float64
@@ -995,9 +996,9 @@ func recallMessages() []recallMessage {
 		fmt.Fprintf(&log, "10.%d.%d.%d - - [28/Dec/2026:10:00:%02d] \"GET /api/items/%d HTTP/1.1\" 200 512\n", i%250, (i/250)%250, i%200, i%60, i)
 	}
 	return []recallMessage{
-		{"a message", "can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move", 0.25},
-		{"a message naming nothing", "please tidy the README intro and fix the typo in the second paragraph", 0.25},
-		{"a 200 KB pasted log", "why does this fail?\n" + log.String(), 0.5},
+		{"a message", "can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move", 0.025},
+		{"a message naming nothing", "please tidy the README intro and fix the typo in the second paragraph", 0.003},
+		{"a 200 KB pasted log", "why does this fail?\n" + log.String(), 0.03},
 	}
 }
 
@@ -1033,22 +1034,35 @@ func benchStore(tb testing.TB) *Store {
 }
 
 // Recall runs on every message. With 2,000 notes, 200 machines and 60 ssh
-// hosts, its index made, it takes 0.03 to 0.12 ms of CPU a message on the
-// PC these numbers were set on (a Ryzen 9 9950X3D), where a calibration (a
-// fixed piece of work of the kind a recall does: calibWork) takes 0.8 to
-// 1.4 ms: 0.03 to 0.09 of a calibration (with a 32-thread load on every
-// CPU, 0.03 to 0.09 of 1.5 to 1.6 ms). The budget is a share of a
-// calibration, so it holds on a slower CPU (CI) as it does here: a quarter
-// for a message, half for the pasted log, about five times what each
-// takes, so a recall ten times slower fails it (0.38 to 0.79), and so does
-// one that makes its whole index again for each message (1.8 to 2.0);
-// TestRecallIndexMadeOnce counts the index's makings without a clock. Off
-// CI a recall stays under 5 ms too. Both are measured in the CPU time this
-// process used (cpuTime), so another program busy on the computer does
-// not count against them (the RC round's whole run, by the clock against
-// a fixed 20 ms, failed the test while another job held the CPU at 96%),
-// each the best of three rounds, a round of each in turn so both meet the
-// same computer.
+// hosts, its index made, a recall is two parts: the check that its index
+// is as memory is (recallIndex: with nothing changed, three folders'
+// stats, 33 to 40 µs of CPU on Windows here and most of a recall), and its
+// own work on the message (the scan, the lookups, the hits: 0.5 to 50 µs).
+// Each is held to what it scales with, so neither hides the other and a
+// busy computer moves both sides alike. The check: at most three times the
+// same three stats made by hand, and a hundredth of a calibration
+// (calibWork); it takes 0.9 to 1.1 of them here, 0.8 to 2.0 while every
+// CPU strides through memory, and the whole index made again for each
+// message, 50 (the count of its makings fails too; TestRecallIndexMadeOnce
+// counts them without a clock). The recall's own work: at most the share
+// each message has of the recall the index replaced (refRecall, which
+// walks every note and machine: 1.1 to 8 ms here), about five times what
+// it takes (a message 0.005, one naming nothing 0.0005, the pasted log
+// 0.006; 0.010, 0.0003 and 0.007 at most with every CPU striding through
+// memory), so its own work ten times slower fails it (0.043, 0.0057 and
+// 0.06 to 0.067). Both were timed as one against calibWork before: the
+// stats hid a recall's own work ten times slower (a message 0.042 -> 0.108
+// of a calibration, under its quarter), and with every CPU striding
+// through memory the stats took 0.37 to 0.68 ms and a recall's own work 60
+// to 107 µs where calibWork, whose few maps stay in the CPU's caches, took
+// only 3 to 4 ms, so a recall came to 0.25 to 0.29 of it at times and
+// failed, where the walk it replaced reads memory as the index does. Off
+// CI a whole recall stays under 5 ms too. Everything is measured in the
+// CPU time this process used (cpuTime), so another program busy on the
+// computer does not count against it (the RC round's whole run, by the
+// clock against a fixed 20 ms, failed while another job held the CPU at
+// 96%), each the best of three rounds, a round of each side in turn so
+// both meet the same computer.
 func TestRecallUnder5ms(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing")
@@ -1057,20 +1071,57 @@ func TestRecallUnder5ms(t *testing.T) {
 	made := recallMadeOf(s)
 	// One P while timing: with one for every CPU (32 here), the
 	// collector's idle workers count in the process's CPU time, more for
-	// the calibration (it allocates more) than for a recall: here 1.2 to
-	// 1.8 ms of CPU against 0.8 to 1.2 by the clock, so a recall ten times
-	// slower would come to 0.22 to 0.34 of it. With one, a round's CPU time
-	// is its time by the clock on a computer with nothing else to do.
+	// work that allocates more: here calibWork took 1.2 to 1.8 ms of CPU
+	// against 0.8 to 1.2 by the clock. With one, a round's CPU time is its
+	// time by the clock on a computer with nothing else to do.
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	for _, c := range recallMessages() {
-		per, calib, how := timeAgainstCalibration(func() { s.Recall(c.msg, proj, map[string]bool{}) })
-		share := float64(per) / float64(calib)
-		t.Logf("recall with 2,000 notes, 200 machines and 60 ssh hosts, %s: %v %s a call, %.3f of a calibration (%v; at most %.2f)", c.what, per, how, share, calib, c.share)
-		if share > c.share {
-			t.Errorf("recall of %s takes %v %s, %.3f of a calibration of %v: over %.2f", c.what, per, how, share, calib, c.share)
+	// The check: recallIndex with nothing changed, against the stats of
+	// the folders it looks at.
+	var dirs []string
+	for _, d := range []string{userDir, proj, hostsDir} {
+		dirs = append(dirs, filepath.Join(s.root, d))
+	}
+	stats := func() {
+		for _, d := range dirs {
+			os.Stat(d)
 		}
-		if os.Getenv("CI") == "" && per > 5*time.Millisecond {
-			t.Errorf("recall of %s takes %v %s, over 5 ms", c.what, per, how)
+	}
+	var ix *recallIndex
+	check := func() {
+		s.mu.Lock()
+		ix = s.recallIndex(proj)
+		s.mu.Unlock()
+	}
+	work := calibWork()
+	calib := time.Hour
+	for range 3 {
+		d, _ := timeRound(work)
+		calib = min(calib, d)
+	}
+	per, three, how := timeAgainst(check, stats)
+	t.Logf("the recall's check that its index is as memory is: %v %s a call, %.2f of the three folders' stats (%v; at most 3 and %v)", per, how, float64(per)/float64(three), three, calib/100)
+	if per > 3*three+calib/100 {
+		t.Errorf("the recall's check takes %v %s, %.2f of the three stats it makes (%v): over 3 and a hundredth of a calibration (%v)", per, how, float64(per)/float64(three), three, calib)
+	}
+	if ix == nil {
+		t.Fatal("no index")
+	}
+	for _, c := range recallMessages() {
+		text := recallText(c.msg)
+		own := func() {
+			s.mu.Lock()
+			ix.recall(text, proj, map[string]bool{})
+			s.mu.Unlock()
+		}
+		per, ref, how := timeAgainst(own, func() { s.refRecall(c.msg, proj, map[string]bool{}) })
+		share := float64(per) / float64(ref)
+		t.Logf("recall with 2,000 notes, 200 machines and 60 ssh hosts, %s: its own work %v %s a call, %.4f of the walk it replaced (%v; at most %.3f)", c.what, per, how, share, ref, c.share)
+		if share > c.share {
+			t.Errorf("recall of %s: its own work takes %v %s, %.4f of the walk it replaced (%v): over %.3f", c.what, per, how, share, ref, c.share)
+		}
+		whole, how := timeRound(func() { s.Recall(c.msg, proj, map[string]bool{}) })
+		if os.Getenv("CI") == "" && whole > 5*time.Millisecond {
+			t.Errorf("recall of %s takes %v %s, over 5 ms", c.what, whole, how)
 		}
 	}
 	if now := recallMadeOf(s); now != made {
@@ -1085,19 +1136,18 @@ func recallMadeOf(s *Store) recallMade {
 	return s.recall.made
 }
 
-// timeAgainstCalibration is how long f takes a call and how long
-// calibWork takes, each the best of three rounds (timeRound), a round of
-// each in turn; how is "CPU" or "by the clock".
-func timeAgainstCalibration(f func()) (per, calib time.Duration, how string) {
-	per, calib = time.Hour, time.Hour
-	work := calibWork()
+// timeAgainst is how long f and ref take a call, each the best of three
+// rounds (timeRound), a round of each in turn; how is "CPU" or "by the
+// clock".
+func timeAgainst(f, ref func()) (per, refPer time.Duration, how string) {
+	per, refPer = time.Hour, time.Hour
 	for round := 0; round < 3; round++ {
-		var c, p time.Duration
-		c, how = timeRound(work)
+		var r, p time.Duration
+		r, how = timeRound(ref)
 		p, _ = timeRound(f)
-		calib, per = min(calib, c), min(per, p)
+		refPer, per = min(refPer, r), min(per, p)
 	}
-	return per, calib, how
+	return per, refPer, how
 }
 
 // roundCPU is the least CPU time a timed round takes: Windows counts a
@@ -1110,18 +1160,27 @@ const roundCPU = 200 * time.Millisecond
 // another program's load does not count against it), over a round of at
 // least roundCPU; where that is not known, the time by the clock, over a
 // round of at least 50 ms (Windows' clock may move in steps of half a
-// millisecond). Reading the CPU time after each call costs 0.2 µs.
+// millisecond). The time is read after a batch of calls that takes about
+// a millisecond, not after each (reading the CPU time costs 0.2 µs, a
+// quarter of a recall of a message naming nothing).
 func timeRound(f func()) (time.Duration, string) {
 	c0, cpu := cpuTime()
 	start := time.Now()
-	for n := 1; ; n++ {
-		f()
+	for n, batch := 0, 1; ; {
+		b0 := time.Now()
+		for range batch {
+			f()
+		}
+		n += batch
 		if cpu {
 			if c1, _ := cpuTime(); c1-c0 >= roundCPU {
 				return (c1 - c0) / time.Duration(n), "CPU"
 			}
 		} else if took := time.Since(start); took >= 50*time.Millisecond {
 			return took / time.Duration(n), "by the clock"
+		}
+		if time.Since(b0) < time.Millisecond {
+			batch *= 2
 		}
 	}
 }
