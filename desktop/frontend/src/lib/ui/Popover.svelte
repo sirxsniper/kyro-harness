@@ -92,7 +92,7 @@
 <div
   bind:this={el}
   popover="auto"
-  class={["kd-popover", "kd-pop-box", cls]}
+  class={["kd-popover", "kd-pop-box", "kd-thin-scroll", cls]}
   {role}
   aria-label={label}
   inert={!open && closing}

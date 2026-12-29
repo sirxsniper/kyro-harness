@@ -69,7 +69,7 @@
     </div>
   </div>
 
-  <div class="body kdp-scroll" id="kdp-tabpanel" role="tabpanel" aria-labelledby={"kdp-tab-" + tab} tabindex="-1">
+  <div class="body kdp-scroll kd-thin-scroll" id="kdp-tabpanel" role="tabpanel" aria-labelledby={"kdp-tab-" + tab} tabindex="-1">
     {#if !session}
       <p class="empty">Open a session to see its work here.</p>
     {:else}
@@ -160,9 +160,10 @@
   .body {
     flex: 1;
     min-height: 0;
-    /* 8 px on the right plus the 8 px kept for the scrollbar: the content
-       ends 16 px from the edge, as it starts 16 px from the left, and does
-       not shift when the bar comes */
+    /* 8 px on the right plus the 8 px kept for the (thin) scrollbar: the
+       content ends 16 px from the edge, as it starts 16 px from the left,
+       and does not shift when the bar comes; rows reach 8 px into the
+       padding on either side */
     padding: 8px 8px 16px 16px;
     display: flex;
     flex-direction: column;

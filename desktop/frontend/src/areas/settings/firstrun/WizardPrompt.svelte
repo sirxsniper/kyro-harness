@@ -372,7 +372,7 @@
     flex-direction: column;
     gap: 8px;
   }
-  /* More rows below (the overlay scrollbar shows only on hover): the list's
+  /* More rows below (beside the scrollbar's thumb): the list's
      foot fades into the page until it is scrolled to its end. Driven by the
      scroll itself, so nothing runs while it rests; a list that fits has no
      scroll timeline and no fade. */

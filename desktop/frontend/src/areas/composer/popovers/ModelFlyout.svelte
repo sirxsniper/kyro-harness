@@ -124,7 +124,7 @@
       <input bind:this={search} bind:value={q} placeholder="Search models" spellcheck="false" />
     </label>
   </div>
-  <div class="list">
+  <div class="list kd-thin-scroll">
     {#if role === "submodel"}
       <button type="button" class={["row one", { cur: current === "same" }]} onclick={() => pick({ value: "same", label: "Same as main" })}>
         <span class="slot" aria-hidden="true"></span><span class="name">Same as main</span>{#if current === "same"}<span class="tag">Current</span>{/if}

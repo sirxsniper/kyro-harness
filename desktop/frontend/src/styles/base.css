@@ -81,23 +81,28 @@ p {
   margin: 0;
 }
 
-/* Thin overlay scrollbars: 8 px track, the thumb shown on hover, no step
-   buttons. WebView2 and WebKit draw them from ::-webkit-scrollbar; the
-   standard scrollbar-width and -color would turn those rules off (Chromium
-   then draws its own thin bar, with ▲ ▼ buttons), so they are only for an
-   engine without them. */
+/* Scrollbars (design spec 2c): every scroller's thumb is drawn at rest, so
+   a long chat, Settings or a list always shows where it is and how much
+   there is, and brightens under the pointer and while dragged. A 6 px bar
+   in a 12 px track (the whole track's width takes the pointer), never
+   shorter than 40 px, no step buttons; sideways bars, and the crowded
+   scrollers marked kd-thin-scroll (the message box, menus, popovers), are
+   8 px. The thumb is never shown through the scroller's own :hover or
+   :focus-within: WebView2 does not paint a scrollbar again when those
+   change, so such a thumb came and went with whatever repainted it last.
+   WebView2 and WebKit draw them from ::-webkit-scrollbar; the standard
+   scrollbar-width and -color would turn those rules off (Chromium then
+   draws its own bar, with step buttons), so they are only for an engine
+   without them. */
 @supports not selector(::-webkit-scrollbar) {
   * {
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
-  }
-  *:hover {
-    scrollbar-color: var(--line) transparent;
+    scrollbar-width: auto;
+    scrollbar-color: var(--sb-thumb) transparent;
   }
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
+  width: 12px;
   height: 8px;
   background: transparent;
 }
@@ -113,22 +118,53 @@ p {
   height: 0;
 }
 
-/* the 8 px track holds a 6 px rounded bar (spec 2c); background-color, not
-   the shorthand, so the clip to the padding box stays */
+/* background-color, not the shorthand, so the clip to the padding box (the
+   transparent border is the room around the bar) stays */
 ::-webkit-scrollbar-thumb {
-  background-color: transparent;
-  border-radius: 4px;
-  border: 1px solid transparent;
+  background-color: var(--sb-thumb);
+  border: 3px solid transparent;
+  border-radius: 6px;
   background-clip: padding-box;
+  min-height: 40px;
+  min-width: 40px;
 }
 
-:hover::-webkit-scrollbar-thumb,
-:focus-within::-webkit-scrollbar-thumb {
-  background-color: var(--line);
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--sb-thumb-hot);
+  border-width: 2px;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--text-3);
+textarea::-webkit-scrollbar,
+.kd-thin-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-thumb:horizontal,
+textarea::-webkit-scrollbar-thumb,
+.kd-thin-scroll::-webkit-scrollbar-thumb {
+  border-width: 1px;
+}
+
+textarea::-webkit-scrollbar-thumb:vertical,
+.kd-thin-scroll::-webkit-scrollbar-thumb:vertical {
+  min-height: 28px;
+}
+
+::-webkit-scrollbar-thumb:horizontal:hover,
+::-webkit-scrollbar-thumb:horizontal:active,
+textarea::-webkit-scrollbar-thumb:hover,
+textarea::-webkit-scrollbar-thumb:active,
+.kd-thin-scroll::-webkit-scrollbar-thumb:hover,
+.kd-thin-scroll::-webkit-scrollbar-thumb:active {
+  border-width: 0;
+}
+
+@media (forced-colors: active) {
+  ::-webkit-scrollbar-thumb,
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: CanvasText;
+  }
 }
 
 kbd,

@@ -1294,7 +1294,7 @@
     popover="auto"
     role="dialog"
     aria-label="Attach"
-    class="pop attach kd-popover"
+    class="pop attach kd-popover kd-thin-scroll"
     style="position-anchor: --kdc-card-{uid}; bottom: anchor(--kdc-{uid} top)"
     inert={closing === "attach" && open !== "attach"}
     aria-hidden={closing === "attach" && open !== "attach" ? "true" : undefined}

@@ -48,7 +48,7 @@
 </script>
 
 <div class="menu kd-pop" aria-label="Commands">
-  <div class="rows" role="listbox" {id} aria-label="Commands" bind:this={list} style:--kdc-name-w="{nameCh}ch">
+  <div class="rows kd-thin-scroll" role="listbox" {id} aria-label="Commands" bind:this={list} style:--kdc-name-w="{nameCh}ch">
     {#each rows as r (r.m.cmd.name)}
       {#if r.head}<div class="head" role="presentation">{r.head}</div>{/if}
       {const off = $derived(working && r.m.cmd.waits)}

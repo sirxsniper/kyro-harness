@@ -89,14 +89,10 @@
   background: var(--p-sel);
 }
 
-/* Thin overlay scrollbars (design spec 2c): base.css draws them for every
-   scroller (::-webkit-scrollbar, no step buttons); the thumb also shows
-   while the keys are inside. */
+/* The scrollbar (design spec 2c) is base.css's, drawn for every scroller
+   with its thumb always shown. */
 .kdp .kdp-scroll {
   overflow: auto;
-}
-.kdp .kdp-scroll:focus-within::-webkit-scrollbar-thumb {
-  background-color: var(--p-line);
 }
 
 .kdp .kdp-sr {

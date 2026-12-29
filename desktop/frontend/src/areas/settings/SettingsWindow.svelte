@@ -535,7 +535,7 @@
     min-width: 0;
     overflow: auto;
     padding: 32px clamp(16px, 4vw, 40px) 48px;
-    /* the scrollbar: the thin overlay one of styles/base.css */
+    /* the scrollbar: styles/base.css's, its thumb always drawn */
   }
   .page {
     max-width: 760px;

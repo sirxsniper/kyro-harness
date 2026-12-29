@@ -120,6 +120,13 @@
   --accent-2: var(--accent);
   --radius: var(--r-btn);
 
+  /* scrollbars (base.css): the thumb is drawn at rest, from the palette's
+     third text colour, at 3:1 or more on the page in every palette; the
+     light themes take more of it */
+  --sb-mix: 60%;
+  --sb-thumb: color-mix(in srgb, var(--text-3) var(--sb-mix), transparent);
+  --sb-thumb-hot: var(--text-3);
+
   color-scheme: dark;
 }
 
@@ -201,6 +208,7 @@
     --shadow-composer: 0 8px 24px rgba(11, 21, 48, 0.08);
     --shadow-toast: 0 12px 32px rgba(11, 21, 48, 0.14);
     --shadow-seg: 0 1px 2px rgba(11, 21, 48, 0.12);
+    --sb-mix: 72%;
     color-scheme: light;
   }
 }
@@ -280,6 +288,7 @@
   --shadow-composer: 0 8px 24px rgba(11, 21, 48, 0.08);
   --shadow-toast: 0 12px 32px rgba(11, 21, 48, 0.14);
   --shadow-seg: 0 1px 2px rgba(11, 21, 48, 0.12);
+  --sb-mix: 72%;
   color-scheme: light;
 }
 
