@@ -38,6 +38,15 @@ type Plan struct {
 type copyItem struct {
 	from, to string
 	mode     fs.FileMode
+	scrub    bool // an original kept for updates: written with its keys taken out
+}
+
+// put writes one copy into dir.
+func (c copyItem) put(dir string) error {
+	if c.scrub {
+		return scrubCopy(c.from, filepath.Join(dir, c.to))
+	}
+	return CopyFile(c.from, filepath.Join(dir, c.to), c.mode)
 }
 
 // bundle is one plugin folder an import writes.
@@ -1205,7 +1214,11 @@ func (e *Engine) build(b *bundle) error {
 		if err != nil {
 			return err
 		}
-		if len(tools.SecretSpans(string(data))) > 0 {
+		progs, err := programsJSON(b, false)
+		if err != nil {
+			return err
+		}
+		if len(tools.SecretSpans(string(data)+string(progs))) > 0 {
 			return fmt.Errorf("the plugin.json of %s holds something that looks like a key or a password outside its MCP servers' env and headers, so Kyro does not install it. Take the key out of it (a server can read it from an environment variable), then add it again", b.name)
 		}
 		switch secretCheck(manifest, ext.PluginManifest, fi.Size()) {
@@ -1382,7 +1395,7 @@ func (b *bundle) addFile(from, to string) {
 func (b *bundle) original(rel string) {
 	p := filepath.Join(b.root, filepath.FromSlash(rel))
 	if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-		b.originals = append(b.originals, copyItem{from: p, to: filepath.Join(ImportDir, "original", filepath.FromSlash(rel)), mode: fi.Mode().Perm()})
+		b.originals = append(b.originals, copyItem{from: p, to: filepath.Join(ImportDir, "original", filepath.FromSlash(rel)), mode: fi.Mode().Perm(), scrub: true})
 	}
 }
 
@@ -1535,7 +1548,7 @@ func (e *Engine) write(b *bundle, programsOn bool) error {
 		return err
 	}
 	for _, c := range append(append([]copyItem(nil), b.copies...), b.originals...) {
-		if err := CopyFile(c.from, filepath.Join(tmp, c.to), c.mode); err != nil {
+		if err := c.put(tmp); err != nil {
 			return err
 		}
 	}
@@ -1604,19 +1617,34 @@ func writeText(p, text string) error {
 	return os.WriteFile(p, []byte(text), 0o644)
 }
 
-// writeManifest writes the bundle's plugin.json: name, version,
-// description, its MCP servers (off unless its programs are on) and hooks.
+// writeManifest writes the bundle's plugin.json (name, version,
+// description) and, beside it, its hooks and MCP servers (off unless its
+// programs are on) in ext.ProgramsFile: never in plugin.json, which Kyro
+// Code 0.1.80 and Kyro Desktop 0.1.2 read and whose hooks they run with no
+// yes. A Kyro plugin added the old way keeps them in its plugin.json.
 func writeManifest(dir string, b *bundle, programsOn bool) error {
 	data, err := manifestJSON(b, programsOn)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, ext.PluginManifest), data, 0o644)
+	if err := os.WriteFile(filepath.Join(dir, ext.PluginManifest), data, 0o644); err != nil {
+		return err
+	}
+	if b.native || !b.programs() {
+		return nil
+	}
+	progs, err := programsJSON(b, programsOn)
+	if err != nil {
+		return err
+	}
+	return writeText(filepath.Join(dir, filepath.FromSlash(ext.ProgramsFile)), string(progs))
 }
 
-// manifestJSON is the plugin.json a bundle gets: its own name (the bundle
-// folder's), version, description, MCP servers and hooks.
-func manifestJSON(b *bundle, programsOn bool) ([]byte, error) {
+// bundleServers are a bundle's MCP servers, on when its programs are.
+func bundleServers(b *bundle, programsOn bool) map[string]config.MCPServer {
+	if len(b.servers) == 0 {
+		return nil
+	}
 	servers := map[string]config.MCPServer{}
 	for k, s := range b.servers {
 		if programsOn {
@@ -1624,11 +1652,27 @@ func manifestJSON(b *bundle, programsOn bool) ([]byte, error) {
 		}
 		servers[k] = s
 	}
-	m := ext.Manifest{Name: b.name, Version: b.version, Description: cutLine(b.desc, 500), Hooks: b.hooks}
-	if len(servers) > 0 {
-		m.MCPServers = servers
+	return servers
+}
+
+// manifestJSON is the plugin.json a bundle gets: its own name (the bundle
+// folder's), version, description; a Kyro plugin added the old way (native)
+// also its MCP servers and hooks.
+func manifestJSON(b *bundle, programsOn bool) ([]byte, error) {
+	m := ext.Manifest{Name: b.name, Version: b.version, Description: cutLine(b.desc, 500)}
+	if b.native {
+		m.Hooks, m.MCPServers = b.hooks, bundleServers(b, programsOn)
 	}
 	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
+// programsJSON is an import's ext.ProgramsFile: its hooks and MCP servers.
+func programsJSON(b *bundle, programsOn bool) ([]byte, error) {
+	data, err := json.MarshalIndent(ext.Programs{Hooks: b.hooks, MCPServers: bundleServers(b, programsOn)}, "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -1720,10 +1764,16 @@ func (bd *bundle) describe(p *Plan) string {
 		fmt.Fprintf(&b, "  Agent %s: %s\n", c.name, cutLine(c.desc, 140))
 	}
 	for _, l := range serverLines(bd.servers) {
-		fmt.Fprintf(&b, "  MCP server %s\n", l)
+		fmt.Fprintf(&b, "  MCP server %s\n", tools.Hide(l))
 	}
+	keyInHook := false
 	for _, l := range bd.hookLines {
-		fmt.Fprintf(&b, "  Hook %s\n", l)
+		h := tools.Hide(l)
+		keyInHook = keyInHook || h != l
+		fmt.Fprintf(&b, "  Hook %s\n", h)
+	}
+	if keyInHook {
+		b.WriteString("    A hook's command holds what looks like a key or a password (shown as [hidden]). It is kept as written, as the hook needs it to run; a key is better read from an environment variable.\n")
 	}
 	if bd.programs() && !bd.native {
 		b.WriteString("    (off until you turn them on: kyro skill programs on " + bd.name + ")\n")

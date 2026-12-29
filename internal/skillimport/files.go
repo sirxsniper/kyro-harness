@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -152,7 +153,8 @@ func skipInHash(rel string) bool {
 }
 
 // TreeHashes maps each regular file of a plugin folder (.git, the record and
-// .kyro-import left out) to a hash of its content and whether it may be run.
+// .kyro-import left out, but for an import's hooks and MCP servers there,
+// ext.ProgramsFile) to a hash of its content and whether it may be run.
 func TreeHashes(dir string) map[string]string {
 	out := map[string]string{}
 	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -160,10 +162,14 @@ func TreeHashes(dir string) map[string]string {
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, path)
+		programs := filepath.ToSlash(rel) == ext.ProgramsFile
+		if d.IsDir() && filepath.ToSlash(rel) == ImportDir {
+			return nil // only its programs file is looked at
+		}
 		if (d.Name() == ".git" || skipInHash(rel)) && d.IsDir() {
 			return filepath.SkipDir
 		}
-		if d.IsDir() || skipInHash(rel) || !d.Type().IsRegular() {
+		if d.IsDir() || skipInHash(rel) && !programs || !d.Type().IsRegular() {
 			return nil
 		}
 		h, err := fileHash(path)

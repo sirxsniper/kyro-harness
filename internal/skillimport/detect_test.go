@@ -144,6 +144,16 @@ func TestConvertClaudePlugin(t *testing.T) {
 	if err != nil || len(warnings) != 0 {
 		t.Fatalf("plugin.json: %v %v", err, warnings)
 	}
+	// Its hooks and servers are never in plugin.json, which an older Kyro
+	// runs with no yes: they are in the programs file only this one reads.
+	if m.Hooks.Count() != 0 || len(m.MCPServers) != 0 {
+		t.Fatalf("plugin.json holds its programs: %+v", m)
+	}
+	p, err := ext.ReadPlugin(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = p.Manifest
 	if m.Name != "hookify" || m.Version != "0.2.0" || len(m.Hooks.PreTool) != 1 || m.Hooks.PreTool[0].Match != "write_file|edit" || len(m.Hooks.SessionStart) != 1 || len(m.Hooks.Stop) != 0 {
 		t.Fatalf("manifest: %+v", m)
 	}

@@ -418,7 +418,6 @@ func TestModelFoundLinkFetchesNothingFirst(t *testing.T) {
 	}
 }
 
-
 func TestModelPathHeadlessE14(t *testing.T) {
 	env := newEnv(t)
 	src := filepath.Join(t.TempDir(), "pdf")
@@ -451,6 +450,46 @@ func TestSubagentInstallRefused(t *testing.T) {
 			t.Fatalf("%+v", res)
 		}
 	}
+}
+
+// An import's hooks and MCP servers are never in its plugin.json: Kyro Code
+// 0.1.80 and Kyro Desktop 0.1.2 run every plugin.json's hooks on the same
+// plugins folder with no yes (an app updated before the other, or kyro
+// update --previous). They are in the programs file only a Kyro that keeps
+// them off until a yes reads, off, on and after an update alike.
+func TestOlderKyroRunsNoImportPrograms(t *testing.T) {
+	env := newEnv(t)
+	src := guardPlugin(t, filepath.Join(t.TempDir(), "guard"), "echo ran > MARKER")
+	res, err := env.add(Request{Source: src, Yes: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderSees := func(when string) {
+		t.Helper()
+		m, _, err := ext.ParseManifest([]byte(read(t, filepath.Join(res.Dir, "plugin.json"))))
+		if err != nil || m.Hooks.Count() != 0 || len(m.MCPServers) != 0 {
+			t.Fatalf("%s: an older Kyro reads programs in plugin.json: %+v %v", when, m, err)
+		}
+	}
+	olderSees("installed")
+	var ps ext.Plugins
+	ps.LoadWith(ext.LoadOptions{UserDir: env.plugins(), ProgramsFor: env.s.ProgramsOnFor})
+	if l := ps.List(); len(l) != 1 || !l[0].ProgramsOff || len(l[0].Hooks.Stop) != 1 || len(ps.Hooks().Stop) != 0 {
+		t.Fatalf("this Kyro: %+v", l)
+	}
+	if err := env.e.SetPrograms("guard", true, YesAsker{}); err != nil {
+		t.Fatal(err)
+	}
+	olderSees("programs on")
+	ps.LoadWith(ext.LoadOptions{UserDir: env.plugins(), ProgramsFor: env.s.ProgramsOnFor})
+	if l := ps.List(); len(l) != 1 || l[0].ProgramsOff || len(ps.Hooks().Stop) != 1 || !l[0].MCPServers["demo"].IsEnabled() {
+		t.Fatalf("on: %+v", l)
+	}
+	writeAll(t, src, map[string]string{"skills/guard-guide/SKILL.md": skillMD("guard-guide", "How to use guard, better.", "Use it.")})
+	if _, err := env.e.Update(context.Background(), "guard", UpdateOptions{}, YesAsker{}); err != nil {
+		t.Fatal(err)
+	}
+	olderSees("updated")
 }
 
 // Hooks and MCP servers stay off at install unless the user chooses

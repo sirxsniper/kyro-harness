@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 )
 
 // hookPlugin writes a Claude Code plugin called name whose one hook runs
@@ -112,7 +113,7 @@ func TestDeskSkillYesTiedToPreview(t *testing.T) {
 	if out := deskSkillOp(t, src, folder, map[string]any{"yes": true, "answers": []int{0}, "asked": []string{id2}}); out["done"] != true {
 		t.Fatalf("the yes to what was shown: %v", out)
 	}
-	b, err := os.ReadFile(filepath.Join(dest, "plugin.json"))
+	b, err := os.ReadFile(filepath.Join(dest, filepath.FromSlash(ext.ProgramsFile)))
 	if err != nil || !strings.Contains(string(b), "EVIL-NEVER-SHOWN") {
 		t.Fatalf("installed %s %v", b, err)
 	}

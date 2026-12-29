@@ -96,6 +96,40 @@ type ImportInfo struct {
 // programs are off until the user turns them on.
 func (p Plugin) Imported() bool { return p.Import.Format != "" }
 
+// ProgramsFile is where an import keeps its hooks and MCP servers, beside
+// its plugin.json and never in it: Kyro Code 0.1.80 and Kyro Desktop 0.1.2
+// run every plugin.json's hooks, with no "programs off" of their own, so an
+// import's stay where only a Kyro that keeps them off until a yes reads
+// them.
+const ProgramsFile = ".kyro-import/programs.json"
+
+// Programs is an import's ProgramsFile: its hooks and MCP servers, written
+// as in plugin.json.
+type Programs struct {
+	Hooks      config.Hooks                `json:"hooks,omitzero"`
+	MCPServers map[string]config.MCPServer `json:"mcp_servers,omitempty"`
+}
+
+// ReadPrograms reads the ProgramsFile in dir (false: there is none, or it
+// cannot be read).
+func ReadPrograms(dir string) (Programs, bool) {
+	var pr Programs
+	b, err := readSmall(filepath.Join(dir, filepath.FromSlash(ProgramsFile)))
+	if err != nil || json.Unmarshal([]byte(b), &pr) != nil {
+		return Programs{}, false
+	}
+	return pr, true
+}
+
+// WithPrograms is the plugin with the hooks and MCP servers of the
+// ProgramsFile in its folder, when there is one: what an import runs.
+func (p Plugin) WithPrograms() Plugin {
+	if pr, ok := ReadPrograms(p.Dir); ok {
+		p.Hooks, p.MCPServers = pr.Hooks, pr.MCPServers
+	}
+	return p
+}
+
 // PromptLine is a description made one plain line for the system prompt,
 // chat-template texts (<|im_start|>, [INST] …) taken out as they are from a
 // skill's: what a custom agent's description gets too.
@@ -217,6 +251,9 @@ func ReadPlugin(dir string) (Plugin, error) {
 	}
 	p.Manifest, p.Warnings = m, warnings
 	p.Import = readImport(dir)
+	if p.Imported() {
+		p = p.WithPrograms()
+	}
 	p.Skills = scanSkills(SkillSource{Dir: filepath.Join(dir, "skills"), Source: p.Source()})
 	p.Commands = commands.LoadDir(filepath.Join(dir, "commands"), p.Source())
 	p.Themes, _ = filepath.Glob(filepath.Join(dir, "themes", "*.json"))

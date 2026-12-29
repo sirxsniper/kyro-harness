@@ -16,6 +16,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // Installed is one bundle an import put in a plugins folder.
@@ -319,6 +320,7 @@ func (e *Engine) candidate(ctx context.Context, in Installed, ref string) (*pend
 	edits := localEdits(in.Dir, rec)
 	old, _ := ext.ReadPlugin(in.Dir)
 	nm, _ := ext.ReadPlugin(tmp)
+	nm = nm.WithPrograms() // the candidate has no record yet
 	hookDiff := diffLines(HookLines(old.Hooks), HookLines(nm.Hooks))
 	serverDiff := diffLines(serverLines(old.MCPServers), serverLines(nm.MCPServers))
 	runs, runLines := runsChanged(old.Manifest, nm.Manifest, changes)
@@ -487,7 +489,7 @@ func (p *pending) describe() string {
 		fmt.Fprintf(&b, "    %-8s %s\n", ch.Kind, ch.Path)
 	}
 	for _, l := range p.hooks {
-		fmt.Fprintf(&b, "    %s\n", l)
+		fmt.Fprintf(&b, "    %s\n", tools.Hide(l))
 	}
 	if p.programs && p.wasOn {
 		b.WriteString("    What runs changed: its hooks and MCP servers are off again until you turn them on.\n")
@@ -570,6 +572,7 @@ func serversOnIn(dir string) bool {
 // that changes it needs a new yes, in each app.
 func RunsHash(dir string) string {
 	p, err := ext.ReadPlugin(dir)
+	p = p.WithPrograms() // also before its record is written
 	if err != nil || !p.RunsPrograms() {
 		return ""
 	}
@@ -600,7 +603,7 @@ func RunsHash(dir string) string {
 func (e *Engine) writeInto(b *bundle, dir string, _ bool) error {
 	os.RemoveAll(dir)
 	for _, c := range append(append([]copyItem(nil), b.copies...), b.originals...) {
-		if err := CopyFile(c.from, filepath.Join(dir, c.to), c.mode); err != nil {
+		if err := c.put(dir); err != nil {
 			return err
 		}
 	}
@@ -817,7 +820,7 @@ func (e *Engine) Rollback(name string, project bool, root string, a Asker) error
 		lines = runLines
 	}
 	for _, l := range lines {
-		fmt.Fprintf(&detail, "    %s\n", l)
+		fmt.Fprintf(&detail, "    %s\n", tools.Hide(l))
 	}
 	on := e.o.Settings != nil && e.o.Settings.ProgramsOn(bundle)
 	if runs && on {
@@ -910,10 +913,10 @@ func (e *Engine) SetProgramsIn(name string, project bool, root string, on bool, 
 		}
 		var b strings.Builder
 		for _, l := range HookLines(p.Hooks) {
-			b.WriteString("  Hook " + l + "\n")
+			b.WriteString("  Hook " + tools.Hide(l) + "\n")
 		}
 		for _, l := range serverLines(p.MCPServers) {
-			b.WriteString("  MCP server " + l + "\n")
+			b.WriteString("  MCP server " + tools.Hide(l) + "\n")
 		}
 		b.WriteString("They run programs on this computer with your permissions, whenever Kyro starts or uses a tool.\n")
 		pinDir(a, in.Dir)
@@ -941,8 +944,31 @@ func (e *Engine) SetProgramsIn(name string, project bool, root string, on bool, 
 }
 
 // setServersEnabled marks a bundle's MCP servers on (the field left out)
-// or off in its plugin.json.
+// or off in its ext.ProgramsFile (in its plugin.json for one installed
+// before there was that file).
 func setServersEnabled(dir string, on bool) error {
+	mark := func(servers map[string]config.MCPServer) {
+		off := false
+		for k, s := range servers {
+			if on {
+				s.Enabled = nil
+			} else {
+				s.Enabled = &off
+			}
+			servers[k] = s
+		}
+	}
+	if pr, ok := ext.ReadPrograms(dir); ok {
+		if len(pr.MCPServers) == 0 {
+			return nil
+		}
+		mark(pr.MCPServers)
+		data, err := json.MarshalIndent(pr, "", "  ")
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, filepath.FromSlash(ext.ProgramsFile)), append(data, 10), 0o644)
+	}
 	path := filepath.Join(dir, ext.PluginManifest)
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -955,20 +981,12 @@ func setServersEnabled(dir string, on bool) error {
 	if len(m.MCPServers) == 0 {
 		return nil
 	}
-	off := false
-	for k, s := range m.MCPServers {
-		if on {
-			s.Enabled = nil
-		} else {
-			s.Enabled = &off
-		}
-		m.MCPServers[k] = s
-	}
+	mark(m.MCPServers)
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(data, '\n'), 0o644)
+	return os.WriteFile(path, append(data, 10), 0o644)
 }
 
 // FetchInto fetches all of the folder a record names (its source, ref and

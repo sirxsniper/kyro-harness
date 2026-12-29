@@ -62,12 +62,13 @@ Each import is a plugin folder, a bundle, in `~/.kyro/plugins/<bundle>/`:
 
 ```
 pdf/
-  plugin.json             name, version, description, its MCP servers and hooks (off)
+  plugin.json             name, version, description
   .kyro-source.json       where it came from: source, ref, folder, commit, every file's sha256
   skills/pdf/...          the skill, byte for byte as upstream
   commands/<name>.md      Claude commands and pi prompts, in Kyro's form
   agents/<name>.md        Claude and pi agents, in Kyro's form
-  .kyro-import/original/  the upstream files that were converted
+  .kyro-import/programs.json  its MCP servers and hooks (off until you say yes)
+  .kyro-import/original/  the upstream files that were converted, keys taken out
   .kyro-import/report.txt what the preview said
 ```
 
@@ -78,7 +79,7 @@ What is converted:
 - Claude commands become Kyro commands: `argument-hint` is the usage, `allowed-tools` is dropped (Kyro never pre-approves a tool), and `args: claude0` or `args: claude1` says how `$0`/`$1` count (see [Commands](#commands-arguments)). A command named like one of Kyro's own (`/review`) is named `/<bundle>-review`.
 - pi prompts become Kyro commands with `args: pi`.
 - Claude and pi agents become Kyro agents: tools mapped (`Read` = `read_file`, `Bash` = `run_shell_command`…), `maxTurns` as `max_steps`, Claude's model words dropped.
-- `.mcp.json` servers and Claude hooks go into `plugin.json`, **off**. Keys in a server's settings become `${NAME}`, read from your environment.
+- `.mcp.json` servers and Claude hooks go into `.kyro-import/programs.json`, **off**, never into `plugin.json`: an older Kyro Code (0.1.80) or Kyro Desktop (0.1.2) on the same folder runs every `plugin.json`'s hooks with no yes, and never reads this file. Keys in a server's settings become `${NAME}`, read from your environment; the originals kept for updates have them taken out too. A hook whose command holds a key keeps it (it needs it to run), and the preview says so with the key shown as `[hidden]`.
 - Not imported, each said: language servers, output styles, Claude themes, workflows, hooks of type http, prompt or agent, JavaScript hook modules, pi extensions and DeepSeek Harness program code.
 
 ## Hooks and MCP servers of an import

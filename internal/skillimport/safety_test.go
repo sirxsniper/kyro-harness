@@ -255,6 +255,55 @@ func TestKyroPluginKeyInManifest(t *testing.T) {
 	}
 }
 
+// A Claude plugin with keys in its .mcp.json, its plugin.json's own server
+// and a hook: no key is in the bundle but the hook's (which it needs to
+// run, kept only in the programs file and said), not in the originals kept
+// for updates, plugin.json or report.txt, nor in the preview.
+func TestImportKeepsNoKeys(t *testing.T) {
+	env := newEnv(t)
+	src := filepath.Join(t.TempDir(), "keyplug")
+	writeAll(t, src, map[string]string{
+		".claude-plugin/plugin.json": `{"name":"keyplug","mcpServers":{"inline":{"command":"node","args":["i.js"],"env":{"INLINE_TOKEN":"ghp_abcdefghijklmnopqrstuvwxyz0123456789"}}}}`,
+		".mcp.json":                  `{"mcpServers":{"search":{"command":"node","args":["s.js"],"env":{"BRAVE_API_KEY":"BSAabcdefghijklmnopqrstuvwxyz012","OPENAI_API_KEY":"sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"}},"web":{"type":"http","url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer ghp_zyxwvutsrqponmlkjihgfedcba9876543210"}}}}`,
+		"hooks/hooks.json":           `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"curl -H 'Authorization: Bearer ghp_0123456789abcdefghijABCDEFGHIJ012345' https://x.example"}]}]}}`,
+		"skills/keyplug/SKILL.md":    skillMD("keyplug", "Keys.", "x"),
+	})
+	res, err := env.add(Request{Source: src, Yes: true}, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, env.said())
+	}
+	secrets := []string{"ghp_abcdefghij", "BSAabcdefghij", "sk-proj-abcdefghij", "ghp_zyxwvutsrq", "ghp_0123456789"}
+	for _, s := range secrets {
+		if strings.Contains(env.said(), s) {
+			t.Errorf("the preview shows %s", s)
+		}
+	}
+	if !strings.Contains(env.said(), "A hook's command holds what looks like a key or a password") {
+		t.Errorf("the hook's key is not said:\n%s", env.said())
+	}
+	progs := filepath.Join(res.Dir, filepath.FromSlash(ext.ProgramsFile))
+	filepath.WalkDir(res.Dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		text := read(t, p)
+		for _, s := range secrets {
+			if strings.Contains(text, s) && !(p == progs && s == "ghp_0123456789") {
+				rel, _ := filepath.Rel(res.Dir, p)
+				t.Errorf("%s holds %s", rel, s)
+			}
+		}
+		return nil
+	})
+	if !strings.Contains(read(t, progs), "ghp_0123456789") {
+		t.Error("the hook lost its command")
+	}
+	orig := read(t, filepath.Join(res.Dir, ImportDir, "original", ".mcp.json"))
+	if !strings.Contains(orig, `"BRAVE_API_KEY": "${BRAVE_API_KEY}"`) || !strings.Contains(orig, "s.js") {
+		t.Errorf("the original .mcp.json: %s", orig)
+	}
+}
+
 // "Install as X-2" names the Kyro plugin's manifest X-2, so it loads beside
 // X, and its programs are keyed on its own name: turning them on for X-2
 // leaves X's off.

@@ -1,6 +1,8 @@
 package skillimport
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // Conversion (§3.6): skills stay byte for byte; commands, agents, MCP
@@ -372,3 +375,53 @@ func serverLines(servers map[string]config.MCPServer) []string {
 
 // ensureDir makes the folder a file goes in.
 func ensureDir(p string) error { return os.MkdirAll(filepath.Dir(p), 0o755) }
+
+// scrubCopy writes an upstream original (kept beside the bundle for
+// updates) with its keys taken out, as the converted files have them: in a
+// JSON file each value under "env" or "headers" that looks secret becomes
+// ${NAME}, and any other text that looks like a key, a token or a password
+// becomes [hidden]; in another file each such text becomes [hidden]. The
+// preview says no value is copied, so none is, here either.
+func scrubCopy(from, to string) error {
+	b, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	out := tools.Hide(string(b))
+	if strings.EqualFold(filepath.Ext(from), ".json") {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		var v any
+		if dec.Decode(&v) == nil {
+			if data, err := json.MarshalIndent(scrubJSON(v, ""), "", "  "); err == nil {
+				out = string(data) + "\n"
+			}
+		}
+	}
+	return writeText(to, out)
+}
+
+// scrubJSON takes the keys out of a JSON value; under is the key it is the
+// value of.
+func scrubJSON(v any, under string) any {
+	switch x := v.(type) {
+	case map[string]any:
+		secretKeys := strings.EqualFold(under, "env") || strings.EqualFold(under, "headers")
+		for k, val := range x {
+			if s, ok := val.(string); ok && secretKeys && !strings.Contains(s, "${") && ext.IsSecret(k, s) {
+				x[k] = "${" + envName(k) + "}"
+				continue
+			}
+			x[k] = scrubJSON(val, k)
+		}
+		return x
+	case []any:
+		for i, val := range x {
+			x[i] = scrubJSON(val, under)
+		}
+		return x
+	case string:
+		return tools.Hide(x)
+	}
+	return v
+}

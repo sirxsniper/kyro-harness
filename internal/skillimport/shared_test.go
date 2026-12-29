@@ -38,7 +38,8 @@ func TestProgramsYesIsEachAppsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(env.plugins(), "guard")
-	manifest := read(t, filepath.Join(dir, "plugin.json"))
+	progs := filepath.FromSlash(ext.ProgramsFile)
+	manifest := read(t, filepath.Join(dir, progs))
 	if !strings.Contains(manifest, `"enabled": false`) {
 		t.Fatalf("installed with its servers on in the shared folder:\n%s", manifest)
 	}
@@ -46,15 +47,15 @@ func TestProgramsYesIsEachAppsOwn(t *testing.T) {
 	if err := env.e.SetPrograms("guard", true, YesAsker{}); err != nil {
 		t.Fatal(err)
 	}
-	theirs := read(t, filepath.Join(dir, "plugin.json"))
+	theirs := read(t, filepath.Join(dir, progs))
 	if err := shared.SetPrograms("guard", true, YesAsker{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := shared.SetPrograms("guard", false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if now := read(t, filepath.Join(dir, "plugin.json")); now != theirs {
-		t.Fatalf("Kyro Desktop's switch rewrote Kyro Code's plugin.json:\n%s", now)
+	if now := read(t, filepath.Join(dir, progs)); now != theirs {
+		t.Fatalf("Kyro Desktop's switch rewrote Kyro Code's programs file:\n%s", now)
 	}
 	if err := shared.SetPrograms("guard", true, YesAsker{}); err != nil {
 		t.Fatal(err)
@@ -65,13 +66,13 @@ func TestProgramsYesIsEachAppsOwn(t *testing.T) {
 	}
 	// A session of Kyro Desktop runs the server on its own yes, whatever
 	// Kyro Code's plugin.json says.
-	writeAll(t, dir, map[string]string{"plugin.json": strings.ReplaceAll(theirs, `"command": "demo-server"`, `"command": "demo-server", "enabled": false`)})
+	writeAll(t, dir, map[string]string{ext.ProgramsFile: strings.ReplaceAll(theirs, `"command": "demo-server"`, `"command": "demo-server", "enabled": false`)})
 	var ps ext.Plugins
 	ps.LoadWith(ext.LoadOptions{Shared: env.plugins(), UserDir: t.TempDir(), ProgramsFor: desk.ProgramsOnFor})
 	if l := ps.List(); len(l) != 1 || l[0].ProgramsOff || !l[0].MCPServers["demo"].IsEnabled() {
 		t.Fatalf("Kyro Desktop's session: %+v", l)
 	}
-	writeAll(t, dir, map[string]string{"plugin.json": theirs})
+	writeAll(t, dir, map[string]string{ext.ProgramsFile: theirs})
 
 	// A change that does not touch what runs: both yeses hold.
 	writeAll(t, src, map[string]string{"skills/guard-guide/SKILL.md": skillMD("guard-guide", "How to use guard, better.", "Use it.")})
