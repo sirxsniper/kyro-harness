@@ -65,7 +65,10 @@ func (m *model) hostPicker() tea.Cmd {
 	cur := m.a.Host()
 	var items []pickItem
 	if cur != nil {
-		items = append(items, pickItem{Label: "Back to this machine", Detail: "host mode off; the tools work on " + cur.Label() + " now", Value: "off"})
+		// The first row, selected, keeps things as they are: enter twice
+		// never turns host mode off by surprise.
+		items = append(items, pickItem{Label: "Stay on " + cur.Label(), Detail: "the tools work there now, over ssh", Value: "stay"},
+			pickItem{Label: "Back to this machine", Detail: "host mode off", Value: "off"})
 	}
 	for _, h := range hosts {
 		items = append(items, pickItem{Label: hostTarget(h), Detail: h.Label() + " · " + memHostLine(h), Value: hostTarget(h)})
@@ -74,6 +77,9 @@ func (m *model) hostPicker() tea.Cmd {
 	title := "Host mode · the machines Kyro worked on · enter has the tools work there over ssh"
 	m.pick = &picker{title: title, items: items, labelMax: 30, onPick: func(it pickItem) tea.Cmd {
 		v := it.Value.(string)
+		if v == "stay" {
+			return m.say("The tools work on "+cur.Label()+" over ssh. /host off brings them back to this machine.", "info")
+		}
 		if v == "" {
 			m.input = &inputState{label: "Work on another machine", hint: "user@host[:/path] · a name from ~/.ssh/config works · enter connects · esc cancels", onSubmit: func(s string) tea.Cmd {
 				if s = strings.TrimSpace(s); s == "" {

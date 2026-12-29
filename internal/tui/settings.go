@@ -254,7 +254,10 @@ func (m *model) viewInput() string {
 	if in.hint != "" {
 		b.WriteString(sDim.Render(drawable(in.hint)) + "\n")
 	}
-	b.WriteString("\n" + sAccent.Render("› ") + in.line(0) + "\n\n" + sDim.Render("enter save · esc cancel"))
+	b.WriteString("\n" + sAccent.Render("› ") + in.line(0))
+	if !strings.Contains(in.hint, "enter ") { // one hint for the keys, never two
+		b.WriteString("\n\n" + sDim.Render("enter save · esc cancel"))
+	}
 	return boxLook{border: cAccent, width: max(m.width-4, 36), padX: 2, padY: 1, margin: 1, from: 1}.draw(b.String())
 }
 

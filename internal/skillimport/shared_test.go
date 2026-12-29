@@ -138,3 +138,19 @@ func TestFolderRepositoryRecordsItsCommit(t *testing.T) {
 		t.Fatal("a folder became a repository")
 	}
 }
+
+// Installed into the folder both apps share, the question says both apps
+// get it.
+func TestSharedInstallSaysBothApps(t *testing.T) {
+	env := newEnv(t)
+	shared := New(Options{Settings: &config.Settings{}, UserDir: env.plugins(), Trusted: config.IsTrusted, Home: env.user, Shared: true})
+	src := filepath.Join(t.TempDir(), "pdf")
+	writeAll(t, src, map[string]string{"SKILL.md": skillMD("pdf", "PDFs.", "x")})
+	a := &asker{}
+	if _, err := shared.Add(context.Background(), Request{Source: src, Root: env.project, UserGave: true}, a); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.details) == 0 || !strings.Contains(a.details[0], "(yours, every project, in both Kyro apps)") {
+		t.Fatalf("question: %v", a.details)
+	}
+}

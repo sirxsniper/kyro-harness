@@ -50,7 +50,8 @@ Options for add:
 
 Links: GitHub/GitLab/Codeberg repos and their tree/blob/raw links, owner/repo, git:host/path@ref (pi), github:o/r#sha
 (dsh), https .zip/.skill/.tgz, npm:<package>, name@marketplace, a folder, claude:/pi:/dsh:/agents:<name>.
-A running session picks changes up in its next new conversation (/reload or /skills applies them at once).
+A running session is told at once of a skill turned on or off; its list of skills changes at its next new
+conversation (/reload or /skills applies changes at once).
 `
 
 // skillOpts are kyro skill's options.
@@ -641,7 +642,11 @@ func skillToggle(s *config.Settings, root, name string, on, bundle bool) error {
 	if err := s.Save(); err != nil {
 		return err
 	}
-	tui.Say("ok", fmt.Sprintf("Turned %s %s. New conversations use the change; a running session gets a short note now (/reload or /skills applies it at once).", skill.Name, state))
+	now := "can load it now"
+	if !on {
+		now = "no longer loads it"
+	}
+	tui.Say("ok", fmt.Sprintf("Turned %s %s. A running session is told at once and %s; its list of skills changes at its next new conversation (/reload or /skills applies it at once).", skill.Name, state, now))
 	return nil
 }
 

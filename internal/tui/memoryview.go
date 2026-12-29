@@ -186,7 +186,7 @@ func (m *model) memorySwitch(auto bool) tea.Cmd {
 	if err := s.Save(); err != nil {
 		return m.say("Could not save: "+err.Error(), "error")
 	}
-	return m.say(line+" The start of the prompt does not change.", "ok")
+	return m.say(line, "ok")
 }
 
 // memoryAdd asks for a new note's text, then whose it is.

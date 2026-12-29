@@ -13,6 +13,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	memstore "github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // testSlug is the project's name in memory in these tests.
@@ -318,5 +319,27 @@ func TestSuggestionInTheInputBox(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyRight})
 	if m.ta.Value() != "run it on the real data" {
 		t.Fatal("→ writes it in too")
+	}
+}
+
+// In host mode, /host's first row, selected, stays on the machine: enter
+// twice never turns host mode off by surprise; "Back to this machine" is
+// a row of its own below it.
+func TestHostPickerStaysFirst(t *testing.T) {
+	m := memoryModel(t)
+	m.o.Memory.Record([]memstore.HostUse{{Kind: "ssh", User: "root", Address: "192.0.2.4"}}, memstore.Activity{At: time.Now(), OK: true})
+	m.a.SetHost(&tools.Host{Target: "root@192.0.2.9"})
+	defer m.a.SetHost(nil)
+	m.slash("/host")
+	if m.pick == nil {
+		t.Fatalf("no list: %q", lastSaid(m))
+	}
+	got := labels(m.pick)
+	if len(got) < 2 || !strings.HasPrefix(got[0], "Stay on ") || got[1] != "Back to this machine" || m.pick.sel != 0 {
+		t.Fatalf("rows %q (selected %d)", got, m.pick.sel)
+	}
+	pickRow(t, m, "Stay on")
+	if m.a.Host() == nil || !strings.Contains(lastSaid(m), "over ssh") {
+		t.Fatalf("host mode changed: %v %q", m.a.Host(), lastSaid(m))
 	}
 }

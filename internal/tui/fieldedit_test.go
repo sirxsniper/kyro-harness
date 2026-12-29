@@ -290,3 +290,17 @@ func TestFieldEnterAndEscAsBefore(t *testing.T) {
 		t.Fatalf("esc: %q", *got)
 	}
 }
+
+// A field whose hint says its keys shows them once, not a second time
+// under the field; one whose hint does not gets the plain keys line.
+func TestFieldKeysSaidOnce(t *testing.T) {
+	m := memoryModel(t)
+	m.input = &inputState{label: "Add skills from a link", hint: "a link · enter adds · esc cancels"}
+	if v := ansi.Strip(m.viewInput()); strings.Count(v, "enter") != 1 || strings.Contains(v, "enter save") {
+		t.Fatalf("two key hints:\n%s", v)
+	}
+	m.input = &inputState{label: "A name", hint: "a short name"}
+	if v := ansi.Strip(m.viewInput()); !strings.Contains(v, "enter save · esc cancel") {
+		t.Fatalf("no key hint:\n%s", v)
+	}
+}

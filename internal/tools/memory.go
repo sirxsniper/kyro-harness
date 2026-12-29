@@ -133,7 +133,7 @@ const (
 	memFull     = "Memory for %s holds 1,000 notes, the most it keeps: forget or merge some in /memory first."
 	memNoID     = "No memory note ID: search memory to find its id."
 	memNotHere  = "memory is not available here"
-	memOff      = "Memory is off (the user turned it off in settings): do not search or save memory."
+	memOff      = "Memory is off in this conversation (in the settings, or --no-memory for this session): do not search or save memory."
 	memSubagent = "Only the main conversation saves memory: put the fact in your report."
 )
 
@@ -252,7 +252,9 @@ func (MemoryTool) Run(ctx context.Context, env *Env, args map[string]any) Result
 	}
 	if env.MemoryMode != nil {
 		if on, _ := env.MemoryMode(); !on {
-			return errResult(memOff)
+			// The model's line, and the user's: a short one, not the
+			// model's instruction.
+			return Result{Content: memOff, Display: "memory is off", IsError: true}
 		}
 	}
 	action := memoryAction(args)

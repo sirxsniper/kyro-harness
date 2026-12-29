@@ -402,7 +402,7 @@ func TestMemoryOffConversation(t *testing.T) {
 	mt.store.Save(memory.Note{Kind: "host", Text: "CT 132 holds the page.", Hosts: []string{"ct132"}})
 	mt.run(t, "look at CT 132")
 	all := strings.Join(mt.sent(), "")
-	if strings.Contains(all, "From memory") || !strings.Contains(all, memOffNote) || !strings.Contains(all, "Memory is off (the user turned it off in settings)") {
+	if strings.Contains(all, "From memory") || !strings.Contains(all, memOffNote) || !strings.Contains(all, "Memory is off in this conversation") {
 		t.Fatalf("off: %q", all)
 	}
 }

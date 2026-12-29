@@ -83,6 +83,7 @@ type bundle struct {
 	already       bool     // the same source, nothing new
 	addMore       bool     // the same source, more picked: rebuilt with both
 	adding        []string // with addMore: the skills picked now, new to the bundle
+	shared        bool     // installed into the other Kyro app's folder (Options.Shared): both apps have it
 	replace       bool     // another source's bundle of that name is replaced
 	clashFrom     string   // the other source of a bundle of that name
 	link          string
@@ -167,6 +168,9 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 		default:
 			b.replace = true
 		}
+	}
+	for _, b := range fresh {
+		b.shared = e.o.Shared && b.scope != "project"
 	}
 	detail := plan.Describe()
 	programs := false
@@ -1750,6 +1754,8 @@ func (bd *bundle) describe(p *Plan) string {
 	where := "yours, every project"
 	if bd.scope == "project" {
 		where = "this project only"
+	} else if bd.shared {
+		where = "yours, every project, in both Kyro apps"
 	}
 	verb := "into"
 	switch {

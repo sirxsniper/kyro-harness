@@ -122,7 +122,7 @@ func errModelSource() *Error {
 }
 
 func errHeadless(link string) *Error {
-	return fail("E15", "Installing needs a yes and no one can answer here: run `kyro skill add %s` in a terminal.", link)
+	return fail("E15", "Installing needs a yes and no one can answer here: run `kyro skill add %s` in a terminal, or add -y.", link)
 }
 
 // errHeadlessDo is E15 for a kyro skill command other than add (update,
