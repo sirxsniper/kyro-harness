@@ -281,7 +281,9 @@ test("first run: the import from a fake Kyro Code folder, and Not now", async ({
   const what = page.getByRole("group", { name: "What to import from Kyro Code" });
   await expect(what).toContainText("Servers and keys");
   await expect(what).toContainText("(lab)");
-  await what.getByText("Your instructions and memory").click();
+  // The e2e homes set KYRO_HOME, so memory is shared with Kyro Code: the offer is your instructions alone.
+  await expect(what).not.toContainText("Your instructions and memory");
+  await what.getByText("Your instructions", { exact: true }).click();
   await what.getByText("Skills, commands, agents and guides").click();
   await shot(app, "firstrun-import-offer");
   await page.getByRole("button", { name: "Import" }).click();

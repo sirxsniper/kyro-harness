@@ -144,6 +144,7 @@ test("import from Kyro Code, from Settings: a fake ~/.kyro read and left as it w
     "settings.json": JSON.stringify({ providers: [{ name: "lab", kind: "openai", base_url: "http://127.0.0.1:47999/v1", preset: "custom" }], model: { provider: "lab", model: "m1" } }, null, 2),
     "KYRO.md": "Always write tests first.\n",
     "commands/kd-imported.md": "Say imported.\n",
+    "memory/user/20261201-090000.md": "---\nkind: fact\nsubject: kd import\nsource: user\n---\nA note in Kyro Code's memory.\n",
   };
   const app = await launch({ kyroCode });
   const before = readFileSync(join(app.home.user, ".kyro", "settings.json"), "utf8");
@@ -159,8 +160,11 @@ test("import from Kyro Code, from Settings: a fake ~/.kyro read and left as it w
   const what = dlg.getByRole("group", { name: "What to import from Kyro Code" });
   await expect(what).toContainText("Servers and keys");
   await expect(what).toContainText("lab");
-  // Servers are chosen at first; instructions are not (the design's defaults).
-  await what.getByText("Your instructions and memory").click();
+  // Servers are chosen at first; instructions are not (the design's defaults). The e2e homes set
+  // KYRO_HOME, so memory is shared with Kyro Code: said so, nothing to copy, no box for it.
+  await expect(what.locator("[data-kind=memory-shared]")).toHaveText(/Memory: shared with Kyro Code\s*\(nothing to copy\)/);
+  await expect(what).not.toContainText("Your instructions and memory");
+  await what.getByText("Your instructions", { exact: true }).click();
   await shot(app, "import-from-settings");
   await dlg.getByRole("button", { name: "Import" }).click();
   await waitSettings(app, (s) => (s.providers ?? []).some((p: any) => p.name === "lab"));
@@ -168,6 +172,8 @@ test("import from Kyro Code, from Settings: a fake ~/.kyro read and left as it w
   expect(readFileSync(join(app.home.user, ".kyro", "settings.json"), "utf8")).toBe(before);
   await expect(dlg).toContainText("Server lab");
   await expect(dlg).toContainText("Your instructions (KYRO.md)");
+  // the shared memory was not copied into the app's own home
+  expect(existsSync(join(app.home.dir, "memory", "user", "20261201-090000.md"))).toBe(false);
   // The fake server is still the one in use (the import adds, it does not switch).
   const after = readJSON(join(app.home.dir, "settings.json"));
   expect(after.providers.some((p: any) => p.name === "fake")).toBe(true);
