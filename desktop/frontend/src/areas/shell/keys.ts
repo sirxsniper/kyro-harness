@@ -52,7 +52,9 @@ export function installKeys(): () => void {
     rightTab3: () => toggleRight("pictures"),
     rightTab4: () => toggleRight("session"),
     rename: (e) => {
-      if (editable(e.target) || !app.active) return false;
+      // from the message box too (where the keys are after a send): F2 is nothing to it
+      const box = (e.target as HTMLElement | null)?.dataset?.messageBox !== undefined;
+      if ((editable(e.target) && !box) || !app.active) return false;
       app.ui.rename = app.active.id;
     },
     help: () => app.openView("help"),
