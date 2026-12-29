@@ -54,7 +54,7 @@ func (a *Agent) secretsNote(text string) string {
 	}
 	b.WriteString(" Use it only for what the user asked. Put it in a file only when they ask: write its name and Kyro writes the value; a file that holds it shows the name, so keep the name when you edit there.")
 	if password != "" {
-		b.WriteString(" If it opens a machine, set up key login first: ssh-keygen -t ed25519 if there is no key in ~/.ssh, ssh-copy-id with KYRO_ASKPASS, then check that ssh -o BatchMode=yes gets in. Then tell the user it works with the key and that they should change that password, since it was typed into the chat.")
+		b.WriteString(" If it opens a machine, set up key login first: ssh-keygen -t ed25519 if there is no key in ~/.ssh, ssh-copy-id with KYRO_ASKPASS (Kyro asks the user before a key goes on another machine, every time: after a no, use the password for what they asked and leave the key), then check that ssh -o BatchMode=yes gets in. Then tell the user it works with the key and that they should change that password, since it was typed into the chat.")
 	}
 	if other {
 		b.WriteString(" When the work with a token or key is done, tell the user to revoke it and make a new one, since it was typed into the chat.")

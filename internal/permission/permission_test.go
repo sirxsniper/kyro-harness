@@ -951,7 +951,9 @@ func TestCommandsUsingATypedPasswordAsk(t *testing.T) {
 	allow := Rules{Allow: []string{"run_shell_command", "run_shell_command(ssh *)"}}
 	for _, mode := range []Mode{Ask, Auto} {
 		c := checker(mode, allow)
-		for _, cmd := range []string{"KYRO_ASKPASS=KYRO_SECRET_1 ssh-copy-id -o StrictHostKeyChecking=accept-new root@10.0.0.5", `echo "$KYRO_SECRET_2"`} {
+		// ssh-copy-id with it is asked as a key installed on another
+		// machine, in every mode (TestSSHKeyInstallAsksInEveryMode).
+		for _, cmd := range []string{"KYRO_ASKPASS=KYRO_SECRET_1 ssh -o StrictHostKeyChecking=accept-new root@10.0.0.5 'systemctl status nginx'", `echo "$KYRO_SECRET_2"`} {
 			if v := c.Shell(cmd); v.Decision != AskUser || v.Category != CatSecretUse {
 				t.Errorf("mode %v, %q: %+v", mode, cmd, v)
 			}

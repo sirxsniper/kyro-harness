@@ -986,6 +986,8 @@ func (cl *classifier) launched(base string, args []arg, cx *cmdCtx) Category {
 					d := normSpace(strings.Join(vals(words), " "))
 					o, _ := pickOnly(r.only)
 					cl.add(Finding{Category: o.cat, Detail: d, cmdText: d, only: r.only})
+				case !sure && r.cat == CatAccount && r.kinds.has(CatLeave):
+					return CatLeave // ssh-copy-id after a launcher's flag, as before (see sshKeys)
 				case !sure && r.cat == CatAccount:
 					return CatSystem // a word that may name the program (getent passwd), as before
 				case !sure && r.cat == CatDesktopInput:

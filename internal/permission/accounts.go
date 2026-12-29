@@ -344,6 +344,8 @@ func (cl *classifier) account(base string, args []arg) (result, bool) {
 	}
 	r := func(act string) (result, bool) { return accountResult(act), true }
 	switch base {
+	case "ssh-copy-id", "ssh", "scp", "rsync":
+		return sshKeys(base, args) // an ssh key installed on another machine
 	case "passwd":
 		pos, opts := positionals(args, "inwxrRP", "--inactive", "--mindays", "--warndays", "--maxdays", "--repository", "--root", "--prefix")
 		if help(opts) || optHas(opts, "-S", "--status") {
