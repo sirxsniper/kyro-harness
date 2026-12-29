@@ -18,8 +18,8 @@
 // changed; L14 memory across two sessions in two projects through fake ssh
 // and pct (TEST-NET addresses only; the app keeps the user's profile, as
 // WebView2 needs it, so the core may read ~/.ssh/config for host names,
-// never a key, and the fake ssh comes first on its PATH: a pre-flight stops
-// the run if not).
+// never a key, and the fake ssh comes first on its PATH, and through
+// BASH_ENV in Git Bash too: a pre-flight stops the run if not).
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -776,7 +776,8 @@ async function addPdfFromWindow(app: App): Promise<void> {
   const q = page.getByRole("dialog", { name: "Install it?" });
   await expect(q).toBeVisible({ timeout: 3 * 60_000 });
   await expect(q).toContainText("Skill pdf");
-  await expect(q).toContainText(/\(main, [0-9a-f]{7}/);
+  // the source's ref and short commit; a link to a folder names the folder first: (skills/pdf, main, 719bc4d, 22 Dec 2026)
+  await expect(q).toContainText(/[(,] ?main, [0-9a-f]{7}\b/);
   await snap(app, "12-question");
   await q.getByRole("button", { name: "Install", exact: true }).click();
   await expect(skillsGroup(sec, page, "Your skills").getByRole("switch", { name: "pdf", exact: true })).toHaveAttribute("aria-checked", "true", { timeout: 3 * 60_000 });
@@ -825,8 +826,11 @@ test("L13: the skill turned off in Settings › Skills: the next new conversatio
 });
 
 /** A folder of fake ssh and pct (sh for Git Bash, .cmd for PowerShell and cmd): each logs its arguments and prints a
- * plausible answer, touching no machine; every address in L14 is TEST-NET (RFC 5737) anyway. */
-function fakeShell(dir: string, logFile: string): string {
+ * plausible answer, touching no machine; every address in L14 is TEST-NET (RFC 5737) anyway. Returns the folder and
+ * the environment that puts it first: PATH for PowerShell and cmd, and BASH_ENV for Git Bash, whose bin\bash.exe (the
+ * shell the sessions run commands with) puts /mingw64/bin and /usr/bin before PATH, and so Git's own ssh (/usr/bin/ssh)
+ * before the fake one; the start-up file BASH_ENV names puts the folder back in front. */
+function fakeShell(dir: string, logFile: string): { bin: string; env: Record<string, string> } {
   const bin = join(dir, "fakebin");
   mkdirSync(bin, { recursive: true });
   const sh = (name: string) =>
@@ -837,13 +841,16 @@ function fakeShell(dir: string, logFile: string): string {
     writeFileSync(join(bin, n), sh(n));
     writeFileSync(join(bin, n + ".cmd"), cmd(n));
   }
-  return bin;
+  const posix = bin.replace(/^([A-Za-z]):/, (_, d: string) => "/" + d.toLowerCase()).replace(/\\/g, "/");
+  const bashEnv = join(dir, "fakebin-first.sh");
+  writeFileSync(bashEnv, `export PATH="${posix}:$PATH"\n`);
+  return { bin, env: { PATH: bin + ";" + (process.env.PATH ?? ""), BASH_ENV: bashEnv.replace(/\\/g, "/") } };
 }
 
 test("L14: memory across two sessions in two projects: the machine and the note found in the second, an unrelated chat reads nothing and keeps its prefix", async ({ launch }, info) => {
   const shellLog = join(runDir(), `l14-ssh-${Date.now()}.log`);
-  const bin = fakeShell(runDir(), shellLog);
-  const app = await launch(onLive(proxy!, { files: { "README.md": "# Charades\n" }, env: { PATH: bin + ";" + (process.env.PATH ?? "") } }));
+  const fake = fakeShell(runDir(), shellLog);
+  const app = await launch(onLive(proxy!, { files: { "README.md": "# Charades\n" }, env: fake.env }));
   const page = app.page;
   const a = (await app.sessions())[0].id;
   // pre-flight: the session's shell finds the fake ssh first, or the run stops here
