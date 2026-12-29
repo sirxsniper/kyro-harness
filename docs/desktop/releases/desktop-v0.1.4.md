@@ -86,7 +86,7 @@ To remove it, use Settings › Apps › Installed apps › Kyro Desktop › Unin
 - Kyro fetches a link again for each answer you give, so a large repository takes a moment between the questions.
 - Turning Share with Kyro Code on or off applies to the sessions opened from then on.
 - Kyro Cloud: pictures up to 4 megapixels (2048×2048), a larger one is scaled down; stickers and video animations are not included; a song waits its turn on the console's shared queue. Songs and animations play only in Kyro Desktop's window, not on the console's page.
-- Memory and CPU use as the 0.1.3 notes say.
+- Memory and CPU use are about as in 0.1.3. Measured for this release with a test model server, with the app run as you run it: about 310 to 317 MB with one idle session (0.1.3: 311 to 315 MB) and under 1.5 % of one core idle. While a reply streams at 1,000 tokens a second, it uses about a third of one core (33 to 37 %, against 28 to 31 % for 0.1.3 in the same runs). Scrolling a long chat with the mouse wheel kept the screen's full frame rate in both versions.
 - When several cards wait at once, the one shown does not yet say "1 more waiting".
 - A model server that refuses every request that offers tools gets an error on each turn; Kyro does not yet try again without tools.
 - The Anthropic API is used directly only at api.anthropic.com; any other address is spoken to as an OpenAI-compatible server.
