@@ -147,6 +147,11 @@ export function groupSkills(list: SkillList): SkillGroup[] {
   return order.map((k) => groups.get(k)).filter((g): g is SkillGroup => !!g && (g.bundles.length > 0 || g.rows.length > 0));
 }
 
+/** Kyro Code's imports left out while Kyro Desktop does not share with it: "Kyro Code's 2 skills added from links". */
+export function unsharedWords(n: number): string {
+  return `Kyro Code's ${n === 1 ? "1 skill added from a link" : `${n} skills added from links`}`;
+}
+
 /** "Skills in the prompt: 12.4 KB of 32 KB". */
 export function budgetLine(bytes: number, budget: number): string {
   const kb = (n: number) => {

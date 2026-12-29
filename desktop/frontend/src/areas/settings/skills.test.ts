@@ -15,8 +15,8 @@ import { mockBackend } from "../../lib/backend/mock";
 import { changedLine, manyMemory, resetMockSkills } from "../../lib/backend/mock/skills";
 import { EngineLink } from "./engine.svelte";
 import { SetupAsks, settingsKey, type SettingsCtx } from "./ctx.svelte";
-import { askThrough, budgetLine, bundleLine, folderLine, formatWord, groupSkills, isChangedLine, noRowsLine, originWord, pickWords, sourceWord, type SkillAnswers } from "./sections/skills";
-import { hostLine, kindWord, noteWhen, noteWhere, press, saidLine, scopeOf } from "./sections/memory";
+import { askThrough, budgetLine, bundleLine, folderLine, formatWord, groupSkills, isChangedLine, noRowsLine, originWord, pickWords, sourceWord, unsharedWords, type SkillAnswers } from "./sections/skills";
+import { hostLine, kindWord, noteWhen, noteWhere, press, saidLine, scopeOf, unshareWords } from "./sections/memory";
 import { toolLabel } from "../prompts/logic";
 import Skills from "./sections/Skills.svelte";
 import Memory from "./sections/Memory.svelte";
@@ -430,6 +430,14 @@ describe("Skills as it draws", () => {
     expect(b).toContain("not used: Kyro Desktop's own is used instead");
   });
 
+  it("says while sharing with Kyro Code is off that Kyro Code's imports stay there", () => {
+    const off = draw(Skills, { initial: { ...list, unshared: 2 } });
+    expect(off).toContain("Not shared with Kyro Code (Settings › Memory)");
+    expect(off).toContain("Kyro Code's 2 skills added from links stay with Kyro Code");
+    expect(draw(Skills, { initial: list })).not.toContain("Not shared with Kyro Code");
+    expect(unsharedWords(1)).toBe("Kyro Code's 1 skill added from a link");
+  });
+
   it("says when there is nothing yet, waits with placeholders, and keeps skills for a project only when one is open", () => {
     expect(draw(Skills, { initial: { ...list, skills: [], bundles: [], found: [], folders: [] } })).toContain("No skills yet. Add one from a link above");
     const loading = draw(Skills, {});
@@ -474,6 +482,12 @@ describe("Memory as it draws", () => {
     // a portable or test home keeps its own memory: no switch at all
     const portable = draw(Memory, { initial: { ...mem, settings: { ...mem.settings, sharedAvailable: false } } }, ctxFor("D:\\p", { portable: true }));
     expect(portable).not.toContain("Share with Kyro Code");
+  });
+
+  it("says what turning sharing off leaves with Kyro Code, nothing deleted", () => {
+    expect(unshareWords(7, 4)).toBe("Kyro Desktop will use its own memory and skills. Kyro Code's 7 notes and its 4 skills added from links stay with Kyro Code: nothing is deleted, and turning this on again brings them back here.");
+    expect(unshareWords(1, 0)).toContain("Kyro Code's 1 note stays with Kyro Code");
+    expect(unshareWords()).toContain("What Kyro Code keeps stays with Kyro Code");
   });
 
   it("draws a page: Show more under the notes and the machines, the machines counted whole", () => {

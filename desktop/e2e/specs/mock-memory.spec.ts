@@ -284,3 +284,43 @@ test("Settings › Memory at the design's most: a page of notes and machines, Sh
   await expect(first).not.toContainText("earlier visits");
   expect(errors).toEqual([]);
 });
+
+test("Settings › Memory: turning Share with Kyro Code off is asked first, with what stays with Kyro Code, and Skills says so while it is off", async ({ page, mockURL }, testInfo) => {
+  const dir = shotsDir(testInfo.outputPath("memory"));
+  const errors = await start(page, mockURL, "dark");
+  let sec = await openSection(page, "memory");
+  const sws = group(sec, page, "Switches");
+  const share = sws.getByRole("switch", { name: "Share with Kyro Code" });
+  await share.click();
+  const ask = sws.getByRole("group", { name: "Stop sharing with Kyro Code?" });
+  await expect(ask).toContainText("Kyro Desktop will use its own memory and skills. Kyro Code's 6 notes and its 4 skills added from links stay with Kyro Code: nothing is deleted");
+  await expect(share).toHaveAttribute("aria-checked", "true");
+  await shot(page, dir, "mock-memory-unshare-ask");
+  await ask.getByRole("button", { name: "Keep sharing" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(share).toHaveAttribute("aria-checked", "true");
+  await share.click();
+  await ask.getByRole("button", { name: "Stop sharing" }).click();
+  await expect(share).toHaveAttribute("aria-checked", "false");
+  await expect(sws.getByRole("status")).toContainText("Sharing with Kyro Code applies to the sessions opened from now on");
+  await close(page);
+
+  // Skills while sharing is off: Kyro Code's imports are not here, and the section says where they are
+  const sk = await openSection(page, "skills");
+  const yours = group(sk, page, "Your skills");
+  await expect(yours).toContainText("Not shared with Kyro Code (Settings › Memory): Kyro Desktop uses its own memory and skills, and Kyro Code's 4 skills added from links stay with Kyro Code.");
+  await expect(yours.getByRole("switch", { name: "pdf", exact: true })).toHaveCount(0);
+  await shot(page, dir, "mock-skills-unshared");
+  await close(page);
+
+  // on again: no question
+  sec = await openSection(page, "memory");
+  await group(sec, page, "Switches").getByRole("switch", { name: "Share with Kyro Code" }).click();
+  await expect(group(sec, page, "Switches").getByRole("switch", { name: "Share with Kyro Code" })).toHaveAttribute("aria-checked", "true");
+  await expect(group(sec, page, "Switches").getByRole("group", { name: "Stop sharing with Kyro Code?" })).toHaveCount(0);
+  await close(page);
+  const again = group(await openSection(page, "skills"), page, "Your skills");
+  await expect(again.getByRole("switch", { name: "pdf", exact: true })).toBeVisible();
+  await expect(again).not.toContainText("Not shared with Kyro Code");
+  expect(errors).toEqual([]);
+});

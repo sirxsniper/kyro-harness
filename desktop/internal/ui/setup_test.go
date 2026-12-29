@@ -93,13 +93,13 @@ func TestSkillAndMemoryRequests(t *testing.T) {
 		switch {
 		case req["op"] == "skill" && req["action"] == "list":
 			ans = map[string]any{"skills": []any{map[string]any{"name": "pdf", "description": "PDF files", "source": "plugin pdf", "bundle": "pdf", "origin": "anthropic", "from": "https://github.com/anthropics/skills/tree/main/skills/pdf", "state": "off", "hidden": false, "dir": `C:\p\pdf`}},
-				"promptBytes": 1200, "promptBudget": 32768}
+				"promptBytes": 1200, "promptBudget": 32768, "unshared": 2}
 		case req["op"] == "skill":
 			ans = map[string]any{"done": false, "lines": []any{}, "ask": map[string]any{"title": "Which of anthropics/skills?", "detail": "", "options": []string{"Install", "No"}, "multi": true, "id": "abc",
 				"items": []any{map[string]any{"label": "pdf", "detail": "PDF files", "on": false}}}}
 		case req["op"] == "memory":
 			ans = map[string]any{"notes": []any{map[string]any{"id": "u-20261228-120000", "scope": "user", "kind": "host", "subject": "ct132", "text": "CT 132 runs the page.", "saved": 1, "updated": 0, "hosts": []string{}, "tags": []string{}, "source": "user", "project": ""}},
-				"settings": map[string]any{"on": true, "auto": true, "where": `C:\home\memory`}, "counts": map[string]any{"yours": 1}}
+				"settings": map[string]any{"on": true, "auto": true, "where": `C:\home\memory`, "codeNotes": 3, "codeImports": 2}, "counts": map[string]any{"yours": 1}, "moreNotes": 4, "stamp": "s1"}
 		}
 		b, _ := json.Marshal(ans)
 		return json.Unmarshal(b, out)
@@ -107,7 +107,7 @@ func TestSkillAndMemoryRequests(t *testing.T) {
 	home := filepath.Clean(d.Paths.Home)
 
 	l, err := d.SkillList(api.SkillListRequest{})
-	if err != nil || len(l.Skills) != 1 || l.Skills[0].State != "off" || l.PromptBudget != 32768 || l.Found == nil || l.Folders == nil || l.Bundles == nil {
+	if err != nil || len(l.Skills) != 1 || l.Skills[0].State != "off" || l.PromptBudget != 32768 || l.Unshared != 2 || l.Found == nil || l.Folders == nil || l.Bundles == nil {
 		t.Fatalf("skill list: %+v %v", l, err)
 	}
 	if got["op"] != "skill" || got["action"] != "list" || got["folder"] != home {
@@ -140,7 +140,7 @@ func TestSkillAndMemoryRequests(t *testing.T) {
 	}
 
 	m, err := d.Memory(api.MemoryRequest{})
-	if err != nil || len(m.Notes) != 1 || m.Hosts == nil || m.Settings.Where == "" || m.Counts.Yours != 1 {
+	if err != nil || len(m.Notes) != 1 || m.Hosts == nil || m.Settings.Where == "" || m.Counts.Yours != 1 || m.Settings.CodeNotes != 3 || m.Settings.CodeImports != 2 || m.MoreNotes != 4 || m.Stamp != "s1" {
 		t.Fatalf("memory list: %+v %v", m, err)
 	}
 	if got["op"] != "memory" || got["action"] != "list" || got["folder"] != home {

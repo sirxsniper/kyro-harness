@@ -205,6 +205,9 @@ type SkillList struct {
 	Folders      []SkillFolder  `json:"folders"`
 	PromptBytes  int            `json:"promptBytes"`
 	PromptBudget int            `json:"promptBudget"`
+	// Unshared: how many of Kyro Code's skills added from links are left
+	// out while Kyro Desktop does not share with Kyro Code.
+	Unshared int `json:"unshared,omitempty"`
 }
 
 // SkillRow is one skill. Source: built-in, user, project, plugin <bundle>,
@@ -373,6 +376,11 @@ type MemorySettings struct {
 	Shared          bool   `json:"shared"`
 	SharedAvailable bool   `json:"sharedAvailable"`
 	Where           string `json:"where"`
+	// CodeNotes and CodeImports: what Kyro Code keeps that sharing brings
+	// (its notes, its skills added from links), said before sharing is
+	// turned off.
+	CodeNotes   int `json:"codeNotes,omitempty"`
+	CodeImports int `json:"codeImports,omitempty"`
 }
 
 // MemoryCounts are your notes, this project's and the machines.

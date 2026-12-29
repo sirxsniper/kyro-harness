@@ -342,3 +342,51 @@ func TestDeskListWords(t *testing.T) {
 }
 
 func jsonString(s string) string { return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"` }
+
+// Turning sharing off is asked first in the window, with what stays with
+// Kyro Code: the memory section's settings count Kyro Code's notes (yours
+// and every project's, by their files' names) and its imports (a plugin
+// added the old way is not one), and while sharing is off the skill list
+// says how many of Kyro Code's imports it leaves out.
+func TestDeskSharingOffSaysWhatStays(t *testing.T) {
+	code, _ := deskSharing(t)
+	for _, f := range []string{"memory/user/20261201-100000.md", "memory/user/20261202-100000.md", "memory/shop-1a2b3c4d/20261203-100000.md"} {
+		writeTestFile(t, filepath.Join(code, f), "---\nkind: note\n---\nA fact.\n")
+	}
+	for name, format := range map[string]string{"pdf": "skill", "hookify": "claude-plugin", "old": ""} {
+		writeTestFile(t, filepath.Join(code, "plugins", name, ".kyro-source.json"), fmt.Sprintf(`{"kind":"git","source":"https://example.com/%s","format":%q}`, name, format))
+	}
+	folder := t.TempDir()
+	mem := func(req map[string]any) map[string]any {
+		t.Helper()
+		req["op"], req["folder"] = "memory", folder
+		out, err := deskOp(t, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out["settings"].(map[string]any)
+	}
+	set := mem(map[string]any{"action": "list"})
+	if set["shared"] != true || set["codeNotes"] != float64(3) || set["codeImports"] != float64(2) {
+		t.Fatalf("what sharing brings: %v", set)
+	}
+	unshared := func() any {
+		t.Helper()
+		list, err := deskOp(t, map[string]any{"op": "skill", "action": "list", "folder": folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list["unshared"]
+	}
+	if u := unshared(); u != nil {
+		t.Fatalf("sharing on leaves nothing out: %v", u)
+	}
+	mem(map[string]any{"action": "set_settings", "value": map[string]any{"shared": false}})
+	if u := unshared(); u != float64(2) {
+		t.Fatalf("sharing off: Kyro Code's imports left out: %v", u)
+	}
+	mem(map[string]any{"action": "set_settings", "value": map[string]any{"shared": true}})
+	if u := unshared(); u != nil {
+		t.Fatalf("sharing on again: %v", u)
+	}
+}

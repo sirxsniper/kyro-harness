@@ -164,6 +164,8 @@ export interface SkillList {
   /** How many bytes of the prompt the list of skills takes, of promptBudget. */
   promptBytes: number;
   promptBudget: number;
+  /** How many of Kyro Code's skills added from links are left out while Kyro Desktop does not share with Kyro Code. */
+  unshared?: number;
 }
 
 export interface SkillRow {
@@ -320,6 +322,9 @@ export interface MemorySettings {
   sharedAvailable: boolean;
   /** The folder memory is kept in now. */
   where: string;
+  /** What Kyro Code keeps that sharing brings (its notes, its skills added from links): said before sharing is turned off. */
+  codeNotes?: number;
+  codeImports?: number;
 }
 
 export interface MemoryCounts {

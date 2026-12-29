@@ -428,6 +428,23 @@ func (s *Store) CountFiles(project string) (user, proj int) {
 	return user, proj
 }
 
+// CountAllFiles is how many notes there are, yours and every project's,
+// by their files' names alone (nothing read).
+func (s *Store) CountAllFiles() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	dirs := s.projectDirs()
+	s.mu.Unlock()
+	n, _ := s.CountFiles("")
+	for _, d := range dirs {
+		_, p := s.CountFiles(d)
+		n += p
+	}
+	return n
+}
+
 // Warm reads yours, the project's and the machines' files ahead of the
 // first message, so that message's recall does not wait for it (a start
 // runs it beside connecting the model).

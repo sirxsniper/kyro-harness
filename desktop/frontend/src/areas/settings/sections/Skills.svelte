@@ -18,7 +18,7 @@
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
   import { count } from "../ui/words";
-  import { budgetLine, bundleLine, folderLine, groupSkills, noRowsLine, originWord, skillOn, sourceWord, type AskOptions } from "./skills";
+  import { budgetLine, bundleLine, folderLine, groupSkills, noRowsLine, originWord, skillOn, sourceWord, unsharedWords, type AskOptions } from "./skills";
 
   /** initial: a list read before (a test's), shown until the section reads its own. */
   let { initial }: { initial?: SkillList } = $props();
@@ -353,6 +353,14 @@
       {/if}
     {:else}
       <p class="intro lead-in">The model sees each skill's name and line and reads the whole skill only when a task needs it. Skills are guidance: nothing in one runs by itself. A switch applies to new conversations.</p>
+      {#if list.unshared}
+        <!-- Settings › Memory's Share with Kyro Code is off: Kyro Code's imports are not used here -->
+        <div class="info-line">
+          <Icon name="info" size={14} /><span
+            >Not shared with Kyro Code (Settings › Memory): Kyro Desktop uses its own memory and skills, and {unsharedWords(list.unshared)} stay with Kyro Code. Turn sharing on
+            to use them here.</span>
+        </div>
+      {/if}
       {#each groups as g (g.key)}
         <div class={["sub-head", "g-" + g.key]}>
           <h4>{g.title}</h4>

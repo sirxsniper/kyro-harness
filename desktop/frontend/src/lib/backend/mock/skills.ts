@@ -429,6 +429,14 @@ async function skillList(): Promise<SkillList> {
   const skills = copy(store.skills);
   // a bundle turned off: its skills are listed off
   for (const b of store.bundles) if (b.state === "off") for (const s of skills) if (s.bundle === b.name) s.state = "off";
+  // not sharing with Kyro Code (Settings › Memory): its imports (the shared bundles) are left out, and the list says how many
+  if (!settings.shared && settings.sharedAvailable) {
+    const left = store.bundles.filter((b) => b.scope === "shared").map((b) => b.name);
+    return {
+      skills: skills.filter((s) => !left.includes(s.bundle)), bundles: copy(store.bundles.filter((b) => !left.includes(b.name))), found: copy(store.found), folders: copy(store.folders),
+      promptBytes: promptBytes(), promptBudget: 32768, unshared: left.length,
+    };
+  }
   return { skills, bundles: copy(store.bundles), found: copy(store.found), folders: copy(store.folders), promptBytes: promptBytes(), promptBudget: 32768 };
 }
 
@@ -663,13 +671,15 @@ async function memory(req: MemoryRequest): Promise<MemoryResult> {
     if (req.action !== "search" && req.limit && shown.length > req.limit) [moreNotes, shown] = [shown.length - req.limit, shown.slice(0, req.limit)];
     if (req.action !== "search" && !req.id && req.hostLimit && machines.length > req.hostLimit) [moreHosts, machines] = [machines.length - req.hostLimit, machines.slice(0, req.hostLimit)];
   }
+  // what sharing brings, said before it is turned off: Kyro Code's notes and its imports
+  const codeShares = settings.sharedAvailable ? { codeNotes: notes.length, codeImports: store.bundles.filter((b) => b.scope === "shared").length } : {};
   return {
     moreNotes: moreNotes || undefined,
     moreHosts: moreHosts || undefined,
     stamp: `v${memVersion} ${settings.where}`,
     notes: shown,
     hosts: machines,
-    settings: { ...settings },
+    settings: { ...settings, ...codeShares },
     counts: {
       yours: empty ? 0 : notes.filter((n) => n.at === "user").length,
       project: empty ? 0 : notes.filter((n) => n.at === folder && n.at !== "user").length,

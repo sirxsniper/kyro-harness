@@ -2,6 +2,7 @@
 // asks for, the kinds' words, and the lines of a note and a machine.
 
 import type { MemoryHost, MemoryNote, MemoryRequest } from "../../../lib/contract";
+import { count } from "../ui/words";
 
 /** The search chips: this project and yours (both by default), or every project's. */
 export interface Chips {
@@ -72,6 +73,15 @@ export function noteWhen(n: MemoryNote, now = Date.now()): string {
 export function saidLine(text: string, level: string): string {
   const t = text.replace(/\s+/g, " ").trim();
   return level === "error" || t.length <= 140 ? t : t.slice(0, 139).trimEnd() + "…";
+}
+
+/** What turning sharing with Kyro Code off leaves with Kyro Code, asked before it is turned off (and said in Settings ›
+ * Skills while it is off): nothing is deleted, and turning it on again brings it back. */
+export function unshareWords(notes = 0, imports = 0): string {
+  const kept = [notes ? count(notes, "note") : "", imports ? count(imports, "skill added from a link", "skills added from links") : ""].filter(Boolean);
+  const one = kept.length === 1 && (notes || imports) === 1;
+  const what = kept.length ? `Kyro Code's ${kept.join(" and its ")} ${one ? "stays" : "stay"} with Kyro Code` : "What Kyro Code keeps stays with Kyro Code";
+  return `Kyro Desktop will use its own memory and skills. ${what}: nothing is deleted, and turning this on again brings them back here.`;
 }
 
 /** How many notes and machines a page shows: memory may hold 2,000 notes and 200 machines with 30 visits each, which

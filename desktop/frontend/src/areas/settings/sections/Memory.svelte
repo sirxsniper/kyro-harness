@@ -17,7 +17,7 @@
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
   import { count } from "../ui/words";
-  import { day, hostAliases, hostLine, hostPage, kindOptions, kindWord, notePage, noteWhen, noteWhere, press, saidLine, scopeOf, type Chips } from "./memory";
+  import { day, hostAliases, hostLine, hostPage, kindOptions, kindWord, notePage, noteWhen, noteWhere, press, saidLine, scopeOf, unshareWords, type Chips } from "./memory";
 
   /** initial: what memory held when read before (a test's), shown until the section reads it itself. */
   let { initial }: { initial?: MemoryResult } = $props();
@@ -221,12 +221,33 @@
         <div class="row">
           <div class="row-text">
             <span class="row-label">Share with Kyro Code</span>
-            <span class="row-desc">Kyro Desktop and Kyro Code keep one memory and the same skills added from links. Each keeps its own switches.</span>
+            <span class="row-desc">Kyro Desktop and Kyro Code keep one memory and the same skills added from links. Each keeps its own switches. Off: Kyro Desktop uses its own.</span>
             {#if sharedWhy}<span class="row-note quiet"><Icon name="info" size={12} />{sharedWhy}</span>{/if}
           </div>
           <div class="row-ctl">
-            <Toggle label="Share with Kyro Code" checked={!!s?.shared} busy={busy === "sw-shared"} disabled={!s?.sharedAvailable || (busy !== "" && busy !== "sw-shared")} onchange={(v) => setSwitch("shared", v)} />
+            <!-- off is asked first: what stays with Kyro Code -->
+            <Toggle
+              label="Share with Kyro Code"
+              checked={!!s?.shared}
+              busy={busy === "sw-shared"}
+              disabled={!s?.sharedAvailable || confirm === "sw-shared" || (busy !== "" && busy !== "sw-shared")}
+              onchange={(v) => (v || !s?.shared ? setSwitch("shared", v) : (confirm = "sw-shared"))} />
           </div>
+          {#if confirm === "sw-shared"}
+            <div class="unshare kd-unfold" role="group" aria-label="Stop sharing with Kyro Code?">
+              <p class="row-desc">{unshareWords(s?.codeNotes, s?.codeImports)}</p>
+              <div class="row-btns">
+                <button type="button" class="btn small" onclick={() => (confirm = "")}>Keep sharing</button>
+                <button
+                  type="button"
+                  class="btn primary small"
+                  onclick={() => {
+                    confirm = "";
+                    setSwitch("shared", false);
+                  }}>Stop sharing</button>
+              </div>
+            </div>
+          {/if}
         </div>
       {/if}
       <div class="info-line where">
@@ -443,6 +464,21 @@
   .where {
     flex-wrap: wrap;
     align-items: center;
+  }
+  .unshare {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--k-s1);
+  }
+  .unshare p {
+    margin: 0;
+    flex: 1 1 280px;
   }
   .where .mono {
     overflow-wrap: anywhere;

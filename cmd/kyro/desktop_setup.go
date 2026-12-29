@@ -759,6 +759,10 @@ type deskSkillList struct {
 	Folders      []deskSkillFolder  `json:"folders"`
 	PromptBytes  int                `json:"promptBytes"`
 	PromptBudget int                `json:"promptBudget"`
+	// Unshared is how many of Kyro Code's skills added from links Kyro
+	// Desktop leaves out while it does not share with Kyro Code (Settings
+	// › Memory's switch): the section says so.
+	Unshared int `json:"unshared,omitempty"`
 }
 
 // deskSkillRow is one skill. State: on, off or user-only (on, started by
@@ -1128,6 +1132,9 @@ func firstNonBlank(v ...string) string {
 func deskSkills(s *config.Settings, folder string) deskSkillList {
 	set := loadedSkills(s, folder)
 	out := deskSkillList{Skills: []deskSkillRow{}, Bundles: []deskSkillBundle{}, Found: []deskSkillHarness{}, Folders: []deskSkillFolder{}, PromptBudget: deskSkillBudget}
+	if home, ok := config.CodeHome(); ok && product.Get().ID == product.KyroDesktop.ID && !s.SharesWithCode() {
+		out.Unshared = codeImports(home)
+	}
 	codeOff := codeSkillsOff(s)
 	var active []ext.Skill
 	for _, sk := range set.skills {
@@ -1349,13 +1356,17 @@ type deskMemoryActivity struct {
 // deskMemorySettings are the switches. Shared: Kyro Desktop uses Kyro
 // Code's memory and imported skills (share_with_kyro_code); SharedAvailable:
 // it can (the installed app, with Kyro Code's home reachable); Where: the
-// folder memory is kept in now.
+// folder memory is kept in now. CodeNotes and CodeImports: what Kyro Code
+// keeps that sharing brings (its notes, its skills added from links), for
+// the question before sharing is turned off.
 type deskMemorySettings struct {
 	On              bool   `json:"on"`
 	Auto            bool   `json:"auto"`
 	Shared          bool   `json:"shared"`
 	SharedAvailable bool   `json:"sharedAvailable"`
 	Where           string `json:"where"`
+	CodeNotes       int    `json:"codeNotes,omitempty"`
+	CodeImports     int    `json:"codeImports,omitempty"`
 }
 
 // deskMemoryCounts are yours, this project's notes and the machines.
@@ -1533,6 +1544,8 @@ func deskMemory(raw json.RawMessage) (any, error) {
 			// Each session's core takes its memory folder once, as it
 			// starts (main.go's memRoot): the sessions opened after this
 			// share or not, an open one keeps its folder until it ends.
+			// What turning it off leaves with Kyro Code the window asks
+			// about first (codeNotes, codeImports).
 			said = append(said, "Sharing with Kyro Code applies to the sessions opened from now on: an open session keeps the memory it started with until it ends.")
 		}
 		res.Line = strings.TrimSpace("Saved. " + strings.Join(said, " "))
@@ -1604,10 +1617,40 @@ func deskMemory(raw json.RawMessage) (any, error) {
 	_, codeOK := config.CodeHome()
 	res.Settings = deskMemorySettings{On: s.MemoryOn(), Auto: s.MemoryAutoOn(), Shared: s.SharesWithCode() && codeOK,
 		SharedAvailable: product.Get().ID == product.KyroDesktop.ID && codeOK, Where: config.MemoryRoot(s)}
+	if res.Settings.SharedAvailable {
+		res.Settings.CodeNotes, res.Settings.CodeImports = codeShares()
+	}
 	// The line is the window's own words, a note's text the user's: neither
 	// is the command line's (deskWords would make "Kyro Code" Kyro Desktop).
 	res.Line = plain(res.Line)
 	return res, nil
+}
+
+// codeShares is what Kyro Code keeps that Kyro Desktop uses while it
+// shares with it: the notes in its memory (by their files' names, none
+// read) and its imports (skills added from links); 0 and 0 where Kyro
+// Code's home is not there.
+func codeShares() (notes, imports int) {
+	home, ok := config.CodeHome()
+	if !ok {
+		return 0, 0
+	}
+	notes = memory.Open(filepath.Join(home, "memory"), memory.Options{}).CountAllFiles()
+	return notes, codeImports(home)
+}
+
+// codeImports is how many imports (kyro skill add) Kyro Code's home holds.
+func codeImports(home string) int {
+	n := 0
+	entries, _ := os.ReadDir(filepath.Join(home, "plugins"))
+	for _, en := range entries {
+		if en.IsDir() && !strings.HasPrefix(en.Name(), ".") {
+			if r, ok := skillimport.ReadRecord(filepath.Join(home, "plugins", en.Name())); ok && r.Format != "" {
+				n++ // an import: a plugin added the old way (format "") is Kyro Code's alone
+			}
+		}
+	}
+	return n
 }
 
 // deskHost is a machine as the window shows it, with its newest visits
