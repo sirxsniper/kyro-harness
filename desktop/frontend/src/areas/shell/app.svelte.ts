@@ -523,7 +523,10 @@ export class App {
   async reopen(s: Session): Promise<void> {
     const folder = s.info.folder || s.hello?.root || this.folder;
     const conversation = s.t.state.desktop?.conversation || s.info.conversation;
-    if (!folder) return;
+    // once at a time: a double-click on an ended row is two clicks, and two
+    // sessions could open the same conversation (one of them as a copy)
+    if (!folder || this.reopening.has(s.id)) return;
+    this.reopening.add(s.id);
     try {
       const info = await this.backend.openSession(conversation ? { folder, conversation } : { folder });
       if (conversation) this.openedFrom[info.id] = conversation;
@@ -532,8 +535,11 @@ export class App {
       this.forget(s.id);
     } catch (e) {
       this.toast({ level: "error", title: "The conversation did not open", body: e instanceof Error ? e.message : String(e) });
+    } finally {
+      this.reopening.delete(s.id);
     }
   }
+  private reopening = new Set<string>();
 
   private adopt(info: import("../../lib/contract").SessionInfo): void {
     if (!this.sessions.get(info.id)) this.sessions.list.push(new Session(this.backend, info));

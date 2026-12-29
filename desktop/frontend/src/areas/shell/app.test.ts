@@ -39,6 +39,15 @@ describe("an ended session opened again (kd-014)", () => {
     a.close();
   });
 
+  it("opens it once for a double-click (two clicks before the first has opened it)", async () => {
+    const { a, asked } = app();
+    const conv = "C:\\home\\sessions\\kyro\\2026-12-29T12-45-06.jsonl";
+    const s = ended(a, "s92", { conversation: conv, why: "idle" });
+    await Promise.all([a.reopen(s), a.reopen(s)]);
+    expect(asked).toEqual([{ folder: "D:\\Projects\\Kyro", conversation: conv }]);
+    a.close();
+  });
+
   it("with no conversation known, starts a new session in its folder, never another one's newest (-c)", async () => {
     const { a, asked } = app();
     const s = ended(a, "s91", { conversation: "" });
