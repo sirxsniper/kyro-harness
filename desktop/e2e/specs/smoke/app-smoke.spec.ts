@@ -33,6 +33,8 @@ test("starts, connects to the fake model, sends a message and shows the streamed
   const greet = chats.find((c) => c.turn === "greet");
   expect(greet, JSON.stringify(chats, null, 1)).toBeTruthy();
   expect(greet!.user).toBe("hello from the e2e test");
+  // Today's date came as Kyro's note after the words, not in them.
+  expect(greet!.notes ?? "").toMatch(/^<system-reminder>\n\[Kyro\] Today is /);
   expect(greet!.tools?.length ?? 0).toBeGreaterThan(5);
   expect(greet!.outcome).toBe("done");
 

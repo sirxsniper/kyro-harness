@@ -154,9 +154,12 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `agent` | Hands a task to a subagent with a clean context: a reviewer, a critic, an explorer, or a builder that makes a workflow's build or fix step. It can work in the background while Kyro carries on. | helper |
 | `jobs` | Lists the background jobs and agents, reads a job's latest output or an agent's report, waits for one, or stops it. | helper |
 | `ask_user` | Asks you one question when the code cannot decide: up to four choices, each with what it means and the recommended one marked, or your own answer in words. With you there to answer, a reply whose last line is a question waits for you: the other calls in that step that change something run only with your approval. | helper |
-| `session_search` | Finds words in this project's earlier sessions, when you refer to earlier work. | helper |
-| `save_memory` | Remembers one fact about the project or you for later sessions, or changes or forgets one by its id. Every save, change and deletion shows in the conversation. | helper |
-| `skill` | Loads a skill's instructions when a task needs them (when skills are installed). | helper |
+| `session_search` | Finds words, and the commands run, in this project's earlier sessions (or every project's), when you refer to earlier work. | helper |
+| `memory` | Memory between conversations: searches your notes (for every project), this project's and the machines Kyro worked on, saves one fact, or updates or forgets a note by its id. Every call shows in the conversation; nothing of memory is in the system prompt ([docs/memory.md](docs/memory.md)). | helper |
+| `skill` | Loads a skill's instructions as guidance when a task needs them; installs skills from a link you give (Kyro shows what they add and asks first). | helper |
+| `make_picture` | Kyro Cloud: makes a picture from a description, or changes 1 to 3 of yours; saved in `~/.kyro/media/<project>/` or where `save_as` says, and drawn in the terminal ([docs/kyro-cloud.md](docs/kyro-cloud.md)). Signed in with a Kyro account only. | web |
+| `retouch_picture` | Kyro Cloud: removes a picture's background, upscales it, restores a face, or animates one (a GIF and a WebP). | web |
+| `make_song` | Kyro Cloud: makes a song with lyrics you give or ones it writes, or instrumental, as mp3 or wav, with its lyrics in a `.txt` beside it. For personal use. | web |
 | `mcp_search`, `mcp_call` | Find and run the tools of MCP servers that are not in the model's list (see MCP tools on demand). | helper |
 | `server__tool` | Every tool of every connected MCP server. Tools the server marks read-only never ask; the others ask, in Auto too. | MCP |
 
@@ -202,18 +205,19 @@ Commits, pushes and pull requests need no command: ask in your own words, and Ky
 | `/fork` | Starts a new session from an earlier message (or a copy of all of this one) to try another way; this session stays as it is. |
 | `/worktree` | A session in a git worktree of its own, so two sessions can work on one project: `/worktree new [name]`, `list`, `merge`, `remove`. See [docs/worktrees.md](docs/worktrees.md). |
 | `/name` | Names this session, for `/resume`. |
-| `/host` | `/host user@host[:/path]` (or `kyro --host`) has the file tools and shell commands work on that machine over ssh, with diffs, permission checks and a backup of every file changed; `/host off` comes back. See [docs/host.md](docs/host.md). |
+| `/host` | `/host user@host[:/path]` (or `kyro --host`) has the file tools and shell commands work on that machine over ssh, with diffs, permission checks and a backup of every file changed; `/host off` comes back, and `/host` alone offers the machines Kyro worked on. See [docs/host.md](docs/host.md). |
 | `/copy` | Copies the last reply to the clipboard (over SSH too). |
 | `/btw` | A side question about the conversation, answered apart and kept out of it; it can be asked while Kyro works. |
-| `/skill:<name>` | Sends the message with that skill's instructions, so the model follows it without being asked to look it up. |
+| `/skill:<name>` | Sends the message with that skill's instructions as guidance, so the model uses it without being asked to look it up; what you write after the name is its arguments, and a skill only you start works too. |
 | `/new` | Starts a clean session. |
-| `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, your own agents, keybindings, the project's notes, memory and permission rules again, and says what changed. The conversation goes on. |
+| `/reload` | Loads skills, plugins, commands, guides, hooks, MCP servers, your own agents, keybindings, the project's notes and permission rules again (memory is in no prompt: nothing to load), and says what changed. The conversation goes on. |
 | `/export` | Saves the conversation as Markdown; `/export html` as a page that opens in any browser, tool calls folded, dark and light. |
 | `/search` | Finds words in this conversation and shows the message again. Each of your messages also carries a prompt mark, so Windows Terminal, iTerm2, WezTerm and kitty jump between them with their own keys. |
 | `/remote-control` | Shares this session with your Kyro console: the page's address and a QR code to open it on your phone, where you see everything the screen shows and do everything its input allows, through the same permission checks. Needs the Kyro account sign-in (`kyro login`), not an API key; `/remote-control off` ends it. `kyro --rc` starts one in the background. See [docs/remote-control.md](docs/remote-control.md). |
-| `/memory` | What Kyro remembers about this project and you: add a memory, change one or delete one. The model sees the change at once. |
+| `/memory` | What Kyro remembers between conversations: your notes, this project's and the machines it worked on with what it did there; search, add, change, undo, move (to yours, this project's or KYRO.md) or delete, and memory and automatic saving on or off. See [docs/memory.md](docs/memory.md). |
+| `/skills` | Every skill, on or off with enter, grouped by where it came from; `/skills add <link>` (or the first row) installs from a GitHub or GitLab link, a Claude Code plugin or marketplace, pi, DeepSeek Harness, a `.zip` or a folder after showing what it adds; import from another app on this computer, or use its folders in place. See [docs/skills.md](docs/skills.md). |
 | `/instructions` | Your instructions for every project (`~/.kyro/KYRO.md`) and this project's (`KYRO.md`): add a line, open the file in your editor, or show what Kyro reads. A project's KYRO.md is made the first time you add to it; a `CLAUDE.md` used until then is no longer read, and Kyro says so. |
-| `/jobs`, `/skills`, `/hooks`, `/plugins` | What is loaded and running. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
+| `/jobs`, `/hooks`, `/plugins` | What is loaded and running; `/plugins` says where an import came from and whether its hooks and servers run. `/jobs stop 3` stops one job or agent, `/jobs stop all` every one running. |
 | `/mcp` | The MCP servers: turn one on or off, reconnect it, sign in to it, see its tools or why it failed. See [docs/mcp.md](docs/mcp.md). |
 | `/bench` | Shows how Kyro does the work you do: with nothing after it, a picker of ready-made tests, your own tests and a row to type your own prompt; `/bench <prompt>` runs your words at once. It runs beside the conversation in a folder of its own, then a fresh judge scores the work out of 100, and what it made opens in the browser with its report. `/bench rate <1-10> [note]` adds your own score; `/jobs stop bench` stops a run. See [docs/bench.md](docs/bench.md#bench-in-the-screen). |
 | `/help` | Keys and commands. |
@@ -342,7 +346,7 @@ Before the context window fills, Kyro summarises older turns and keeps the lates
 
 Pictures go to the model at most 2000 pixels on the long edge ([docs/picture-size.md](docs/picture-size.md)), summaries carry exact lists of the files read and changed ([docs/compaction-file-lists.md](docs/compaction-file-lists.md)), and `kyro -c` and `--resume` reopen at the session's reasoning level ([docs/reopen-effort.md](docs/reopen-effort.md)).
 
-**The server's cache is kept.** A server reads a conversation that goes on from its cache in a moment, but a changed start, or another conversation in between, makes it read everything again: a minute for a long chat. So nothing earlier in a conversation is ever rewritten (long tool output is cut once, when it arrives, with the full text kept in a file); the summary is asked for at the end of the conversation as it stands, at its own reasoning level; a change to Kyro's instructions mid-conversation (a memory edited, `/reload`, a new day) reaches the model as a short note at its next step, and the new instructions take over at the next summary or new conversation. A server that keeps one conversation in its cache at a time, as the Kyro console does, gets one agent at a time: the agent that called last keeps the server while it runs quick tools between its steps, and gives it up when its turn ends or it waits on something long. The main conversation never waits. A server seen keeping several conversations runs agents side by side. In one live test with two explorers, this cut what the server had to read again from 37% of all prompt tokens to 18%, and each agent's next step from 3 to 7 seconds to under one.
+**The server's cache is kept.** A server reads a conversation that goes on from its cache in a moment, but a changed start, or another conversation in between, makes it read everything again: a minute for a long chat. So nothing earlier in a conversation is ever rewritten (long tool output is cut once, when it arrives, with the full text kept in a file); the summary is asked for at the end of the conversation as it stands, at its own reasoning level; a change to Kyro's instructions mid-conversation (a KYRO.md edited, `/reload`, a skill turned on or off) reaches the model as a short note at its next step, and the new instructions take over at the next summary or new conversation. A server that keeps one conversation in its cache at a time, as the Kyro console does, gets one agent at a time: the agent that called last keeps the server while it runs quick tools between its steps, and gives it up when its turn ends or it waits on something long. The main conversation never waits. A server seen keeping several conversations runs agents side by side. In one live test with two explorers, this cut what the server had to read again from 37% of all prompt tokens to 18%, and each agent's next step from 3 to 7 seconds to under one.
 
 **Servers that say what they run at once.** Agents, windows and long reads follow what the server says: see [docs/parallel-agents.md](docs/parallel-agents.md).
 
@@ -352,9 +356,11 @@ Pictures go to the model at most 2000 pixels on the long edge ([docs/picture-siz
 
 **Ultracode and the filter.** A Kyro console offers two switches for its models: Ultracode (extra passes, slower and smarter) and the filter (off, the replies are uncensored). `/ultracode` and `/filter` turn them on or off, for a model that offers them, and `/settings` has them too. The choice is kept for that server and sent with every request of the conversation and its agents; bench runs keep the defaults. Ultracode works only with thinking on, and Kyro says so when the reasoning level turns thinking off. The status bar shows `ULTRACODE`, with a moving wave, while it is on, and `▲ UNCENSORED` while the filter is off; a click on either turns it off. The console keeps one model loaded at a time: Kyro never sends a request naming another, which would load it, and says which one is loaded instead; `/model` loads one only when you say yes, and ctrl+s answers now while a reply thinks. See [docs/console.md](docs/console.md).
 
+**Kyro Cloud.** Signed in to a Kyro console with your Kyro account, `/model` has a **Kyro Cloud** heading with **Sparky** under it (chat, 1M context, sees pictures; `--model "Kyro Cloud/Sparky"`), which runs on the console's own service and loads nothing on its PC. Every chat model, local ones too, also gets `make_picture`, `retouch_picture` and `make_song` (about 700 tokens a request; `"kyro_cloud": {"tools": false}` in `~/.kyro/settings.json` turns them off). Their calls send words and pictures to the console, so they are judged as the web is: asked in Ask, allowed in Auto, and `kyro -p` needs `--mode auto` or `--allow make_picture`. The files go to `~/.kyro/media/<project>/`; `/connect` has a Kyro Cloud row. A console set up with an API key has none of it. See [docs/kyro-cloud.md](docs/kyro-cloud.md).
+
 **Weekly limits.** A server that gives an account a weekly allowance, as the Kyro console does, shows on the status bar: `Kyro 42% · resets Mon 09:00`, red from 90%. The request that reaches 100% is the week's last turn: Kyro shows its reply and ends the turn there, with no checks, reminders, compaction or new agents after it, stops any background agents, and says `Weekly limit reached · resets Mon 09:00`. Until the reset, a message gets the server's own answer as a calm line, never an error. Servers without a weekly limit show nothing and behave as before.
 
-API keys live in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager) or in environment variables; where there is no key store (Linux without `secret-tool`), or it refuses a key, they go in `~/.kyro/keys.json`, readable only by you. `kyro doctor` names the place. Never in settings files. Nothing leaves your machine except calls to the model you chose, web search and page reads through Exa, and the check for a new version on GitHub, which `/settings` → Updates turns off ([privacy policy](docs/PRIVACY.md)).
+API keys live in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager) or in environment variables; where there is no key store (Linux without `secret-tool`), or it refuses a key, they go in `~/.kyro/keys.json`, readable only by you. `kyro doctor` names the place. Never in settings files. Nothing leaves your machine except calls to the model you chose, web search and page reads through Exa, Kyro Cloud's calls when you are signed in with a Kyro account, the skills and plugins you add from a link, and the check for a new version on GitHub, which `/settings` → Updates turns off ([privacy policy](docs/PRIVACY.md)).
 
 ## Code intelligence
 
@@ -397,6 +403,8 @@ description: Cut a release: version bump, changelog, tag.
 ```
 
 Skills written for another tool load too: list their folders in `~/.kyro/settings.json`, as in `"other_skills": ["~/.codex/skills"]`. `~` and `${NAME}` work, a name Kyro already has keeps Kyro's own, and `/skills` says which folder each came from.
+
+**Skills from a link.** Paste a link in the chat ("add this skill https://github.com/anthropics/skills/tree/main/skills/pdf"), or use `/skills add <link>` or `kyro skill add <link>`: GitHub and GitLab repos, folders and `SKILL.md` links, Claude Code plugins and marketplaces, pi skills and packages, DeepSeek Harness skills, `.zip`/`.skill` files, `npm:` packages and folders. Kyro fetches only the folders asked for, over https, shows what the import adds and asks once; nothing in it runs at install, and its hooks and MCP servers stay off until you turn them on. An install command from a README (`npx skills add …`, `pi install …`, `claude plugin install …`) is read for its source, never run. `/skills` turns each skill on or off and finds skills of Claude Code, pi and DeepSeek Harness on this computer. The list of skills is part of the start of every conversation and changes only at the next new one, so the server keeps its stored start. See [docs/skills.md](docs/skills.md).
 
 **Guides.** A short rule given at the moment it applies, one Markdown file each in `~/.kyro/guides/` or `.kyro/guides/`. Ask Kyro to write one: its built-in `create-guide` skill knows when a guide beats a line in KYRO.md, a skill or a hook.
 
@@ -496,6 +504,10 @@ changelog/
 
 `kyro plugin add <git URL or folder>` shows exactly what a plugin adds, including every command its hooks and servers run, and asks before installing it (`--project` installs it into the project's `.kyro/plugins`). `kyro plugin list`, `update`, `remove`, `enable` and `disable` manage them; an update asks again when what runs has changed. `/plugins` shows what is loaded and `/settings` → Plugins turns one on or off. Ask Kyro to make one: its built-in `create-plugin` guidance covers when a plugin beats a single skill, every part of the folder, and how to test it. Details in [docs/plugins.md](docs/plugins.md).
 
+## Memory
+
+Kyro remembers between conversations: notes for every project (about you and your machines), notes for this project, and a record of the machines it worked on over ssh, scp or pct with what it ran there. None of it is in the system prompt, so a new conversation starts with the same bytes. It is read only when it is needed: when your message names something memory knows (an IP, a container such as CT 132, a name from your `~/.ssh/config`, a saved subject), the matching notes ride on that message; the model searches it with the `memory` tool when the work depends on earlier work; "write fizzbuzz.py" reads nothing. The model saves what a later conversation will need (one fact per note, the same subject updated rather than saved twice, never a password or key), and Kyro reminds it once when it worked on a machine memory has no note about. A rule for how to work ("always use pnpm") goes to `KYRO.md`, which is read in every conversation. `/memory` and `kyro memory` show, search and change it; memory and automatic saving each turn on or off there and in `/settings`. Kyro Desktop shares Kyro Code's memory when both are on the computer. See [docs/memory.md](docs/memory.md).
+
 ## From the command line
 
 | Command | What it does |
@@ -536,6 +548,8 @@ changelog/
 | `kyro setup` | Connects a model server. |
 | `kyro bench` | Runs the eval tasks (`--set basic`, `hard` or `all`, `--repeat N`) and measures speed. |
 | `kyro mcp add <name> …` | Adds an MCP server after showing what it saves. `kyro mcp help` lists `list`, `remove`, `doctor`, `login` and `logout`. |
+| `kyro skill add <link>` | Installs skills from a link (GitHub, GitLab, Claude Code plugins and marketplaces, pi, DeepSeek Harness, `.zip`, `npm:`, a folder) after showing what they add; `kyro skill help` lists `list`, `on`, `off`, `update`, `remove`, `rollback`, `programs`, `find`, `link` and `unlink`. See [docs/skills.md](docs/skills.md). |
+| `kyro memory` | `list`, `search`, `hosts`, `show`, `edit`, `undo`, `forget`, `on`/`off`, `auto on`/`off`, `export`: memory from the shell. `kyro --no-memory` starts a session that neither finds nor saves it. See [docs/memory.md](docs/memory.md). |
 | `kyro plugin add <git URL or folder>` | Installs a plugin after showing what it adds. `kyro plugin help` lists `list`, `update`, `remove`, `enable` and `disable`. |
 | `kyro uninstall` | Removes Kyro. |
 
@@ -553,8 +567,12 @@ changelog/
 | `.kyro/commands/`, `.kyro/skills/`, `.kyro/guides/` | The project's commands, skills and guides. |
 | `.agents/skills/` | Skills in the shared `.agents` folder, read too in a trusted folder (Kyro's own win when names clash). |
 | `~/.kyro/guides/` | Your guides for every project. |
-| `~/.kyro/plugins/`, `.kyro/plugins/` | Your plugins and the project's. |
-| `~/.kyro/sessions/`, `memory/`, `snapshots/` | Session logs, memory notes and undo snapshots. |
+| `~/.kyro/plugins/`, `.kyro/plugins/` | Your plugins and the project's, and the skills added from links (an import's hooks and MCP servers in its `.kyro-import/programs.json`). |
+| `~/.kyro/plugins-data/` | A plugin's own data between runs (`${KYRO_PLUGIN_DATA}`). |
+| `~/.kyro/media/` | The pictures and songs Kyro Cloud made, a folder per project. |
+| `~/.kyro/cache/kyro-cloud/` | Kyro Cloud's last state per console (no token in it), so a start never waits for the console. |
+| `~/.kyro/sessions/`, `snapshots/` | Session logs and undo snapshots. |
+| `~/.kyro/memory/` | Memory: `user/` your notes for every project, one folder per project, `hosts/` the machines Kyro worked on. Never in the system prompt. |
 | `~/.kyro/agents/`, `.kyro/agents/` | Your own agents and the project's. |
 | `~/.kyro/commands/`, `~/.kyro/skills/` | Your commands and skills for every project. |
 | `~/.kyro/keybindings.json` | Your own keys (`/hotkeys`). |

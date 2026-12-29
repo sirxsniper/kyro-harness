@@ -16,6 +16,7 @@ import { defaultPrefs } from "../../contract";
 import { MockCore } from "./core";
 import { allScenarios } from "./scenarios";
 import { mockSetup } from "./setup";
+import { mockSkills } from "./skills";
 
 type Listener = (payload: unknown) => void;
 
@@ -73,7 +74,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     cores,
     async boot(): Promise<BootInfo> {
       return {
-        app: { name: "Kyro Desktop", version: "0.1.2-mock", coreVersion: "mock", platform: "windows", home: "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop", dev: true, isolated: false, portable: false },
+        app: { name: "Kyro Desktop", version: "0.1.3-mock", coreVersion: "mock", platform: "windows", home: "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop", dev: true, isolated: false, portable: false },
         prefs,
         window: { maximised: false, fullscreen: false, focused: true, name: "main" },
         projects,
@@ -121,6 +122,9 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     async pickSave(req) {
       return "D:\\Projects\\" + (req.filename || "export.md");
     },
+    async saveBlob(req) {
+      return "C:\\Users\\you\\Music\\" + req.name;
+    },
     async clipboardWrite(text) {
       try {
         await navigator.clipboard.writeText(text);
@@ -132,7 +136,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       return `${text} (edited in the mock's editor)`;
     },
     async update() {
-      return { current: "0.1.2-mock", latest: "0.1.3", available: true, state: "idle", notes: "- Faster start" };
+      return { current: "0.1.3-mock", latest: "0.1.4", available: true, state: "idle", notes: "- Faster start" };
     },
     async installUpdate() {},
     async installVersion() {},
@@ -143,7 +147,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
           { name: "Kyro", kind: "openai", preset: "kyro", url: "https://kyro.skynest.uk/v1", hasKey: false, signedIn: true, account: "Daniel", exists: false },
           { name: "OpenAI", kind: "openai", preset: "openai", url: "https://api.openai.com/v1", hasKey: true, signedIn: false, exists: false },
         ],
-        instructions: true, skills: 4, commands: 2, agents: 1, guides: 0, mcpServers: 2, plugins: 0, memory: 3, exaKey: true, settings: true,
+        instructions: true, skills: 4, commands: 2, agents: 1, guides: 0, mcpServers: 2, plugins: 0, memory: 3, memory_shared: true, plugins_shared: 3, exaKey: true, settings: true,
       };
     },
     async import(choice) {
@@ -185,9 +189,20 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
     async conversationTurns(path) {
       const c = projects.flatMap((p) => p.recent).find((x) => x.path === path);
       if (!c) throw new Error("that is not a saved conversation of this app's");
+      const media = "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop\\media\\kyro-console\\";
       return [
         { index: 0, user: c.title, replies: ["I'll start with the settings page: the form reads its colours from fixed values."], tools: 4 },
-        { index: 1, user: "Keep the toggle's choice when the page reloads", replies: ["Done: the choice is saved on the member's profile, and the page reads it before it draws."], tools: 6 },
+        {
+          index: 1,
+          user: "Keep the toggle's choice when the page reloads",
+          replies: ["Done: the choice is saved on the member's profile, and the page reads it before it draws."],
+          tools: 6,
+          // what its Kyro Cloud calls made (the sessions view lists them with Open and Show in folder)
+          media: [
+            { kind: "picture", path: media + "2026-12-26-010500-toggle-icon.png", name: "2026-12-26-010500-toggle-icon.png", title: "A toggle icon" },
+            { kind: "song", path: media + "2026-12-26-011000-night-mode.mp3", name: "2026-12-26-011000-night-mode.mp3", title: "Night Mode", seconds: 119.6 },
+          ],
+        },
         { index: 2, user: "Run the tests again", replies: ["npm test: 18 passed."], tools: 1 },
       ];
     },
@@ -270,6 +285,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       return { path: "C:\\mock\\attach\\" + name, name, size: 96210, mime: "image/png", kind: "picture" as const, ref, preview: "/icon.png" };
     },
     ...mockSetup(),
+    ...mockSkills(),
     async attachData(name, mime) {
       return { path: "C:\\mock\\attach\\" + name, name, size: 2048, mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const), ref: { blob: "0".repeat(64), name, size: 2048, content_type: mime, kind: mime.startsWith("image/") ? ("picture" as const) : ("text" as const) } };
     },

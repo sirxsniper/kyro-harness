@@ -39,12 +39,36 @@ var (
 	reSecretName = regexp.MustCompile(`\b` + SecretPrefix + `[0-9]+\b`)
 	rePrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	reToken      = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,})`)
-	reURLLogin   = regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:([^\s@/]+)@`)
-	reFlag       = regexp.MustCompile(`\bsshpass\s+-p\s*(\S+)|\bcurl\b[^\n]*?\s(?:-u|--user)\s+[^\s:]+:(\S+)`)
-	reEnvLike    = regexp.MustCompile(`\b[A-Za-z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_KEY|APIKEY)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
-	rePassword   = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pass|pwd|parola|parolă)(\s*[:=]\s*|\s+(?:is|was|=|:|-)\s+|\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
-	reKeyWord    = regexp.MustCompile(`(?i)\b(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|token|secret)(\s*[:=]\s*|\s+is\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// More tokens that are one whatever is around them: a JWT, Stripe's
+	// secret keys, a Slack webhook, a Telegram or Discord bot's token, a
+	// Tailscale auth key.
+	reTokenShape = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|https://hooks\.slack\.com/services/[A-Za-z0-9_/-]{20,}|\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}|\b[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,40}\b|\btskey-[a-z]+-[A-Za-z0-9-]{10,}`)
+	// Authorization: Bearer X / Basic X / Token X.
+	reAuthValue = regexp.MustCompile(`(?i)\b(?:authorization\s*:\s*)?(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{16,})`)
+	reURLLogin  = regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:([^\s@/]+)@`)
+	reFlag      = regexp.MustCompile(`\bsshpass\s+-p\s*(\S+)|\bcurl\b[^\n]*?\s(?:-u|--user)\s+[^\s:]+:(\S+)|\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n|;&]*?\s-p([^\s"'$-][^\s"']*)`)
+	// aws_secret_access_key = X, db_password: X: a key's name in lower case.
+	reLowerKey = regexp.MustCompile(`(?i)\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:secret_access_key|secret_key|access_key|api_key|apikey|client_secret|auth_token|access_token|token|secret|password|passwd)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
+	reEnvLike  = regexp.MustCompile(`\b[A-Za-z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_KEY|APIKEY)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
+	rePassword = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pass|pwd|parola|parolă)(\s*[:=]\s*|\s+(?:is|was|=|:|-)\s+|[ \t]+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	reKeyWord  = regexp.MustCompile(`(?i)\b(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|token|secret)(\s*[:=]\s*|\s+is\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// "my root password there is X", "the password of CT 132 is X", "my
+	// root password on the Proxmox host 192.0.2.4 is X": a few words (up to
+	// eight) between the password word and "is". The value must look like
+	// a password (passwordLike), so "the password reset page is broken" is
+	// talk, not a secret.
+	rePasswordFar = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pwd|parola|parolă)((?:[ \t]+[^\s:=,;!?]*[^\s:=,;.!?]){1,8}?(?:[ \t]*[:=][ \t]*|[ \t]+(?:is|was|are|-)[ \t]+))("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// A dotted name in code (process.env.BRAVE_API_KEY, config.api_key,
+	// self.token): where a value is read from, not the value.
+	reCodeRef = regexp.MustCompile(`^[A-Za-z_$][\w$]{0,31}(?:\.[A-Za-z_$][\w$]{0,31})+$`)
+	// reSlashLogin is a login written "user / password" after the word:
+	// "pve login root / Hunter2-xyz9", "credentials: admin/S3cret-pw".
+	reSlashLogin = regexp.MustCompile(`(?i)\b(?:login|logon|log in|sign[ -]?in|credentials|creds)\b[ \t]*:?[ \t]*[^\s/:@]+[ \t]*/[ \t]*(\S+)`)
 )
+
+// keyKind are the names of kinds of key that "login root / ed25519" names
+// (how to get in, not a password).
+var keyKind = map[string]bool{"ed25519": true, "ed448": true, "x25519": true, "rsa2048": true, "rsa3072": true, "rsa4096": true, "ecdsa256": true, "ecdsa384": true, "nistp256": true, "nistp384": true, "sha256": true, "sha512": true}
 
 // Words that follow "password is" or "password:" without being one.
 var notSecret = map[string]bool{}
@@ -100,6 +124,19 @@ func findSecrets(text string) []secretSpan {
 	for _, m := range reToken.FindAllStringIndex(text, -1) {
 		add(m[0], m[1], "token")
 	}
+	for _, m := range reTokenShape.FindAllStringIndex(text, -1) {
+		add(m[0], m[1], "token")
+	}
+	for _, m := range reAuthValue.FindAllStringSubmatchIndex(text, -1) {
+		if v := text[m[2]:m[3]]; plausibleSecret(v, true) && strings.IndexFunc(v, unicode.IsDigit) >= 0 {
+			add(m[2], m[3], "token")
+		}
+	}
+	for _, m := range reLowerKey.FindAllStringSubmatchIndex(text, -1) {
+		if v := text[m[2]:m[3]]; plausibleSecret(v, true) && !codeRef(strings.Trim(v, `"'`)) && (passwordLike(strings.Trim(v, `"'`)) || len(v) >= 16) {
+			add(m[2], m[3], kindOf(text[m[0]:m[2]]))
+		}
+	}
 	for _, m := range reURLLogin.FindAllStringSubmatchIndex(text, -1) {
 		add(m[2], m[3], "password")
 	}
@@ -115,7 +152,7 @@ func findSecrets(text string) []secretSpan {
 			add(m[2], m[3], kindOf(text[m[0]:m[2]]))
 		}
 	}
-	for _, re := range []*regexp.Regexp{rePassword, reKeyWord} {
+	for _, re := range []*regexp.Regexp{rePassword, reKeyWord, rePasswordFar} {
 		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
 			if m[0] > 0 && !strings.ContainsRune(" \t\n\"'(,;[{", rune(text[m[0]-1])) {
 				continue // "pass" inside a word, or inside a password
@@ -126,10 +163,20 @@ func findSecrets(text string) []secretSpan {
 			if re == reKeyWord && !strong && len(v) < 16 {
 				continue
 			}
-			if bare && !passwordLike(v) || !plausibleSecret(v, strong) {
+			// After a bare "pass", a flag or code is what is passed
+			// ("pass --author", "pass `keep_vba=True`"), not a password.
+			if bare && (strings.HasPrefix(v, "-") || strings.HasPrefix(v, "`")) {
+				continue
+			}
+			if (bare || re == rePasswordFar) && !passwordLike(v) || !plausibleSecret(v, strong && re != rePasswordFar) {
 				continue
 			}
 			add(m[4], m[5], kindOf(text[m[0]:m[2]]))
+		}
+	}
+	for _, m := range reSlashLogin.FindAllStringSubmatchIndex(text, -1) {
+		if v := strings.Trim(text[m[2]:m[3]], `"'.,;)`); passwordLike(v) && plausibleSecret(text[m[2]:m[3]], false) && !strings.Contains(v, "/") && !keyKind[strings.ToLower(v)] {
+			add(m[2], m[3], "password")
 		}
 	}
 	// In order, without overlaps: the first (widest) found wins.
@@ -168,8 +215,14 @@ func plausibleSecret(v string, strong bool) bool {
 	if strings.Contains(low, "password") || strings.Contains(low, "secret") || strings.Contains(low, "token") || strings.Contains(v, SecretPrefix) {
 		return false
 	}
+	if placeholder(low) {
+		return false // "your-api-key-here", "YOUR_API_KEY": where the user's key goes
+	}
 	if quoted := len(v) > 1 && (v[0] == '"' || v[0] == '\''); quoted {
 		return true
+	}
+	if codeRef(t) {
+		return false
 	}
 	letters := strings.IndexFunc(t, func(r rune) bool { return !unicode.IsLower(r) }) < 0
 	if !strong && letters && (strings.HasSuffix(t, "ed") || strings.HasSuffix(t, "ing") || len(t) < 3) {
@@ -182,21 +235,53 @@ func plausibleSecret(v string, strong bool) bool {
 	return true
 }
 
+// codeRoots start a dotted name that code reads a value from.
+var codeRoots = map[string]bool{"process": true, "os": true, "env": true, "environ": true, "config": true, "cfg": true,
+	"conf": true, "settings": true, "self": true, "this": true, "import": true, "window": true, "opts": true,
+	"options": true, "args": true, "params": true, "req": true, "request": true, "ctx": true, "context": true,
+	"app": true, "secrets": true, "vars": true, "inputs": true, "system": true, "deno": true, "bun": true}
+
+// reEnvName is an environment variable's name (BRAVE_API_KEY).
+var reEnvName = regexp.MustCompile(`^[A-Z][A-Z0-9]*_[A-Z0-9_]+$`)
+
+// codeRef reports whether t is a dotted name code reads a value from
+// (process.env.BRAVE_API_KEY, config.api_key, self.token), not a value.
+func codeRef(t string) bool {
+	if !reCodeRef.MatchString(t) {
+		return false
+	}
+	parts := strings.Split(t, ".")
+	return codeRoots[strings.ToLower(parts[0])] || reEnvName.MatchString(parts[len(parts)-1])
+}
+
+// placeholder reports whether low (lower case) is where an example asks
+// for the user's own key: your-api-key-here, YOUR_TOKEN, <placeholder>.
+func placeholder(low string) bool {
+	low = strings.Trim(low, `"'`)
+	return strings.HasPrefix(low, "your-") || strings.HasPrefix(low, "your_") || strings.HasSuffix(low, "-here") ||
+		strings.HasSuffix(low, "_here") || strings.Contains(low, "placeholder")
+}
+
 // passwordLike: a word written straight after "password", with no colon
-// or "is", is taken as one only when it looks like one.
+// or "is", is taken as one only when it looks like one: a digit or a
+// symbol in it, or a capital letter after its first. Words joined by
+// dashes or underscores ("already-escaped", "return_code") and a word with
+// a capital first letter ("Protection") are words.
 func passwordLike(v string) bool {
-	var lower, upper, other bool
-	for _, r := range v {
+	v = strings.TrimRight(v, ".,;:)")
+	var lower, innerUpper, other bool
+	for i, r := range v {
 		switch {
 		case unicode.IsLower(r):
 			lower = true
 		case unicode.IsUpper(r):
-			upper = true
+			innerUpper = innerUpper || i > 0
+		case r == '-' || r == '_':
 		default:
 			other = true
 		}
 	}
-	return len(v) >= 6 && (other || lower && upper)
+	return len(v) >= 6 && (other || lower && innerUpper)
 }
 
 // Keep takes the secrets out of text: each stands there as its name, the

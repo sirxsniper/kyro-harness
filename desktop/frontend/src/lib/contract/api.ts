@@ -12,6 +12,7 @@ import type {
   Prefs,
   PrefsPatch,
   QuitResult,
+  SaveBlobRequest,
   UpdateInfo,
   UserTheme,
   WindowAction,
@@ -20,7 +21,7 @@ import type {
 import type { Conversation, ConversationTurn, ImportChoice, ImportOffer, ImportResult, Project } from "./projects";
 import type { AlertEvent, AttachFile, CloseResult, Completion, FrameEvent, OpenEvent, OpenSessionRequest, SessionEvent, SessionInfo } from "./sessions";
 import type { SessionCommand } from "./protocol";
-import type { DoctorReport, EngineFileRequest, MCPRequest, PluginRequest, SetupResult } from "./setup";
+import type { DoctorReport, EngineFileRequest, MCPRequest, MemoryRequest, MemoryResult, PluginRequest, SetupResult, SkillList, SkillListRequest, SkillRequest } from "./setup";
 
 export interface Backend {
   // ---- app and window
@@ -33,6 +34,8 @@ export interface Backend {
   pickFolder(req: PickRequest): Promise<string>;
   pickFiles(req: PickRequest): Promise<string[]>;
   pickSave(req: PickRequest): Promise<string>;
+  /** Save a copy…: asks where (the system's dialog) and copies the file from the blob cache by its SHA-256; "" when cancelled. */
+  saveBlob(req: SaveBlobRequest): Promise<string>;
   clipboardWrite(text: string): Promise<void>;
   /** Opens text in the user's editor; resolves with it as saved when the editor closes. */
   editText(text: string): Promise<string>;
@@ -84,6 +87,13 @@ export interface Backend {
   setReservedPorts(ports: string[]): Promise<string[]>;
   /** Opens one of the engine's files in the editor (made when missing); resolves with its path. */
   openEngineFile(req: EngineFileRequest): Promise<string>;
+  /** kyro skill: add (from a link, a folder, another app), update, remove, rollback, on, off, programs, link, unlink.
+   * A question comes back as ask (with its id: sent back in asked or picksFor with the answer, CONTRACT.md 4b). */
+  skill(req: SkillRequest): Promise<SetupResult>;
+  /** Every skill for a folder, where each is from and whether it is on; other apps' skills on this computer. */
+  skillList(req: SkillListRequest): Promise<SkillList>;
+  /** Memory's notes, machines and switches: list, search, add, change, move, undo, delete, hosts, host_forget, get/set_settings. */
+  memory(req: MemoryRequest): Promise<MemoryResult>;
   /** Themes of the user's own, then the plugins' (Settings › Appearance › Your own…). */
   themes(): Promise<UserTheme[]>;
   /** Reads a theme file (Kyro Desktop's or Kyro Code's) and keeps a copy among the user's own. */
@@ -117,6 +127,7 @@ export const goMethods: Record<Exclude<keyof Backend, "on">, string> = {
   pickFolder: "PickFolder",
   pickFiles: "PickFiles",
   pickSave: "PickSave",
+  saveBlob: "SaveBlob",
   clipboardWrite: "ClipboardWrite",
   editText: "EditText",
   update: "Update",
@@ -150,6 +161,9 @@ export const goMethods: Record<Exclude<keyof Backend, "on">, string> = {
   reservedPorts: "ReservedPorts",
   setReservedPorts: "SetReservedPorts",
   openEngineFile: "OpenEngineFile",
+  skill: "Skill",
+  skillList: "SkillList",
+  memory: "Memory",
   themes: "Themes",
   importTheme: "ImportTheme",
   saveTheme: "SaveTheme",

@@ -11,7 +11,7 @@
   import type { TurnEndFields } from "../../../lib/contract";
   import type { Session } from "../../../lib/session/store.svelte";
 
-  let { session, embedded = false }: { session: Session; embedded?: boolean } = $props();
+  let { session, embedded = false, item }: { session: Session; embedded?: boolean; /** A picture to open in the viewer at once (its sha, or an animation's GIF): a click on a picture in the conversation. */ item?: string } = $props();
 
   type Filter = "all" | "seen" | "wrong" | "missing";
   let filter = $state<Filter>("all");
@@ -39,6 +39,26 @@
     return w > 0 ? `${Math.min(100, (w / 1280) * 100).toFixed(2)}%` : "100%";
   }
   const failed = $state<Record<string, boolean>>({});
+  // A picture asked for (a click in the conversation) opens in the viewer
+  // once it is listed; closing the viewer goes back to the conversation.
+  let opened = "";
+  let back = false;
+  $effect(() => {
+    if (!item || opened === item) return;
+    const i = pictures.findIndex((p) => p.sha === item || p.moving === item);
+    if (i >= 0) {
+      opened = item;
+      open = i;
+      back = !embedded;
+    }
+  });
+  function closed() {
+    open = undefined;
+    if (back) {
+      back = false;
+      navigate("conversation");
+    }
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -122,7 +142,7 @@
           {:else}
             {#if p.note}<p class="said">{p.note}</p>{/if}
           {/each}
-          <p class="when">{ago(p.at)} · turn {p.turn}</p>
+          <p class="when">{ago(p.at)} · {p.turn ? "turn " + p.turn : "earlier"}{p.kind === "made" ? " · Kyro Cloud" : ""}{p.moving ? " · moving" : ""}</p>
         </article>
       {/each}
     </div>
@@ -135,7 +155,7 @@
 
 {#if open !== undefined}
   {#await import("./Lightbox.svelte") then m}
-    <m.default {pictures} bind:index={open} onclose={() => (open = undefined)} root={session.info?.folder} />
+    <m.default {pictures} bind:index={open} onclose={closed} root={session.info?.folder} />
   {/await}
 {/if}
 

@@ -44,6 +44,19 @@ func TestStatusCommandFirstLine(t *testing.T) {
 	}
 }
 
+// With no sh on PATH (Windows with Git for Windows as it installs: Git\cmd
+// only, as Kyro Desktop started from the Start menu has it), the status
+// command runs in the shell the shell tool uses: the RC window run's
+// settings-app-look.spec.ts:14 found the status bar empty after 25 s when
+// the app was started from PowerShell.
+func TestStatusCommandWithoutShOnPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", t.TempDir()) // a folder with no programs in it
+	if got := runStatusCommand(`echo "branch main"`, dir, 5*time.Second); got != "branch main" {
+		t.Fatalf("no sh on PATH: %q", got)
+	}
+}
+
 func TestSlowStatusCommandIsStopped(t *testing.T) {
 	start := time.Now()
 	got := runStatusCommand("echo early; sleep 5; echo late", t.TempDir(), 200*time.Millisecond)

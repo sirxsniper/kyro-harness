@@ -56,6 +56,10 @@ type Backend interface {
 	PickFiles(ctx context.Context, req PickRequest) ([]string, error)
 	// PickSave asks where to save a file (empty when cancelled).
 	PickSave(ctx context.Context, req PickRequest) (string, error)
+	// SaveBlob asks where to save a copy of a file of the session (a
+	// picture or a song Kyro made) and copies it there: the file comes only
+	// from the blob cache, by its SHA-256. "" when cancelled.
+	SaveBlob(ctx context.Context, req SaveBlobRequest) (string, error)
 	// ClipboardWrite puts text on the clipboard.
 	ClipboardWrite(text string) error
 	// EditText opens text in the user's editor (Notepad on Windows,
@@ -171,6 +175,21 @@ type Backend interface {
 	// the project's, the settings, the memory folder…) in the user's
 	// editor, made first when missing, and returns its path.
 	OpenEngineFile(req EngineFileRequest) (string, error)
+	// Skill adds, updates, removes, turns on or off skills from a link or
+	// another app, as kyro skill does; a question it asks comes back as
+	// Ask (with its ID, sent back as Asked or PicksFor with the answer).
+	// The window always names the folder (Folder: the project, else the
+	// app's own home: a folder with no project's skills).
+	Skill(req SkillRequest) (SetupResult, error)
+	// SkillList is every skill for a folder, with where each is from and
+	// whether it is on, the imports, other apps' skills found on this
+	// computer and the other tools' folders used in place. No session is
+	// needed.
+	SkillList(req SkillListRequest) (SkillList, error)
+	// Memory lists, searches and changes memory notes and machines, and
+	// its switches (memory, automatic saving, sharing with Kyro Code). No
+	// session is needed.
+	Memory(req MemoryRequest) (MemoryResult, error)
 
 	// ---- themes of the user's own and the plugins' (themes.go) ----
 

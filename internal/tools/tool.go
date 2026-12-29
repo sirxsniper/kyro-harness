@@ -21,6 +21,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
+	"github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/sandbox"
 )
@@ -51,6 +52,37 @@ type Result struct {
 	// Link is a file or an address the screen's line for the call links
 	// to, such as the picture a screenshot saved ("" for none).
 	Link string
+	// Exit is run_shell_command's exit code: -1 when the command did not
+	// end by itself (stopped, timed out, left running, a background job)
+	// or never ran; 0 for every other tool. Ran reports whether the
+	// command started: false when it was refused (a sleep to wait, a
+	// reserved port, calls of the jobs tool written in it, a folder that
+	// is not there), when it could not start (the shell, the host's
+	// connection) and for every other tool, so a result of a command that
+	// never ran is never taken for one that ended well.
+	Exit int
+	Ran  bool
+	// Media are files the call made, for the screen and the conversation's
+	// record (Kyro Cloud's pictures and songs).
+	Media []Media
+}
+
+// Media is a file a tool made for the user to see or hear: shown and kept,
+// never sent to the model (Images is for that).
+type Media struct {
+	Kind       string // "image" | "audio"
+	MIME, Path string
+	SHA        string   // sha256 of the saved file (hex), computed while saving
+	Data       []byte   // pictures up to 8 MiB, for the screen; audio nil (read from Path)
+	Poster     []byte   // a still PNG for a moving picture (GIF), shown instead of it
+	Also       []string // other files of the same result (the WebP of an animation)
+	Width      int
+	Height     int
+	Seconds    float64
+	Bytes      int64
+	Title      string
+	Style      string
+	Lyrics     string
 }
 
 // FileChange is one file as it was before a tool changed it and after.
@@ -79,6 +111,9 @@ type Question struct {
 	// Show is a document printed into the conversation before the question,
 	// such as a plan to approve.
 	Show string
+	// Plain: Show is drawn as written, never read as Markdown (an import's
+	// preview, where a hook's * or [x](y) is part of what it runs).
+	Plain bool
 	// Other names the last choice, which opens a text field (default
 	// "Something else", "type your own answer").
 	Other, OtherDetail string
@@ -209,7 +244,30 @@ type Env struct {
 	// works on a record of its own, so what it finds goes there through
 	// this. nil on the main agent, whose own record holds the workflow.
 	ReviewFails func(where string, failed map[string]string)
+
+	// Memory is the memory between conversations (nil: none here, as in
+	// a bench run), MemProject this project's name in it (the slug of its
+	// folder), and MemoryMode whether memory is on and whether it saves by
+	// itself (nil: both on).
+	Memory     *memory.Store
+	MemProject string
+	MemoryMode func() (on, auto bool)
+	// UserSaid reports whether the user's own words in this conversation
+	// hold a link or folder (any case; a trailing / or .git aside; owner/repo
+	// for its GitHub address): a skill to install that the model found
+	// itself is asked about first. nil: nothing counts as said.
+	UserSaid func(source string) bool
+	// Bypass reports whether the session's permission mode is Bypass (nil:
+	// it is not).
+	Bypass func() bool
+	// ReadOnly: the turn runs a command that changes no files (/ask, /plan's
+	// reading), so nothing is installed.
+	ReadOnly bool
 }
+
+// MemoryGuard refuses text memory must never keep (a password, key or
+// token). The memory tool sets it; until then it lets everything through.
+var MemoryGuard = func(text string) error { return nil }
 
 // Tool is one callable tool.
 type Tool interface {
@@ -274,6 +332,35 @@ func (r *Registry) Add(t Tool) {
 		}
 	}
 	r.byName[t.Name()] = t
+}
+
+// Insert registers tools right after the one named after, in their order
+// (one of the same name is replaced where it is); at the end when after is
+// not registered. A list that drops tools and takes them back so keeps
+// them where they were.
+func (r *Registry) Insert(after string, ts ...Tool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	at := len(r.list)
+	for i, t := range r.list {
+		if t.Name() == after {
+			at = i + 1
+		}
+	}
+	for _, t := range ts {
+		if _, ok := r.byName[t.Name()]; ok {
+			for i, x := range r.list {
+				if x.Name() == t.Name() {
+					r.list[i] = t
+					at = i + 1
+				}
+			}
+		} else {
+			r.list = slices.Insert(r.list, at, t)
+			at++
+		}
+		r.byName[t.Name()] = t
+	}
 }
 
 // Remove takes tools out by name (an MCP server stopped or restarted).

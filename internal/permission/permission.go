@@ -274,6 +274,10 @@ type Verdict struct {
 	// is told where no one can be asked (kyro -p, /bench): why it did not
 	// run and what to do instead.
 	Ask, Unanswered string
+	// Declined, on an AskUser, is what the model is told after the user
+	// says no, when the check words it: what else to do (a write into a
+	// skill folder: Kyro's own install). "" for the plain words.
+	Declined string
 }
 
 // FlagOrder is the order a call's danger flags are named in: deletes,
@@ -426,7 +430,7 @@ var helperTools = map[string]bool{
 	"workflow":       true,
 	"ask_user":       true,
 	"approve_plan":   true, // asks the user itself and records the answer in Kyro's own store
-	"save_memory":    true,
+	"memory":         true,
 	"session_search": true,
 	"mcp_search":     true, // lists the connected servers' tools
 	"verify":         true,
@@ -500,6 +504,8 @@ type toolCall struct {
 	refuse  bool     // never allowed, whatever the mode or the rules
 	acts    bool     // acts on a site: no remembered use of the web covers it
 	ruleArg []string // strings a rule's argument may match
+	// ask, noOne and declined are the check's own words (see Verdict).
+	ask, noOne, declined string
 }
 
 // local is the checker for calls on this machine: without the rules kept
@@ -586,7 +592,7 @@ func (c *Checker) tool(name string, args map[string]any) Verdict {
 		// Kyro writes the typed password itself where the model wrote its name.
 		tc.cat, tc.reason = CatSecretUse, reasonSecretUse
 	}
-	v := Verdict{Category: tc.cat, Reason: tc.reason, Detail: tc.detail, Flags: flagsOf(tc.cat)}
+	v := Verdict{Category: tc.cat, Reason: tc.reason, Detail: tc.detail, Flags: flagsOf(tc.cat), Ask: tc.ask, Unanswered: tc.noOne, Declined: tc.declined}
 	switch {
 	case tc.refuse, c.matchTool(c.Rules.Deny, name, tc.ruleArg):
 		v.Decision = Deny
@@ -643,6 +649,13 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		raw := toolPath(args, "file_path")
 		abs := pe.abs(raw, pe.root)
 		tc := toolCall{cat: CatEdit, reason: reasonEdit, detail: raw, ruleArg: pe.ruleArgs(raw, abs)}
+		if h, ok := pe.skillWrite(abs, raw); ok {
+			// Into a skill folder, outside Kyro's own install: asked every
+			// time, with what Kyro's install does instead.
+			tc.cat = CatKyro
+			tc.reason, tc.ask, tc.noOne, tc.declined = skillWords([]skillHit{h}, false)
+			return tc
+		}
 		switch {
 		case pe.kyroFile(abs):
 			tc.cat, tc.reason = CatKyro, reasonKyro
@@ -665,6 +678,8 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		return toolCall{cat: CatOther, reason: reasonOther, detail: "screenshot", helper: true, ruleArg: []string{""}}
 	case webTools[name]:
 		return c.judgeAddress(pe, name, argString(args, "url"))
+	case name == "make_picture" || name == "retouch_picture" || name == "make_song":
+		return c.judgeCloud(pe, name, args)
 	case helperTools[name]:
 		return toolCall{cat: CatOther, reason: reasonOther, detail: name, helper: true, ruleArg: []string{""}}
 	}
@@ -913,7 +928,11 @@ func (c *Checker) Shell(command string) (v Verdict) {
 		// time.
 		switch f.Category {
 		case CatKyro, CatKyroSecret, CatOtherStop, CatRunAs:
-			return verdictOf(AskUser, f)
+			asked := verdictOf(AskUser, f)
+			if f.Category == CatKyro {
+				skillVerdict(&asked, fs) // writes into skill folders: what they write, and Kyro's install
+			}
+			return asked
 		}
 	}
 	for _, f := range fs {

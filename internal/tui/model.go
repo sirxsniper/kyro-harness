@@ -16,13 +16,16 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/bench"
 	"github.com/sirxsniper/kyro-harness/internal/bg"
+	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	memstore "github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/remote"
+	"github.com/sirxsniper/kyro-harness/internal/skillimport"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 	"github.com/sirxsniper/kyro-harness/internal/worktree"
@@ -58,6 +61,21 @@ type Options struct {
 	NotesName   string
 	MemoryCount int
 	MemDir      string // the project's memory notes, for /memory
+	// Memory is the memory between conversations and MemProject this
+	// project's name in it (the slug of its folder), for /memory; nil: none.
+	Memory     *memstore.Store
+	MemProject string
+	// NoMemory: --no-memory, memory is off for this session whatever the
+	// settings say.
+	NoMemory bool
+	// ReloadSkills loads the skills, plugins, commands, guides and agents
+	// again after a skill was turned on or off or installed here (no MCP
+	// server started or stopped, no hook changed): the next new conversation
+	// lists them; nil: /reload does it.
+	ReloadSkills func() (Reloaded, error)
+	// Importer installs skills from a link or another app (/skills add);
+	// nil: none.
+	Importer *skillimport.Engine
 	// FirstMessage is written after kyro on the command line: sent once
 	// the screen is up.
 	FirstMessage string
@@ -120,6 +138,15 @@ type Options struct {
 	// (nil: none), kept up to date with the conversation and remote
 	// control, so kyro ps and kyro --rc see them.
 	Registry *bg.Reg
+
+	// Cloud is Kyro Cloud as the session started (the state last
+	// answered), and CloudRefresh asks the console again and hands the
+	// answer to the agent (its calls at once, its tool list at the next
+	// fresh start), giving the status to show; nil: no Kyro Cloud here.
+	// The screen calls it at its start, after a sign-in or sign-out, on
+	// /reload and after a Kyro Cloud call fails (cloud.go).
+	Cloud        cloud.Status
+	CloudRefresh func(ctx context.Context) cloud.Status
 }
 
 type evMsg agent.Event
@@ -206,6 +233,9 @@ type model struct {
 	work          *workView   // the full-screen work view, when open
 	ticking       bool        // the screen timer is running
 	fromSettings  bool        // a model picker opened from /settings returns there
+	skillsWait    bool        // a skill turned on or off while Kyro worked: loaded again once it finishes (skills.go)
+	skillBusy     bool        // an install from /skills is under way
+	multi         *multiPick  // the import engine's pick list on the screen, answered when it leaves it (skills.go)
 	altOn         atomic.Bool // the work view is on the alternate screen: hold prints
 	height        int
 	printMu       sync.Mutex
@@ -321,6 +351,9 @@ type model struct {
 	desk  *deskState  // the session of Kyro Desktop's, while it runs (desktop.go)
 	upd   updateState // a newer Kyro, as the last check found (updates.go)
 	intro *introState // the start banner's opening in the inline screen, while it plays (intro.go)
+
+	// cloudSt is Kyro Cloud as the console last said (cloud.go).
+	cloudSt cloud.Status
 }
 
 // placeholder is what the empty input box says when there is no suggestion.
@@ -441,6 +474,7 @@ func newModel(o Options) *model {
 	ta.KeyMap.InsertNewline = newlineBinding(userKeys)
 	ta.Focus()
 	m := &model{o: o, a: o.Agent, ta: ta, width: 100, stats: o.Agent.Stats(), histIdx: -1, guidesGiven: map[string]int{}, keys: km, userKeys: userKeys, full: o.FullWindow, sessStart: time.Now()}
+	m.cloudSt = o.Cloud
 	m.bp.seen = o.Agent.UnaskedCalls() // a reopened session's unasked calls: counted, never a pulse
 	m.histPath = historyPath(o.SessionsDir)
 	m.history = loadHistory(m.histPath)
@@ -472,9 +506,9 @@ func (m *model) Init() tea.Cmd {
 	// The logo's opening starts with the first frame drawn (the first
 	// size), not here: on Windows that can come hundreds of ms later.
 	if t := strings.TrimSpace(m.o.FirstMessage); t != "" {
-		return tea.Batch(textarea.Blink, func() tea.Msg { return firstMsg{text: t} })
+		return tea.Batch(textarea.Blink, func() tea.Msg { return firstMsg{text: t} }, m.cloudRefresh(false))
 	}
-	return textarea.Blink
+	return tea.Batch(textarea.Blink, m.cloudRefresh(false)) // Kyro Cloud asked again; the start had the state last answered
 }
 
 // firstMsg is the message written after kyro on the command line.
@@ -689,6 +723,7 @@ func (m *model) takeIn(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	first := m.heldFirst(msg)
 	_, cmd := m.update(msg)
+	m.multiLeft()      // the engine's pick list closed some other way than its own rows: its install ends
 	m.rcWatchPrompts() // a prompt opened or closed: the page's card follows
 	cmd = tea.Batch(ended, first, cmd, m.signals(), m.startPickLater())
 	since := time.Since(m.lastReflow)
@@ -867,6 +902,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pickerMsg:
 		m.pick = msg
 		return m, nil
+	case skillAddedMsg:
+		return m, m.skillAdded(msg)
 	case funcMsg:
 		return m, msg(m)
 	case workAltMsg:
@@ -925,13 +962,20 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		msg.q = drawableQuestion(msg.q)
 		var show tea.Cmd
 		if msg.q.Show != "" {
-			f := remote.Fields{"text": remote.Text(msg.q.Show, "document.md")}
+			// The window and the console read a document as Markdown: a
+			// plain one (an import's preview, its hooks' commands) goes as
+			// one code block, so a * or a [x](y) in it shows as written.
+			text := msg.q.Show
+			if msg.q.Plain {
+				text = remote.Verbatim(text)
+			}
+			f := remote.Fields{"text": remote.Text(text, "document.md")}
 			if msg.q.Header != "" {
 				f["header"] = msg.q.Header
 			}
 			m.rc.ask.doc = m.mirror().Add("d", "document", "", f)
 			m.rc.cover++
-			show = m.emit(func(w int) string { return renderShown(msg.q.Header, msg.q.Show, w) })
+			show = m.emit(func(w int) string { return renderShown(msg.q.Header, msg.q.Show, w, msg.q.Plain) })
 			m.rc.cover--
 		}
 		if m.perm != nil || m.ask != nil {
@@ -972,6 +1016,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds := []tea.Cmd{m.streamFlush()}
 		m.endRun()
 		m.o.NotesName = m.notesInUse() // the turn may have written one
+		if c := m.skillsAfterTurn(); c != nil {
+			cmds = append(cmds, c)
+		}
 		if srv := m.reconnectAfter; srv != "" {
 			m.reconnectAfter = ""
 			cmds = append(cmds, m.reconnect(srv))

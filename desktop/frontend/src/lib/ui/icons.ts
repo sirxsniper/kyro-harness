@@ -18,6 +18,7 @@ export const icons = {
   settings: '<circle cx="10" cy="10" r="2.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/>',
   folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H8l1.5 1.5h6A1.5 1.5 0 0 1 17 8v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"/>',
   file: '<path d="M5.5 3h6l3.5 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-11A1.5 1.5 0 0 1 5.5 3z"/><path d="M11.5 3v3.5H15"/>',
+  music: '<path d="M8 15.5V5l8-1.5v10"/><circle cx="6" cy="15.5" r="2"/><circle cx="14" cy="13.5" r="2"/>',
   image: '<rect x="3" y="4" width="14" height="12" rx="2"/><circle cx="7.5" cy="8.5" r="1.5"/><path d="M17 13l-4-4-7 7"/>',
   capture: '<path d="M3 7V5a2 2 0 0 1 2-2h2M13 3h2a2 2 0 0 1 2 2v2M17 13v2a2 2 0 0 1-2 2h-2M7 17H5a2 2 0 0 1-2-2v-2"/><circle cx="10" cy="10" r="2.5"/>',
   clipboard: '<rect x="5" y="4" width="10" height="13" rx="1.5"/><path d="M8 4V3h4v1"/>',
@@ -113,6 +114,8 @@ export function toolLook(name: string, family?: string, status?: string): { icon
   if (/^(write|edit|multi_edit|apply_patch|create_file|write_file|replace)/.test(n)) return by("pen", "var(--orange)");
   if (/^(run_shell|shell|bash|exec|command|powershell)/.test(n)) return by("terminal", "var(--ok)");
   if (/^(web|fetch|web_search|web_fetch|http)/.test(n)) return by("globe", "var(--cyan)");
+  if (/^(make_picture|retouch_picture)/.test(n)) return by("image", "var(--purple)"); // Kyro Cloud's
+  if (/^make_song/.test(n)) return by("music", "var(--purple)");
   if (/^(screenshot|browser|picture|look)/.test(n)) return by("capture", "var(--purple)");
   if (/^(check|checks|verify|test)/.test(n)) return by("checks", "var(--ok)");
   if (/^try/.test(n)) return by("play", "var(--light)");
@@ -121,7 +124,7 @@ export function toolLook(name: string, family?: string, status?: string): { icon
   if (/^workflow/.test(n)) return by("workflow", "var(--accent)");
   if (/^(job|jobs|bg|background)/.test(n)) return by("job", "var(--warn)");
   if (/^(ask|approve|question|ask_user)/.test(n)) return by("help", "var(--warn)");
-  if (/^(memory|remember|note)/.test(n)) return by("note", "var(--light)");
+  if (/^(memory|save_memory|remember|note)/.test(n)) return by("note", "var(--light)"); // save_memory: old conversations' name
   if (/^(code|lsp|definition|references|symbols)/.test(n)) return by("code", "var(--light)");
   if (/^skill/.test(n)) return by("sparkle", "var(--light)");
   if (/^(script|codemode)/.test(n)) return by("script", "var(--light)");

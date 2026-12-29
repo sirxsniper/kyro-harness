@@ -53,6 +53,7 @@ owns these files; during the frontend phase they are read-only (PLAN.md).
 | `openExternal(url)` | http, https, mailto only, in the default browser |
 | `openPath({path, how, line?, root?})` | `default` (its app; a program or script is never run: it is shown in Explorer instead), `editor` (the user's editor at `line`: prefs.editor with `{file}` and `{line}`, else VS Code, Cursor, Zed, Notepad++, found on PATH or where they install, else the default app; a folder opens in the editor too), `reveal` (Explorer with it selected). A relative path is taken from `root` |
 | `pickFolder(req)`, `pickFiles(req)`, `pickSave(req)` | The system's dialogs; `""` / `[]` when cancelled |
+| `saveBlob({blob, name}): string` | Save a copy… of a file of the session (a picture or a song Kyro Cloud made): the system's save dialog opens with `name`, and the file is copied there **from the blob cache only**, by its SHA-256 (`blob`, 64 lower-case hex; the window never names a file to copy), through a file beside the target then renamed. Returns where, `""` when cancelled; "That file is no longer in Kyro Desktop's cache." when the cache has no such file |
 | `clipboardWrite(text)` | Text to the clipboard (pictures go through the WebView's own clipboard API) |
 | `editText(text): string` | Opens the text in the user's editor ($VISUAL or $EDITOR as the terminal's, VS Code and Cursor with `--wait`; else Notepad) and resolves with it as saved when the editor closes: "Write in your editor" (`Ctrl G`). The call waits that long: show it as waiting |
 | `update(check): UpdateInfo`, `installUpdate()` | Kyro Desktop's own updates (GitHub releases tagged `desktop-v*`, a minute after start and every 2 h, as `prefs.updates` says): `state` idle, checking, downloading (`progress` 0-1, `kd:update` as it goes), ready, failed (`error`), off (development, isolated or portable builds). `installUpdate` downloads when not done yet, checks the size and the release's SHA-256, ends every session as `/exit`, runs the per-user installer silently and starts the app again |
@@ -105,7 +106,7 @@ Ctrl+Shift+C. The frontend handles keys; the backend only stores overrides.
 
 | Method | Does |
 |---|---|
-| `importOffer(): ImportOffer` | What Kyro Code's folder (`~/.kyro`, `$KYRO_HOME`) holds that can be copied: servers (name, kind, preset, url, hasKey, signedIn, account, exists here already), your instructions (KYRO.md), skills, commands, agents, guides, MCP servers, plugins, memory, the web search key, other settings. Reads only. `available` false: nothing to copy, or `declined` before (the lists are filled either way, for Settings › General) |
+| `importOffer(): ImportOffer` | What Kyro Code's folder (`~/.kyro`, `$KYRO_HOME`) holds that can be copied: servers (name, kind, preset, url, hasKey, signedIn, account, exists here already), your instructions (KYRO.md), skills, commands, agents, guides, MCP servers, plugins, memory, the web search key, other settings. Reads only. `available` false: nothing to copy, or `declined` before (the lists are filled either way, for Settings › General). `memory_shared`: Kyro Desktop uses Kyro Code's memory itself (sharing on, Kyro Code's home on this computer): the form says "Memory: shared with Kyro Code" and the choice never copies memory (`memory` still counts Kyro Code's notes folders). `plugins_shared`: Kyro Code's imports (kyro skill add) Kyro Desktop loads from Kyro Code's folder itself, as it shares it: never copied (a copy would replace the shared one), `plugins` counts the others, and the form says "Skills added from links: shared with Kyro Code" |
 | `import(choice): ImportResult` | Copies what was chosen into Kyro Desktop's home: servers with their keys (Kyro Code's key store read, Kyro Desktop's written), the model Kyro Code uses when Kyro Desktop has none, files (only those not there already), settings (never Bypass as the start mode, never the disaster block off, never the terminal's screen settings). Never changes `~/.kyro`. **Kyro account sign-ins are not copied**: the console renews a sign-in's refresh token at each use, so a copy shared by two apps would sign Kyro Code out; the result says to sign in again (Settings › Servers, the device code). Returns one line per thing copied and per problem |
 | `declineImport()` | Not offered again (Settings › General keeps the button) |
 
@@ -124,7 +125,7 @@ sign in to the Kyro console (device code), choose a model, the first mode.
 | `renameConversation(path, title)` | As `/name` (a name record in its log; a conversation open in a session is named by that session) |
 | `deleteConversation(path)` | As `/resume`'s delete; refused while it is open in a session (here, in another Kyro Desktop, or anything holding its lock) |
 | `searchConversations(folder, query)` | As `/resume`'s search (every word, in its title or anything said); `match` is the line found |
-| `conversationTurns(path): ConversationTurn[]` | A saved conversation's exchanges, oldest first (the last 400 at most), as a reopened session's history reads them: {index (its place among the user's messages, as `/rewind` lists them; -1 where earlier turns were compacted), user (at most 4,000 bytes), replies (Kyro's words without its thinking, at most 6 of 1,200 bytes), tools, summary}. The sessions view's timeline of a conversation not open in a session; rewinding or forking it opens it (`openSession`) and runs `/rewind` or `/fork` there |
+| `conversationTurns(path): ConversationTurn[]` | A saved conversation's exchanges, oldest first (the last 400 at most), as a reopened session's history reads them: {index (its place among the user's messages, as `/rewind` lists them; -1 where earlier turns were compacted), user (at most 4,000 bytes), replies (Kyro's words without its thinking, at most 6 of 1,200 bytes), tools, summary, media[{kind picture/song, path, name, title, seconds}]: the files its calls made, from the log's media events; those of calls no longer in the messages are the first turn's}. The sessions view's timeline of a conversation not open in a session (media as lines with Open and Show in folder); rewinding or forking it opens it (`openSession`) and runs `/rewind` or `/fork` there |
 
 Event: `kd:projects` (no payload): read `projects()` again. `projects()`
 never waits on a log: a project's newest conversations not read yet come
@@ -167,9 +168,10 @@ SHA-256 with an absolute path of a file that exists.
 
 ## 4b. The engine's setup outside a session
 
-What `kyro plugin`, `kyro mcp` and `kyro doctor` do, from the window
-(Settings › Extensions; Updates and about › Check this setup), the
-reserved ports and the engine's own files. The core's program answers each
+What `kyro plugin`, `kyro skill`, `kyro memory`, `kyro mcp` and `kyro
+doctor` do, from the window (Settings › Extensions, Skills and Memory;
+Updates and about › Check this setup), the reserved ports and the engine's
+own files. The core's program answers each
 with the command line's own code (`--desktop-tool`,
 `cmd/kyro/desktop_setup.go`): the same checks, files and words, as data.
 No session is needed. What a session has loaded is its
@@ -181,7 +183,10 @@ No session is needed. What a session has loaded is its
 | `mcpServer(req): SetupResult` | `action` add (`name`, then `command` + `args` + `env` for a program, or `url` + `headers` (+ `clientId`) for an address; `project` saves it in the project's `.kyro/settings.json`), remove (`name`), doctor (`name` or "" for every one that is on: starts them and lists their tools in `servers`). Adding asks first; a key written out in `env` or `headers` is offered as `${NAME}`: `ask.options` has three choices, and the second call sends `yes` and `answer` (0: `${NAME}` in the file, 1: the key in the file) |
 | `doctor(folder): DoctorReport` | "Check this setup": `lines` [{group (the app's name, Servers, This folder, Tools), label, detail, level ok/warn/info}]: the engine and its home, the shell and Python, each server (address, account, ping or why not), the model, the folder's instructions and trust, the key store, the sandbox, git, ripgrep, the browser for screenshots. Pings the servers (up to 15 s) |
 | `reservedPorts(): string[]`, `setReservedPorts(ports): string[]` | The ports Kyro's commands keep off (`reserved_ports` in your own settings; "8080", "8090-8092"); a port that is no port is refused. A session applies them from its next start |
-| `openEngineFile({which, folder}): string` | Opens one of the engine's files in the user's editor (`openPath` editor), made first when missing as the engine makes it, and resolves with its path: `instructions` (yours, every project), `project_instructions` (the project's KYRO.md, or the CLAUDE.md / AGENTS.md Kyro reads there), `settings`, `project_settings` (`.kyro/settings.json`), `memory` (the project's notes' folder), `home` (the app's folder, in Explorer) |
+| `openEngineFile({which, folder}): string` | Opens one of the engine's files in the user's editor (`openPath` editor), made first when missing as the engine makes it, and resolves with its path: `instructions` (yours, every project), `project_instructions` (the project's KYRO.md, or the CLAUDE.md / AGENTS.md Kyro reads there), `settings`, `project_settings` (`.kyro/settings.json`), `memory` (the memory folder: `config.MemoryRoot`, Kyro Code's when shared), `home` (the app's folder, in Explorer) |
+| `skill(req): SetupResult` | `kyro skill` (Settings › Skills). `action` add (`source`: a link, a folder, `claude:`/`pi:`/`dsh:` and a name; `name` the bundle's, `pick` a collection's skills by name, `ref`), update (`name`, "" for every import), remove, rollback, on, off (`name`; `bundle` true: the bundle of that name), programs_on, programs_off (`name`), link, unlink (`source` or `name`: a folder or an app, claude, pi, dsh, agents, codex); `project` (with `folder`) for the project's `.kyro/plugins`; `scope` the bundle's copy that update, rollback, remove and programs_* act on, as its row's `scope` says (user: Kyro Desktop's own folder, also when it shares Kyro Code's; shared: Kyro Code's; project). A pick list's `options` are its two buttons: Install (a collection's skills: the pick is the install question, its `detail` where they are from and where they go) or Update (Check for updates: its `detail` what each update changes). A `kyro:` source with sharing on is copied into Kyro Desktop's own folder. The backend always sends `folder` (the project, else its own home: the core's program has no working folder). A question comes back as `ask` {title, detail, options, id} (detail: the preview of what it adds), a collection's pick list as `ask` {multi, items[{label, detail, on}], options [Install, No], id}; answer them as below. `reload`: an open session loads the change with `run_command reload` when idle; new conversations use it either way. A refused request rejects with the engine's words (E1 … E22) |
+| `skillList({folder}): SkillList` | Every skill for the folder as a session there loads them, no session needed: {skills[{name, description, source (built-in, user, project, plugin x, other (folder)), bundle, origin, from, state on/off/user-only, afterReload, hidden, offInCode (shared, and Kyro Code has it off: read only), dir}], bundles[{name, scope user/project/shared, from, commit, format ("" a Kyro plugin, which `plugin` removes; else skill, skill-collection, flat-skills, claude-plugin, claude-marketplace, pi-package, dsh-bundle, kyro-plugin), harness, state on/off/problem/replaced, replacedBy (whose copy is used instead), programsOn, runsPrograms, skills, problem}], found[{id, title, folders, count, skills, descriptions (each skill's line), note}] (other apps' skills on this computer), folders[{dir, count, hidden (of count, hidden by a skill of the same name)}] (other_skills, read in place), promptBytes, promptBudget (32768), unshared (while Kyro Desktop does not share with Kyro Code: how many of Kyro Code's imports it leaves out; the section says so)} |
+| `memory(req): MemoryResult` | `kyro memory` (Settings › Memory), no session needed: `action` list, search (`query`; at most 50), add (`text`, `subject`, `kind` user/host/project/decision/command/reference/note, `hosts`, `scope` user or project; with no project open a note is yours), change (`id`, then only the fields sent: `text`, `subject`, `kind`, `hosts`), move (`id`, `scope`), undo (`id`: back to the text an update replaced), delete (`id`), hosts (with `id`: that machine with every visit), host_forget (`id`: the machine's key), get_settings, set_settings (`value` {on, auto, shared}, each left out stays), stamp (only `stamp`: nothing is read or counted; the section asks for it when the window gets the focus back and lists again only when it changed); `scope` "" (yours and this project's), user, project, all (every project's: another's `readOnly`); `folder` the project (the backend's home when none); list and search: `kind` (only the notes of that kind), list: `limit` and `hostLimit` (a page of notes and machines, 0 or none: all; the section asks for 50 and 20, Show more for the next). Returns {notes[{id (u-… yours, p-… this project's), scope, project, folder, kind, subject, hosts, tags, text, source user/model/auto, saved, updated, previous, readOnly}], hosts[{key, label, address, ct, via, users, aliases, projects, first, last, activity[{at, project, session, commands, ok}] newest first (a list's newest 3), activities (how many are recorded)}], settings{on, auto, shared, sharedAvailable, where, codeNotes, codeImports (what Kyro Code keeps that sharing brings: the question before sharing is turned off names them)}, counts{yours, project, machines} (of everything), moreNotes, moreHosts (left out of the page), stamp, line}. A password, key or token is refused, as a note over 600 characters; memory is outside the prompt, so a change needs no reload |
 | `themes(): UserTheme[]`, `importTheme(path): UserTheme`, `saveTheme(theme): UserTheme` | Themes of the user's own (the home's `themes/<id>.json`) and the plugins' (`plugins/<plugin>/themes/<id>.json`), for Settings › Appearance › Your own… and From plugins: `{id, name, description, from, dark, light}`, the window's roles (its CSS tokens without `--`: `bg`, `surface-1`, `text`, `accent` …) as `#rrggbb`. A file is Kyro Code's theme format (its terminal roles under `colours`, mapped onto the window's) with the window's own roles under `window: {dark, light}`. `importTheme` reads a theme file and keeps a copy among the user's own (a name of its own when one is taken; refused when it names no colour the window can use); `saveTheme` writes edited roles (Kyro Code's roles kept; a plugin's is saved as a copy). The window reads and writes these files itself, no session needed |
 
 **SetupResult**: `done`, `lines` [{level ok/warn/error/info/dim/title, or
@@ -192,6 +197,32 @@ connected/off/failed, tookMs, tools, why, log, unset}]), `reload`: saved;
 an open session loads it with `run_command reload` (refused while Kyro
 works: say "from the next start"). A refused request (no such plugin, a
 bad address, a name taken) rejects with the reason in the window's words.
+
+**Answering `skill`'s questions.** Each call runs the engine from the
+start and fetches again; it answers the questions it asks, in order, only
+with answers given for their ids, and stops at the first one it has none
+for (nothing is written until the last is answered). So the window sends
+the same request again with:
+
+- `yes: true`, `answers` the options chosen in the order the questions
+  came and `asked` the `ask.id` of each (the same length), and
+- for a pick list, `picks` the rows ticked and `picksFor` its `ask.id`
+  (`picks` null or left out: not ticked yet; an empty pick installs
+  nothing, so the window offers no Install then). A pick list does not
+  take a place in `answers`.
+
+An answer given for another id (what the question shows or would install
+changed since: a commit pushed, an earlier question gone) is not taken:
+the engine asks again, with the warning line "What this would install
+changed since you were asked: look at it again." The window then starts
+the answers over from a clean call (`asked` empty) and shows the new
+question with that warning; it does the same when a question it answered
+already comes back (`frontend/src/areas/settings/sections/skills.ts`
+`askThrough`, at most 12 calls). The last option is always No: the window
+stops there and sends nothing. A collection's "All N / Choose / No" never
+reaches the window (the engine goes straight to its pick list, which has
+All itself); a remove the window confirmed inline answers the engine's own
+two-option "Remove …?" with its yes and shows any other question.
 
 ## 5. The session protocol
 
@@ -234,15 +265,15 @@ Fields per kind (TS: `ItemFields` in `protocol.ts`; the engine's makers in
 | Kind | Fields | Shown as |
 |---|---|---|
 | `welcome` | mode | The empty session's welcome (after `/new`) |
-| `history` | turns[{user, replies[], tools}], earlier | A reopened conversation in brief |
+| `history` | turns[{user, replies[], tools, media[HistoryMedia]}], earlier, earlier_media[HistoryMedia] | A reopened conversation in brief; what its calls made (Kyro Cloud) under each turn, and what calls a compaction took or turns past the 50 shown made first, as "Earlier in this conversation" (below) |
 | `user_message` | text, from (terminal/remote), note ("· Kyro reads it at its next step", "· after this turn"), shell, private (`!!`), command_id, attachments[], pastes[] | The user's message |
 | `assistant_message` | text (streamed), done, refusal, draft | A reply; a refusal replaces its text with one line; a draft (Kyro asked about the proof as it would have ended the turn, and the reply after it says it all again) folds to one line |
 | `reasoning` | text (streamed), done, took_ms | Thinking: folded per `prefs.thinking` ("Thought for 12s") |
-| `tool_call` | name, label, icon, family (command/read/edit/write/search/web/agent/mcp/other), status (writing → running → done/attention/denied/stopped/error), size (writing: characters so far), summary, model_summary, input, auto (a check Kyro ran), flags (delete, leave, stop, system, discard, secrets, disaster: in every mode), unasked (ran in Bypass where Auto would ask), sub, started_at, progress (last 2 lines), display, result (text or blob), result_format (markdown for agents), diff, diff_format (numbered: each line its number, then + - or space), added, removed, diff_more, path, link (a screenshot's file), images[blob], duration_ms, exit_code, reason | A tool row: icon, label, summary, figures, flags; folds open to its output, diff and pictures |
+| `tool_call` | name, label, icon, family (command/read/edit/write/search/web/agent/mcp/media/other), status (writing → running → done/attention/denied/stopped/error), size (writing: characters so far), summary, model_summary, input, auto (a check Kyro ran), flags (delete, leave, stop, system, discard, secrets, disaster: in every mode), unasked (ran in Bypass where Auto would ask), sub, started_at, progress (last 2 lines), display, result (text or blob), result_format (markdown for agents), diff, diff_format (numbered: each line its number, then + - or space), added, removed, diff_more, path, link (a screenshot's file), images[blob], moving[blob or null] (per images item: the animation a still stands for), audio[AudioClipRef], saved[path] (the files a media call made), duration_ms, exit_code, reason | A tool row: icon, label, summary, figures, flags; folds open to its output, diff and pictures. Family `media` (Kyro Cloud's make_picture, retouch_picture, make_song): its pictures open in the viewer over the conversation (which stays as it is: a song plays on, the place is kept), with Open, Save a copy… and Show in folder under them (an animation shows its still with "▶ moving" and plays in the viewer); its songs play in a song card (below) |
 | `notice` | text, level (info/warn/error/ok/limit), tag (queued, stopped, taken_back, carry_on, weekly_limit, hook, bypass, mode, no_model, secrets, goal, background), sub, hint, code, action, item (the work item it is about), event | A line from Kyro |
 | `guide` | label, guide, note, sub | "✦ guidance · …" |
 | `command_output` | text (text or blob) | What a command printed (/help, /context, /jobs …) |
-| `document` | text, header | A document shown before a question (a plan, the checks, a goal's criteria) |
+| `document` | text, header | A document shown before a question (a plan, the checks, a goal's criteria), as Markdown. An import's preview (header Install, Skills or Programs) is one code block whose fence is longer than any run of backticks in it: the window draws it as written, long lines wrapped, so a hook's `*` or `[x](y)` shows as the command runs it |
 | `turn_end` | outcome (done/stopped), checks (checked/failing/unchecked/no_checks/none), tool_calls, duration_ms, evidence[], changed[{path, added, removed, binary}], still_working[], suggestion, write_tps, think_ms, ttft_ms, tokens_in, tokens_out, context_used | The turn's footer: proof, changed files, figures |
 | `todo` | items[{text, status, started_at}] | The task list (one item per turn that wrote it) |
 | `workflow` | state (running/finished/failed/stopped), phases[{name, state, started_at, ended_at, took_ms}] … | The workflow card / work view |
@@ -255,6 +286,37 @@ Fields per kind (TS: `ItemFields` in `protocol.ts`; the engine's makers in
 
 A text field longer than 256 KB comes as a blob (`{blob, name, preview,
 lines}`): show `preview`, load the rest from `/kd/blob/<sha>` on demand.
+
+What a Kyro Cloud call made (family `media`):
+
+- `images[]` are its pictures: one of at most 8 MiB with its bytes (a
+  remote page shows it too), a larger one file-backed; an animation's
+  item is its still (a PNG of the GIF's first frame), with `moving[i]`
+  the GIF (file-backed), so nothing repaints for ever in the
+  conversation. `moving` is there only when one is moving (`null` for a
+  still picture).
+- `audio[]` are its songs, `AudioClipRef` {clip (blob, file-backed), mime
+  (audio/mpeg, audio/wav), title, duration_ms, style (comma-separated
+  tags; a tag said again, in any case, is shown once), lyrics (text or
+  blob), path}: play `/kd/blob/<clip.blob>?type=<mime>` in an `<audio>`
+  (the page's rules allow same-origin sound only, never data: or blob:),
+  `preload="metadata"`; a history's song card waits (`none`) until it
+  comes into view, so a history of many songs starts no player for each.
+- `saved[]` are the files it made, in order (pictures, then songs).
+- `HistoryMedia` (history turns and earlier_media): {kind picture/song,
+  picture (the still for an animation), moving (its GIF), clip, name,
+  path, title, mime, duration_ms, width, height, style, lyrics, missing
+  (the file is gone or of another size than when made: "The song file is
+  no longer at <path>."), not_loaded (past the newest 200: named only),
+  tool (the tool that made it), at (Unix ms: when, from the log), turn
+  (the history turn it shows under, from 1; none for earlier_media)}.
+  No file is read to build it: each blob is the file by the SHA-256 the
+  log recorded, which the core copies into the cache checking the hash.
+  A picture of it opens in the viewer over the conversation: among the
+  Pictures tab's when the tab lists it, else on its own (one past the
+  tab's newest 60), with its When and From. A forked conversation (`/fork`,
+  a copy of a session) keeps the media events of the calls it kept, and of
+  those a compaction took, with their time.
 
 ### 5.4 Prompts and how to answer them
 
@@ -324,11 +386,12 @@ them (a console page's are refused). A refusal is `status: refused`,
 | `desktop.setting` | name: a row's key | Opens that row's own picker or field (`status: prompt`, `prompt_id`): the same code changes the same file. A hidden row is refused |
 | `desktop.context` | | {rows[{key system/summary/conversation/tools/free, label, tokens}], used, max, compact_at, largest, window_from_server, cache_percent, instructions, model, subagents, server, sandbox, waits[{at, agent, took_ms, why}]}: what `/context` shows |
 | `desktop.state` | | The `desktop` part now |
-| `desktop.extensions` | | What the session loaded, as /mcp, /skills, /hooks, /plugins show it: {mcp[{name, source (user, project, plugin x), transport, target, state connecting/connected/failed/off, tools, error, log, took_ms, signed_in, needs_sign_in}], skills[{name, description, source, dir}], hooks[{event, what, tool, hooks[{command, match, plugin}]}], guides[{name, when, source, file}], plugins[{name, version, description, scope, state on/off/problem/replaced, dir, adds, runs_programs, skills, commands, mcp, hooks, themes, warnings, problem, after_reload}], commands[{name, description, source}], agents[{name, description, path, edits, model}], memory[{id, text, saved}] (newest first), code[{name, lang, installed, command}] (code intelligence), untrusted, dirs{plugins, skills, commands, agents, project_plugins}}. MCP servers are turned on or off, reconnected and signed in to with `/mcp` (its picker); plugins on or off with `/plugins`; adding and removing with the backend's `plugin` and `mcpServer` (4b), then `/reload` |
-| `desktop.memory` | args add (value {text}), change (name: the note's id, value {text}), delete (name) | {memory}: the notes now. As /memory does it: said in the conversation, seen by the model from its next reply |
+| `desktop.extensions` | | What the session loaded, as /mcp, /skills, /hooks, /plugins show it: {mcp[{name, source (user, project, plugin x), transport, target, state connecting/connected/failed/off, tools, error, log, took_ms, signed_in, needs_sign_in}], skills[{name, description, source, dir, state (on/off/user-only, as the settings have it now), after_reload (what the loaded list becomes at /reload), bundle, origin, from, hidden}], hooks[{event, what, tool, hooks[{command, match, plugin}]}], guides[{name, when, source, file}], plugins[{name, version, description, scope, state on/off/problem/replaced, dir, adds, runs_programs, skills, commands, mcp, hooks, themes, warnings, problem, after_reload}], commands[{name, description, source}], agents[{name, description, path, edits, model}], memory[{id (u-… yours, p-… this project's), text, saved, updated, scope, kind, subject, hosts}] (yours and this project's, newest first), code[{name, lang, installed, command}] (code intelligence), untrusted, dirs{plugins, skills, commands, agents, project_plugins}}. MCP servers are turned on or off, reconnected and signed in to with `/mcp` (its picker); plugins on or off with `/plugins`; adding and removing with the backend's `plugin` and `mcpServer` (4b), then `/reload` |
+| `desktop.memory` | args add (value {text, scope user or project (default), kind, subject}), change (name: the note's id, value {text}), delete (name) | {memory}: the notes now. As /memory does it: said in the conversation. Settings › Memory uses the backend's `memory` (4b) instead, which needs no session |
 | `desktop.rule` | args what the user wrote (a command's start `git push`, a tool `github__create_issue`, a file pattern `.env*`, or a rule as the settings file writes it), name the scope (yours, project: shared in .kyro/settings.json, local: .kyro/settings.local.json), value {effect: allow, ask or deny} | {rules, effect, scope}: the rules saved (a file pattern is one each for read_file, write_file and edit), checked as `kyro -p --allow`/`--deny` check theirs; the running checker takes them at once and the conversation says so |
 | `desktop.job_log` | name: a background job's item (job4) | {lines, earlier}: its log's last 5,000 lines (read from its last 2 MB) and whether the log has lines before them; the work view's OUTPUT. Read in the background; a job of an earlier session is refused |
 | `desktop.resync` | | Accepted at once (the session core answers it itself), then a `snapshot` (reason resync) of the transcript and every state part: a window opened on a session that runs already (the work view's "Open in its own window") starts from it. Every window takes the snapshot |
+| `desktop.cloud_folder` | | {folder}: Kyro Cloud's folder for pictures and songs (the `cloud` part's folder), made when it is not there yet, so Settings › Models' Show folder opens it before the first file. Refused when Kyro Cloud is not on. The window names no path |
 | `desktop.config` | args get; set (name, value): `goal_turns` (0-1000), `codemode` (bool), `formatters` ({".py": "black -q {file}"}), `mcp_tools` (auto/direct/on_demand), `other_skills` ([folder]), `hook_add` ({event, match, command}), `hook_remove` ({event, index}), `rule_add` ({pattern, effect allow/ask/deny, scope yours/project}: project = `.kyro/settings.local.json`); describe (value: a permission pattern) | {goal_turns, codemode, format, formatters, mcp_tools, other_skills[{path, skills (-1: no folder)}], hooks[{event, index, match, command}] (yours), idle_compact_minutes, idle_compact_percent}; describe gives {reads}. The settings Kyro Code sets only in settings.json: saved as /settings saves (merged with the file), the line it said in `lines`; a goal's turns, codemode and the formatters are used at once, hooks, rules and skill folders after `run_command reload`, MCP tools in the list from the next start |
 
 ### 6.2 The `desktop` state part
@@ -343,8 +406,17 @@ added, removed, binary}] (every file this conversation changed, newest
 first) · `pictures` [{path, sha, turn, tool, note, at, and for a picture of
 the work: number (#N as the model is told it), place, size, reviewed,
 no_proof, review {seen, wrong, missing}: what the model wrote of it, one
-line each as written, once it reviewed it}] (`/kd/blob/<sha>`;
-"sha", not "blob", as a field named blob is a file reference) · `goal`
+line each as written, once it reviewed it; for a picture Kyro Cloud made:
+kind "made", name, moving (an animation's GIF: the viewer plays it), no
+number (never proof of the work); one of a reopened conversation has the
+turn and time its log says, turn 0 for one a compaction took}] (`/kd/blob/<sha>`; "sha", not "blob", as a field named blob
+is a file reference) · `cloud` {state on/off/off_all/signed_out/key_console/
+not_set_up/unreachable/no_console, console, line, chat[], pictures, songs,
+folder, licence} (Kyro Cloud for this account as the console last said:
+asked again at the start, after a sign-in or out, on `/reload` and after a
+Kyro Cloud call failed; Settings › Models' Kyro Cloud card, hidden for
+no_console; the model picker's "Kyro Cloud" group comes with the model
+control's options, a group like any server's) · `goal`
 {text, status, turns, auto, why, criteria[{text, proves, last pass/fail,
 met, when}]} · `title` {state idle/working/needs_you/done, phase} (the
 window title and the taskbar; done: a turn ended while the window did not
@@ -375,7 +447,16 @@ may also show an in-app toast.
 ## 8. Files and blobs
 
 - `/kd/blob/<sha256>` serves a file an item names (`?type=` may give an
-  image or text type). Pictures: `<img src>`; long texts: fetch on demand.
+  image or text type, or exactly `audio/mpeg` or `audio/wav`: an MP3
+  without its ID3 tag reads as octet-stream otherwise). Pictures:
+  `<img src>`; long texts: fetch on demand; songs: `<audio src>` (Range
+  requests are answered: the player seeks).
+- A blob of a made song, animation or larger picture, and every file of a
+  reopened conversation's history, is **local-only** (`remote.FileBlob`,
+  `Blob.Local`): the core copies it from its file into the cache, hashing
+  as it copies (kept only when the hash is the one named), it is never
+  held whole in memory and never uploaded to the Kyro console; a remote
+  page shows such a reference as a missing file (and plays no songs).
 - Attachments: `attach(paths)` / `attachData(...)` give `AttachFile`s;
   `send_message.attachments` takes their `ref`s and `command`'s `files`
   maps each `ref.blob` to its `path`.
@@ -406,6 +487,10 @@ messages in a mock session:
 |---|---|
 | anything | A turn: reasoning streamed, a read, an edit with its diff, a streamed reply, the turn's end |
 | `gallery` | One item of every kind |
+| `cloud` | Kyro Cloud: a done make_picture, an animation (its still with `moving`), a done make_song, one being made (its progress), one refused (Kyro Cloud off); the made pictures in `desktop.pictures`; desktop.cloud on with Sparky under "Kyro Cloud" in the picker |
+| `cloud history` | A reopened conversation's history with what its calls made: earlier_media (a picture the Pictures tab does not list), a picture (listed), a song whose style says a tag twice, a song whose file is gone, a song with a long style, an older song (not_loaded), a song the window cannot play; each with its tool, time and turn |
+| `cloud state <state>` | desktop.cloud in that state (on, off, off_all, signed_out, key_console, not_set_up, unreachable, no_console), for the Settings card. Settings' servers (`desktop.setting servers`) are a Kyro console "Kyro" and OpenAI: the Kyro console's Sign in shows the code box, then Kyro Cloud is on; `desktop.cloud_folder` gives the folder while on |
+| `skills state <full\|empty\|slow\|error>`, `memory state <…\|many>` | What Settings › Skills (`skillList`) or Memory (`memory` list) reads next: everything, nothing, an answer that never comes (the loading look), a failure; memory's many: the design's most, 2,000 notes and 200 machines with 30 visits each. Reopen Settings to see it |
 | `permission`, `question`, `picker`, `field` | That prompt |
 | `/settings` (run_command) | The Settings picker |
 
@@ -414,6 +499,12 @@ Scenarios live in `mock/scenarios/`: each frontend area has its own file
 its scenarios to its list; `scenarios/index.ts` already includes every list.
 `speed: 0` runs a scenario without delays (unit tests).
 
+The cloud scenario's files are fixed SHA-256s (`cloudShas`): the mock
+has no `/kd/blob/` route (viewing it by hand shows broken thumbnails, which
+is accepted; no production code serves mock files), and
+`mock-cloud.spec.ts` serves them with Playwright's `page.route`.
+`saveBlob` answers `C:\Users\you\Music\<name>`.
+
 Every `desktop.*` command answers with data shaped as the core's
 (`scenarios/commands.ts`: changes, pictures, copy, settings, setting,
 context, state, extensions as the Extensions board shows them, memory that
@@ -421,7 +512,16 @@ changes). The setup methods (4b) answer as the core's program does
 (`mock/setup.ts`): `plugin` add and remove and `mcpServer` add ask first and
 do it on `yes`; `mcpServer` doctor gives a connected, a failed and an off
 server; `setReservedPorts` refuses a port that is no port. `captureScreen`
-gives a picture as if one was chosen.
+gives a picture as if one was chosen. `skill`, `skillList` and `memory`
+are `mock/skills.ts`, a store the session's `desktop.extensions` and
+`desktop.memory` read too: `skill add` asks first with an id and installs
+only on a yes sent back with it (a yes for another id is asked again with
+the engine's warning); a link ending in `anthropics/skills` gives a pick
+list; one with `hookify`, `with-hooks` or `plugin` offers its programs off
+or on; one with `moving` changes after its first answer (asked again);
+`missing` is "Nothing found", a text with spaces E1. Memory holds yours,
+this project's (`D:\Projects\kyro-console`) and another project's notes
+and three machines on TEST-NET addresses; a password is refused.
 
 ## 11. Where the inventories land
 

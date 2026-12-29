@@ -31,6 +31,26 @@ On every server, each call is checked against its tool's own parameters before i
 
 Every tool's parameters go as an object schema, `"type": "object"`, with `properties` a JSON object: the built-in tools, MCP tools, plugins and code mode. A schema whose properties are missing, null or a list is sent with `{}`, which servers need. An object inside the parameters that declares no properties (`"properties": {}`, or none at all), such as `mcp_call`'s `arguments`, is sent with `"additionalProperties": true` unless it says otherwise, so the engine lets the model write its keys. A schema that declares its properties is sent as it is.
 
+## Memory and earlier sessions
+
+- `memory` (in `save_memory`'s place) searches, saves, updates and forgets memory notes, and searches the machines
+  Kyro worked on: `action` with `query`, `text`, `subject`, `kind`, `hosts`, `scope` or `id`. It never asks, in any
+  mode. Calls written for `save_memory` (`fact`, `id`, `delete`) and the names other tools use (`memory_search` with
+  a `query`, `remember` with a `text`) still work. A subagent can only search. See [memory.md](memory.md).
+- `session_search` finds lines with all the query's words in earlier sessions: what was said, the commands run
+  (`$ ssh …`) and host mode's machines (`host: …`). `scope: all` searches every project's newest 200 sessions. A
+  password, key or token in a line it finds is shown as `[hidden]` (a command's as a machine's record keeps it).
+
+## Kyro Cloud's tools
+
+| Tool | What it does |
+| --- | --- |
+| `make_picture` | Makes a picture with Kyro Cloud, or changes 1 to 3 of yours; saved to `~/.kyro/media/<project>/` or `save_as`. |
+| `retouch_picture` | Removes a picture's background, upscales it, restores faces, or animates a face (a GIF and a WebP). |
+| `make_song` | Makes a song, with your lyrics or its own; `song_id` fetches one still being made. |
+
+They are listed only while Kyro Cloud is on for your account, as a conversation starts, and never for subagents. Their results give the model the saved file's path, never the picture. See [kyro-cloud.md](kyro-cloud.md).
+
 ## Reasoning level
 
 No level is sent unless you pick one, with `/effort`, `--effort` or `/settings`: the engine's default for each model applies, shown as `default (<level>)` where the model list gives it. A level you pick is sent as it is, never raised, lowered or renamed.

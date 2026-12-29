@@ -128,7 +128,7 @@ func TestRewindWithNotePutsTheNoteAfterTheCut(t *testing.T) {
 		t.Fatalf("message %q", msg)
 	}
 	msgs := a.Messages()
-	if len(msgs) != 3 || msgs[0].Content != "first" {
+	if len(msgs) != 3 || noToday(fmt.Sprint(msgs[0].Content)) != "first" {
 		t.Fatalf("cut at the wrong place: %+v", msgs)
 	}
 	s, _ := msgs[2].Content.(string)
@@ -136,7 +136,7 @@ func TestRewindWithNotePutsTheNoteAfterTheCut(t *testing.T) {
 		!strings.Contains(s, "Files changed after it were kept") || !strings.HasSuffix(s, "Failed: the cache fix; the bug is in the lock.") {
 		t.Fatalf("note: %q", s)
 	}
-	if strings.Count(fmt.Sprint(msgs), "[Kyro]") != 1 {
+	if strings.Count(noToday(fmt.Sprint(msgs)), "[Kyro]") != 1 {
 		t.Fatalf("one note only: %+v", msgs)
 	}
 	if n := len(a.Turns()); n != 1 {

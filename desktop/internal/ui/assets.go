@@ -46,7 +46,7 @@ func serveBlob(w http.ResponseWriter, r *http.Request, dir, sha string) {
 	head := make([]byte, 512)
 	n, _ := f.Read(head)
 	kind := http.DetectContentType(head[:n])
-	if t := r.URL.Query().Get("type"); t != "" && (strings.HasPrefix(t, "image/") || strings.HasPrefix(t, "text/")) {
+	if t := r.URL.Query().Get("type"); t != "" && (strings.HasPrefix(t, "image/") || strings.HasPrefix(t, "text/") || audioTypes[t]) {
 		kind = t
 	}
 	if strings.HasPrefix(kind, "text/html") {
@@ -58,6 +58,11 @@ func serveBlob(w http.ResponseWriter, r *http.Request, dir, sha string) {
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	http.ServeContent(w, r, "", fileTime(f), f)
 }
+
+// audioTypes are the sound types ?type= may name (a song Kyro Cloud made):
+// an MP3 without its ID3 tag reads as application/octet-stream, which an
+// <audio> refuses. Exactly these two; nothing else.
+var audioTypes = map[string]bool{"audio/mpeg": true, "audio/wav": true}
 
 func fileTime(f *os.File) (t time.Time) {
 	if st, err := f.Stat(); err == nil {

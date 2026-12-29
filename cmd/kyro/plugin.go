@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
+	"github.com/sirxsniper/kyro-harness/internal/skillimport"
 	"github.com/sirxsniper/kyro-harness/internal/tui"
 )
 
@@ -36,6 +38,7 @@ var confirm = func(title, detail, yes, no string) (bool, error) {
 type pluginOpts struct {
 	yes, project bool
 	root         string // the project folder, for --project
+	ref          string // --ref: a branch, tag or commit to add
 }
 
 // dir is where the plugins of the chosen scope live.
@@ -50,7 +53,8 @@ func pluginUsage() {
 	fmt.Print(`Plugins bundle skills, commands, hooks, MCP servers and themes.
 
 Usage:
-  kyro plugin add <git URL or folder>   install one (shows what it adds and asks first)
+  kyro plugin add <git URL or folder>   install one (shows what it adds and asks first); a GitHub
+                                        tree link, owner/repo or --ref <ref> takes a folder or a ref
   kyro plugin list                      the installed plugins and what each adds
   kyro plugin update [name]             bring one or all up to date
   kyro plugin remove <name>             uninstall one
@@ -58,19 +62,31 @@ Usage:
   kyro plugin disable <name>            turn one off without removing it
 
 Options:
+  --ref <ref> a branch, tag or commit (add)
   --project   use this project's .kyro/plugins instead of yours
   -y, --yes   do not ask before installing, updating or removing
 
 Yours live in ` + ext.ShortPath(config.PluginsDir()) + `, a project's in .kyro/plugins
-(used once the folder is trusted). Changes apply from the next start.
+(used once the folder is trusted). Changes apply from the next start (/reload applies them in a session).
 `)
 }
 
 func runPlugin(args []string) error {
 	var o pluginOpts
 	var rest []string
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if v, ok := strings.CutPrefix(a, "--ref="); ok {
+			o.ref = v
+			continue
+		}
 		switch a {
+		case "--ref":
+			if i+1 >= len(args) {
+				return errors.New("--ref needs a branch, tag or commit")
+			}
+			i++
+			o.ref = args[i]
 		case "-y", "--yes":
 			o.yes = true
 		case "--project":
@@ -136,6 +152,9 @@ func runPlugin(args []string) error {
 // ---- add ----------------------------------------------------------------------
 
 func pluginAdd(src string, o pluginOpts) error {
+	if viaEngine(src, o) {
+		return pluginAddLink(src, o)
+	}
 	kind, location, err := pluginSource(src)
 	if err != nil {
 		return err
@@ -143,6 +162,9 @@ func pluginAdd(src string, o pluginOpts) error {
 	if kind == "folder" {
 		// Check before copying, so a wrong folder is not copied at all.
 		if _, err := ext.ReadPlugin(location); err != nil {
+			if os.IsNotExist(err) || strings.Contains(err.Error(), "has no plugin.json") {
+				return skillimport.NotAPluginAt(src, location)
+			}
 			return fmt.Errorf("%s is not a plugin: %v", src, err)
 		}
 	}
@@ -175,6 +197,9 @@ func pluginAdd(src string, o pluginOpts) error {
 	}
 	p, err := ext.ReadPlugin(stage)
 	if err != nil {
+		if strings.Contains(err.Error(), "has no plugin.json") {
+			return skillimport.NotAPluginAt(src, stage)
+		}
 		return fmt.Errorf("%s is not a plugin: %v", src, err)
 	}
 	dest := filepath.Join(dir, p.Name)
@@ -216,6 +241,84 @@ func pluginAdd(src string, o pluginOpts) error {
 		tui.Say("dim", "Kyro uses this project's plugins once the folder is trusted.")
 	}
 	return nil
+}
+
+// viaEngine reports whether kyro plugin add takes src through the import
+// engine's fetcher: a tree or blob link, a ref (in the link or --ref), the
+// owner/repo shorthand, an archive or an npm package. A plain clone URL or
+// a folder goes the old way (a clone the plugin updates itself from).
+func viaEngine(src string, o pluginOpts) bool {
+	if o.ref != "" {
+		return true
+	}
+	if fi, err := os.Stat(src); err == nil && fi.IsDir() {
+		return false
+	}
+	if strings.HasPrefix(src, "file://") || strings.HasPrefix(src, "ssh://") || reSCP.MatchString(src) {
+		return false
+	}
+	l, err := skillimport.ParseLink(src)
+	if err != nil {
+		return false
+	}
+	switch l.Kind {
+	case "archive", "npm":
+		return true
+	case "git":
+		return l.Path != "" || l.Ref != "" || l.RefPath != "" || l.File != "" || !strings.Contains(src, "://")
+	}
+	return false
+}
+
+// pluginAddLink adds a Kyro plugin through the import engine (sparse fetch,
+// refs, tree links): it must be a Kyro plugin, is copied as it is, and keeps
+// the old way's rules (its programs run once installed, as they are shown
+// and confirmed now).
+func pluginAddLink(src string, o pluginOpts) error {
+	s, err := config.Load()
+	if err != nil {
+		return err
+	}
+	e := skillimport.New(skillimport.Options{Settings: s, UserDir: config.PluginsDir(), ProjectDir: config.ProjectPluginsDir, Trusted: config.IsTrusted,
+		Out: func(kind, text string) {
+			if strings.Contains(text, "\n") {
+				sayBlock(text)
+				return
+			}
+			tui.Say(map[string]string{"info": "dim", "ok": "ok", "warn": "warn"}[kind], text)
+		}})
+	res, err := e.Add(context.Background(), skillimport.Request{Source: src, Ref: o.ref, Root: o.root, Project: o.project, Yes: o.yes, Native: true, UserGave: true}, confirmAsker{})
+	switch {
+	case errors.Is(err, skillimport.ErrDeclined):
+		tui.Say("", "Not installed.")
+		return nil
+	case err != nil:
+		return err
+	}
+	tui.Say("ok", fmt.Sprintf("Installed %s in %s. Kyro loads it when it next starts; /plugins shows it.", res.Bundle, ext.ShortPath(res.Dir)))
+	if o.project && !config.IsTrusted(o.root) {
+		tui.Say("dim", "Kyro uses this project's plugins once the folder is trusted.")
+	}
+	return nil
+}
+
+// confirmAsker asks kyro plugin's yes-or-no through confirm.
+type confirmAsker struct{}
+
+func (confirmAsker) Confirm(title, detail, yes, no string) (bool, error) {
+	return confirm(title, detail, yes, no)
+}
+
+func (confirmAsker) Choose(title, detail string, options []string) (int, error) {
+	ok, err := confirm(title, detail, options[0], options[len(options)-1])
+	if err != nil || !ok {
+		return len(options) - 1, err
+	}
+	return 0, nil
+}
+
+func (confirmAsker) ChooseMany(title, detail string, items []skillimport.Item) ([]int, error) {
+	return nil, errors.New("pick one: kyro plugin add takes one plugin")
 }
 
 // describePlugin shows exactly what a plugin adds.
@@ -360,6 +463,8 @@ func pluginList(o pluginOpts) error {
 	}
 	tui.Say("title", fmt.Sprintf("%d plugin%s", len(list), map[bool]string{true: "", false: "s"}[len(list) == 1]))
 	for _, p := range list {
+		// An import's hooks and servers wait for the user's yes.
+		p.ProgramsOff = p.Imported() && p.RunsPrograms() && !s.ProgramsOn(p.Bundle())
 		fmt.Print(listEntry(p, p.Scope == "project" && !trusted))
 	}
 	fmt.Println()
@@ -393,6 +498,9 @@ func listEntry(p ext.Plugin, waiting bool) string {
 		fmt.Fprintf(&b, "    %s\n", p.Description)
 	}
 	fmt.Fprintf(&b, "    %s\n", tui.Dim(ext.ShortPath(p.Dir)+" · "+installedFrom(p.Dir)))
+	if p.ProgramsOff {
+		fmt.Fprintf(&b, "    %s\n", tui.Warn("hooks and servers off: kyro skill programs on "+p.Bundle()))
+	}
 	if p.Problem != "" {
 		return b.String()
 	}
@@ -477,6 +585,21 @@ func pluginRemove(name string, o pluginOpts) error {
 			return nil
 		}
 	}
+	if p.Imported() {
+		// An import: the import engine removes it with its yeses (its
+		// programs', its skills' off), so a later install starts clean.
+		s, err := config.Load()
+		if err != nil {
+			return err
+		}
+		e := newImporterIn(s, filepath.Dir(p.Dir))
+		e.SetOut(func(string, string) {})
+		if err := e.Remove(p.Bundle(), o.project, o.root, skillimport.YesAsker{}); err != nil {
+			return err
+		}
+		tui.Say("ok", "Removed "+p.Name+". Kyro stops loading it at the next start.")
+		return nil
+	}
 	if err := os.RemoveAll(p.Dir); err != nil {
 		return err
 	}
@@ -529,6 +652,12 @@ func pluginUpdate(name string, o pluginOpts) error {
 }
 
 func updateOne(p ext.Plugin, o pluginOpts) error {
+	if p.Imported() {
+		// An import's record names what it was made from (a Claude plugin,
+		// a skills folder…), never a plugin of Kyro's: kyro skill updates it.
+		tui.Say("dim", p.Name+" was added with kyro skill add: kyro skill update "+p.Bundle()+" updates it.")
+		return nil
+	}
 	rec, hasRec := readRecord(p.Dir)
 	var c *candidate
 	var err error
@@ -629,18 +758,29 @@ func pullCandidate(dir string, rec pluginRecord) (*candidate, error) {
 // cloneCandidate clones a plugin that was installed from git without its
 // .git folder (a project's plugin) again and compares the files.
 func cloneCandidate(dir string, rec pluginRecord) (*candidate, error) {
-	stage, err := os.MkdirTemp(filepath.Dir(dir), ".update-")
-	if err != nil {
-		return nil, err
-	}
-	drop := func() { os.RemoveAll(stage) }
-	if err := gitClone(rec.Source, stage); err != nil {
-		drop()
-		return nil, err
-	}
-	commit := ""
-	if out, err := git(stage, "rev-parse", "HEAD"); err == nil {
-		commit = strings.TrimSpace(out)
+	var stage, commit string
+	var drop func()
+	if rec.Path != "" || rec.Ref != "" {
+		// Added from a folder or a ref of the repository: the same again,
+		// fetched as the import engine does.
+		var err error
+		if stage, commit, err = fetchRecord(rec, dir); err != nil {
+			return nil, err
+		}
+		drop = func() { os.RemoveAll(stage) }
+	} else {
+		var err error
+		if stage, err = os.MkdirTemp(filepath.Dir(dir), ".update-"); err != nil {
+			return nil, err
+		}
+		drop = func() { os.RemoveAll(stage) }
+		if err := gitClone(rec.Source, stage); err != nil {
+			drop()
+			return nil, err
+		}
+		if out, err := git(stage, "rev-parse", "HEAD"); err == nil {
+			commit = strings.TrimSpace(out)
+		}
 	}
 	os.RemoveAll(filepath.Join(stage, ".git"))
 	changes := diffTrees(dir, stage)

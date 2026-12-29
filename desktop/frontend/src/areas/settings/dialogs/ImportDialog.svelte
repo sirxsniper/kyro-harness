@@ -29,7 +29,7 @@
     !!offer &&
       !offer.servers.length &&
       !offer.instructions &&
-      !offer.memory &&
+      (!offer.memory || !!offer.memory_shared) &&
       !offer.skills &&
       !offer.commands &&
       !offer.agents &&

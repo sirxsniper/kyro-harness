@@ -115,8 +115,9 @@ func invalidToken(h http.Header) bool {
 
 // said marks an answer the user has to act on: a 401 (sign in again), the
 // console's 403 for a member who has not set up two-step sign-in (said as
-// it is), and its 403 for a request it cancelled (sign in again). The
-// answer's body is kept for whoever reads it.
+// it is), its 403 for a request it cancelled (sign in again) and its 403s
+// of Kyro Cloud (said as they are). The answer's body is kept for whoever
+// reads it.
 func said(resp *http.Response) *http.Response {
 	resp.Header.Del(lineHeader) // only Kyro's own line, never one the server sent
 	switch resp.StatusCode {
@@ -129,6 +130,10 @@ func said(resp *http.Response) *http.Response {
 		case strings.HasPrefix(msg, "This request was cancelled"):
 			resp.Header.Set(lineHeader, strings.TrimRight(msg, ". ")+". Sign in again with /connect.")
 		case strings.HasPrefix(msg, "Finish setting up two-step sign-in"):
+			resp.Header.Set(lineHeader, msg)
+		case strings.HasPrefix(msg, "Kyro Cloud"):
+			// Kyro Cloud switched off, for the account or the console, or
+			// not for this sign-in: the console's own line, said as it is.
 			resp.Header.Set(lineHeader, msg)
 		}
 	}

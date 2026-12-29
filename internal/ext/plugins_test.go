@@ -242,7 +242,7 @@ func TestPluginSkillPrecedence(t *testing.T) {
 	}
 	// The skill tool reads a plugin's skill from its folder.
 	r := SkillTool{Skills: &s}.Run(context.Background(), nil, map[string]any{"name": "only-plugin"})
-	if r.IsError || !strings.Contains(r.Content, filepath.Join(plug, "only-plugin")) {
+	if r.IsError || !strings.Contains(r.Content, filepath.ToSlash(filepath.Join(plug, "only-plugin"))) {
 		t.Fatalf("plugin skill: %+v", r)
 	}
 	// A skill added to a plugin's folder during the session is found too.

@@ -17,6 +17,7 @@
   import Tile from "./ui/Tile.svelte";
   import PromptHost from "./prompts/PromptHost.svelte";
   import SetupAskDialog from "./prompts/SetupAskDialog.svelte";
+  import SkillPick from "./dialogs/SkillPick.svelte";
 
   // Every prop is optional inside the app: the shell's state (getApp())
   // gives the backend, the app, the prefs, the session on screen, the
@@ -75,9 +76,11 @@
     "remote-control": "remote",
     mcp: "extensions",
     plugins: "extensions",
-    skills: "extensions",
     hooks: "extensions",
-    memory: "instructions",
+    otherskills: "skills",
+    memorynotes: "memory",
+    memoryauto: "memory",
+    machines: "memory",
     theme: "appearance",
     motion: "appearance",
     notifications: "alerts",
@@ -107,6 +110,7 @@
       return session?.info.folder || session?.status?.folder || session?.hello?.root || "";
     },
     open: (d) => (dialog = d),
+    go: (id) => void jump(id),
   });
 
   $effect(() => engine.attach(session));
@@ -159,6 +163,7 @@
     spying = true;
     requestAnimationFrame(() => {
       spying = false;
+      if (!main) return; // closed since the scroll
       // the section that fills the view: its head above a line 40% down the page
       const r = main.getBoundingClientRect();
       const line = r.top + Math.max(120, r.height * 0.4);
@@ -171,8 +176,9 @@
     });
   }
 
-  /** Scrolls the page (only the page: never the window around it) to an element. */
+  /** Scrolls the page (only the page: never the window around it) to an element; nothing once Settings closed. */
   function scrollTo(el: HTMLElement, center = false) {
+    if (!main || !el.isConnected) return;
     const top = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
     main.scrollTo({ top: center ? top - main.clientHeight / 2 + el.offsetHeight / 2 : top - 24 });
   }
@@ -325,6 +331,7 @@
 
   <PromptHost {engine} {backend} />
   <SetupAskDialog {setup} />
+  <SkillPick {setup} />
   {#if dialog === "import"}
     {#await import("./dialogs/ImportDialog.svelte") then m}<m.default onclose={() => (dialog = "")} />{/await}
   {:else if dialog === "remote"}
@@ -567,6 +574,10 @@
       max-height: 40%;
       border-right: 0;
       border-bottom: 1px solid var(--k-line-soft);
+    }
+    /* the nav is on top now: its search box stops short of the Close button over its right end */
+    .body:has(> .close) .find {
+      margin-right: 112px;
     }
   }
 </style>

@@ -193,7 +193,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		Log:      log,
 		Commands: commands.Load("", filepath.Join(work, ".kyro", "commands")),
 		Headless: true,
-		System:   agent.SystemPrompt(work, shell, notesName, notes, "", nil, ""),
+		System:   taskSystem(work, shell, notesName, notes),
 		Checks:   agent.ChecksFromNotes(notes),
 		MemDir:   filepath.Join(dir, "memory"),
 		TmpDir:   filepath.Join(dir, "tmp"),
@@ -731,4 +731,19 @@ func short(n int) string {
 // script on Windows named it with forward slashes.
 func hideDir(s, dir string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, dir, "$RUN_DIR"), filepath.ToSlash(dir), "$RUN_DIR")
+}
+
+// taskSystem is a bench task's system prompt: Kyro's own for the task's
+// folder and its instructions, with no user's and no platform note, so a
+// run is the same on every computer. Like every session's, it holds no date
+// and no memory.
+func taskSystem(work, shell, notesName, notes string) string {
+	return agent.SystemPrompt(work, shell, notesName, notes, "", "")
+}
+
+// benchSystem is the system prompt of a bench prompt's run and of its
+// judge: Kyro's own for the folder and its instructions, with the scratch
+// folder's note and this computer's.
+func benchSystem(dir, shell, notesName, notes, scratch string) string {
+	return agent.SystemPrompt(dir, shell, notesName, notes, "", scratch+tools.PlatformNote(shell))
 }

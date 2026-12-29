@@ -130,3 +130,44 @@ func TestPumpSlowsForAHiddenSession(t *testing.T) {
 		t.Fatal("the changes were lost")
 	}
 }
+
+// A file-backed blob (a song) is copied into the cache from its file,
+// hashed as it is copied: kept only when its SHA-256 is the one named, so a
+// file changed since leaves none.
+func TestFileBlobsAreCopiedWhenTheirHashHolds(t *testing.T) {
+	dir, src := t.TempDir(), t.TempDir()
+	song := filepath.Join(src, "song.mp3")
+	os.WriteFile(song, []byte("ID3 the song"), 0o644)
+	b := remote.NewBlob([]byte("ID3 the song"), "song.mp3", "audio/mpeg")
+	fb := remote.FileBlob(song, b.SHA(), "song.mp3", "audio/mpeg")
+	copyBlob(dir, fb.SHA(), fb.Path)
+	if got, err := os.ReadFile(filepath.Join(dir, fb.SHA())); err != nil || string(got) != "ID3 the song" {
+		t.Fatalf("copied = %q, %v", got, err)
+	}
+	other := filepath.Join(src, "other.mp3")
+	os.WriteFile(other, []byte("ID3 changed"), 0o644)
+	wrongSHA := remote.NewBlob([]byte("ID3 as it was"), "", "").SHA()
+	copyBlob(dir, wrongSHA, other)
+	if _, err := os.Stat(filepath.Join(dir, wrongSHA)); err == nil {
+		t.Fatal("a file whose hash is not the one named was kept")
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.part")); len(left) > 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+	copyBlob(dir, "../escape", song)
+	if _, err := os.Stat(filepath.Join(dir, "..", "escape")); err == nil {
+		t.Fatal("a name that is not a SHA-256 was written")
+	}
+	// The pump writes it as it sends the events that name it.
+	m := remote.NewMirror()
+	v := m.Watch()
+	defer v.Close()
+	v.Take()
+	m.Add("t", "tool_call", "", remote.Fields{"audio": []any{map[string]any{"clip": fb}}})
+	cache := t.TempDir()
+	var out bytes.Buffer
+	flush(v, &writer{out: &out}, Options{Blobs: cache})
+	if _, err := os.Stat(filepath.Join(cache, fb.SHA())); err != nil {
+		t.Fatalf("the song is not in the cache: %v", err)
+	}
+}

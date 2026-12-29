@@ -16,6 +16,7 @@ import (
 	"github.com/muesli/termenv"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	memstore "github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -757,14 +758,16 @@ func TestSettingsFieldDrawsOutsideText(t *testing.T) {
 		saved func(d *driftRun) string
 	}{
 		{"/memory, Change it", func(t *testing.T, d *driftRun, text string) {
-			if _, err := tools.SaveMemoryNote(d.m.o.MemDir, text); err != nil {
+			if _, err := d.m.o.Memory.Add(memstore.Note{Text: text, Kind: "note", Scope: memstore.Project, Project: d.m.o.MemProject}); err != nil {
 				t.Fatal(err)
 			}
 			d.m.slash("/memory")
-			d.m.Update(tea.KeyMsg{Type: tea.KeyDown}) // the note, under "+ Add a memory"
+			for range 4 { // the note, under the four rows that add, search and switch
+				d.m.Update(tea.KeyMsg{Type: tea.KeyDown})
+			}
 			d.m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 			d.m.Update(tea.KeyMsg{Type: tea.KeyEnter}) // Change it
-		}, func(d *driftRun) string { return tools.MemoryNotes(d.m.o.MemDir)[0].Text }},
+		}, func(d *driftRun) string { return driftNote(d) }},
 		{"/resume, ctrl+r", func(t *testing.T, d *driftRun, text string) {
 			l, err := session.New(d.m.o.SessionsDir)
 			if err != nil {
@@ -779,7 +782,7 @@ func TestSettingsFieldDrawsOutsideText(t *testing.T) {
 			d.m.slash("/memory")
 			d.m.Update(tea.KeyMsg{Type: tea.KeyEnter}) // + Add a memory
 			d.m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true})
-		}, func(d *driftRun) string { return tools.MemoryNotes(d.m.o.MemDir)[0].Text }},
+		}, func(d *driftRun) string { return driftNote(d) }},
 	}
 	for _, f := range flows {
 		for _, text := range texts {
@@ -910,4 +913,19 @@ func slicesAny(ls []string, ok func(string) bool) bool {
 		}
 	}
 	return false
+}
+
+// driftNote is the note a settings field saved: once whose it is was
+// picked (a new note's question), the newest of this project's or yours.
+func driftNote(d *driftRun) string {
+	if d.m.pick != nil && strings.HasPrefix(d.m.pick.title, "Whose is it?") {
+		d.m.pick.sel = 1 // this project's
+		d.m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	for _, sc := range []memstore.Scope{memstore.Project, memstore.User} {
+		if notes := d.m.o.Memory.Notes(sc, d.m.o.MemProject); len(notes) > 0 {
+			return notes[0].Text
+		}
+	}
+	return ""
 }

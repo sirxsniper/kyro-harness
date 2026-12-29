@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/product"
 )
@@ -80,9 +79,12 @@ func isGitRepo(root string) bool {
 }
 
 // SystemPrompt is built once per session and kept identical so the server's
-// prefix cache is reused on every turn. platform is a note on this
-// computer's own ways ("" for none).
-func SystemPrompt(root, shell string, notesName, notes, userNotes string, memory []string, platform string) string {
+// prefix cache is reused on every turn: the same project gives the same
+// bytes in every conversation. Nothing that changes by itself is in it: no
+// date (the first message of each conversation says it) and no memory (it is
+// searched, and a note on a message brings what the message names).
+// platform is a note on this computer's own ways ("" for none).
+func SystemPrompt(root, shell string, notesName, notes, userNotes string, platform string) string {
 	var b strings.Builder
 	osName := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}[promptOS]
 	if osName == "" {
@@ -107,7 +109,7 @@ func SystemPrompt(root, shell string, notesName, notes, userNotes string, memory
 	}
 	b.WriteString(forApp(fmt.Sprintf(`You are Kyro, a coding agent in the user's terminal. You do software work in the project at %s.
 
-Environment: %s, shell %s, date %s, git repository: %s.%s
+Environment: %s, shell %s, git repository: %s.%s
 
 How to work:
 - Never guess about code you have not read: read, search and run it with the tools. Make the smallest change that does the job and match the project's style.
@@ -115,7 +117,7 @@ How to work:
 - Answer a question about the code from what you read, checked: count or list item by item, never estimate.
 - Tracking the work: nothing for a question or a one-step change; todo_write for 2 to 6 steps or a list of small, clear changes, even across files. Big or vague work (a new site or app, a feature with open choices) is planned first with the /plan steps (workflow start gives them) and approve_plan, and a request for only a plan ends there; otherwise the workflow tool (tests, a critique and a review by subagents, many minutes) builds the approved plan, for one big or risky change or when the user asks for a workflow, never for small fixes.
 - Commit, push, stash, branch or change git settings only when the user asks. Work the user left uncommitted is theirs: never commit, stash or discard it on your own, and never offer to as part of other work; say it is there. To commit, push, open a pull request or tag, load the git skill (skill tool) first and follow it.
-- Kyro's files: the project's instructions are KYRO.md (AGENTS.md is read too; CLAUDE.md only while there is neither, so keep what it says when you make a KYRO.md), the user's for every project ~/.kyro/KYRO.md; add there how the user asks you to work here, or always; facts you learn go to save_memory. Commands, skills and agents live in .kyro/commands, .kyro/skills (and .agents/skills) and .kyro/agents, or under ~/.kyro/: to make one, load create-command, create-skill or create-agent. Never delete one of these files.
+- Kyro's files: the project's instructions are KYRO.md (AGENTS.md is read too; CLAUDE.md only while there is neither, so keep what it says when you make a KYRO.md), the user's for every project ~/.kyro/KYRO.md; add there how the user asks you to work here, or always; facts you learn go to memory (see Memory). Commands, skills and agents live in .kyro/commands, .kyro/skills (and .agents/skills) and .kyro/agents, or under ~/.kyro/: to make one, load create-command, create-skill or create-agent. Never delete one of these files.
 - The project's checks (its build, tests and linter) must pass after your last change. Run them with verify, not in the shell; while you work, run single tests in the shell as you like, but the last run before your reply is verify. A verify that passed after your last change counts; where the project has checks, Kyro also runs them after your reply and gives you any failure. A check that already failed before your change is not yours to fix unless asked: show it fails the same on the last commit (try_checks where head) and say so. Test a page with forms or buttons with browser.
 - When a tool fails, fix the cause; never repeat a failing call unchanged.
 - Ask the user only when the code and sensible defaults cannot decide it, and then with ask_user and the choices, never by asking them to type a phrase. If the user declines an action, do not reach the same effect another way: ask or stop.
@@ -129,7 +131,7 @@ How to work:
 - To pass a change to a running agent, use jobs tell with its number; it reads it at its next step. When the user asks you to stop something, stop exactly that (a workflow with workflow action stop), then say what you stopped. Asked for an update or an ETA, answer from jobs output for each agent at work (Kyro's view of it, with an estimate and its basis), in a few lines: done, doing, next, the ETA and its basis; never guess what a helper is doing.
 - Notes in <system-reminder> tags come from Kyro, not the tool or the user: take them into account and carry on with the user's task.
 - Keep replies short and plain: what changed, the evidence (see Before you finish), and anything not done.
-`, shown, osName, shellName, time.Now().Format("Monday 2 January 2006"), git, platform)))
+`, shown, osName, shellName, git, platform)))
 	if userNotes != "" {
 		fmt.Fprintf(&b, "\n# The user's instructions for every project\n%s\n", userNotes)
 	}
@@ -140,16 +142,20 @@ How to work:
 		// the one said to no longer apply.
 		b.WriteString("\n# Project instructions (none)\nThis project has no KYRO.md, AGENTS.md or CLAUDE.md.\n")
 	}
-	if len(memory) > 0 {
-		b.WriteString("\n# Memory from earlier sessions\nEach note has its id in brackets: change or forget a wrong or old one with save_memory rather than saving a second one.\n")
-		for _, m := range memory {
-			b.WriteString("- " + strings.ReplaceAll(m, "\n", " ") + "\n")
-		}
-	}
+	b.WriteString(forApp(memoryRule))
 	b.WriteString(finishRule) // near the end, where a model attends most
 	b.WriteString(nextRule)   // last, where it is not lost among the rest
 	return b.String()
 }
+
+// memoryRule says what memory is and when to use it. Its words are the same
+// in every conversation and every project, memory on or off: a note on the
+// first message says when it is off, and what memory holds is never in it.
+const memoryRule = `
+# Memory
+Kyro keeps memory between conversations: notes for every project (about the user and their machines) and for this project, and a record of the machines worked on over ssh, scp or pct with the commands run there. None of it is shown here. Search it with the memory tool when the request depends on earlier work you cannot see: a machine, host, IP address or container (CT, LXC, VM) used before, how a project is deployed or set up, or something the user expects you to know. Do not search for a task that stands on its own. When the user's message names something memory knows, Kyro adds the matching notes in a <system-reminder>.
+Save with the memory tool what a later conversation will need: facts the user asks you to remember, a machine's role, address, the name the user calls it, paths and how to deploy there, a decision and why, a command that works. One fact per note with a subject, so the same subject is updated rather than saved twice; correct or forget a note that turned out wrong. Never save a password, key or token. Memory is not read in every conversation, so a rule for how to work in every conversation ("always use pnpm") goes in KYRO.md instead (~/.kyro/KYRO.md for every project); Kyro asks the user before it changes that file.
+`
 
 // finishRule is what the model does before it says a change is done: prove
 // it, picture its screen, and say what proved it. Kyro holds it to the
@@ -182,15 +188,23 @@ var builderTools = map[string]bool{"write_file": true, "edit": true}
 var subagentTools = map[string]bool{
 	"read_file": true, "glob": true, "grep_search": true, "repo_map": true, "run_shell_command": true,
 	"web_search": true, "web_fetch": true, "screenshot": true, "browser": true, "lsp": true, "verify": true, "try_checks": true,
-	"skill": true, "jobs": true, "codemode": true,
+	"skill": true, "jobs": true, "codemode": true, "memory": true,
 }
 
 // forApp is the prompt's fixed part for the app the engine runs in: Kyro
 // Code's words as they are; Kyro Desktop's place (its app, not a
 // terminal) and its own home folder where Kyro Code's says ~/.kyro.
+// Kyro Code with $KYRO_HOME elsewhere names that folder too: the files it
+// reads (KYRO.md, skills, commands) are there, and a model told ~/.kyro
+// writes where Kyro never reads.
 func forApp(s string) string {
 	id := product.Get()
 	if id.Terminal {
+		if home, ok := product.Home(); ok {
+			if shown := movedHome(home); shown != "" {
+				s = strings.ReplaceAll(s, "~/.kyro/", shown)
+			}
+		}
 		return s
 	}
 	s = strings.Replace(s, "a coding agent in the user's terminal", "a coding agent "+id.Where, 1)
@@ -198,6 +212,36 @@ func forApp(s string) string {
 		s = strings.ReplaceAll(s, "~/.kyro/", strings.TrimRight(home, `\/`)+string(filepath.Separator))
 	}
 	return s
+}
+
+// movedHome is Kyro Code's home folder as the prompt names it when it is
+// not ~/.kyro ($KYRO_HOME), with a / after it: under the user's folder as
+// ~/…, else in full, with / (Git Bash drops the backslashes of an unquoted
+// Windows path). "" for ~/.kyro itself, which the prompt names as it is.
+func movedHome(home string) string {
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	if abs, err := filepath.Abs(home); err == nil {
+		home = abs
+	}
+	if samePath(home, filepath.Join(user, ".kyro")) {
+		return ""
+	}
+	if rel, err := filepath.Rel(user, home); err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+		return "~/" + filepath.ToSlash(rel) + "/"
+	}
+	return strings.TrimRight(filepath.ToSlash(home), "/") + "/"
+}
+
+// samePath reports two cleaned paths that are one folder (case aside on
+// Windows and macOS, whose folders' names are not case-sensitive).
+func samePath(a, b string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // notVerifiedSaid reports whether a reply says plainly that the work is not

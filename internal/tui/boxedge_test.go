@@ -150,7 +150,7 @@ func TestPrintedBoxesKeepTheirWidth(t *testing.T) {
 		// A document shown before a question has its bar down the left
 		// and nothing padding its rows past the room it was laid out in.
 		plan := "- step one " + clusters + "\n- " + strings.Repeat(thumbs+" ", w/3) + "\n- " + strings.Repeat("plain words ", w/6)
-		for i, row := range strings.Split(renderShown("Plan", plan, w), "\n") {
+		for i, row := range strings.Split(renderShown("Plan", plan, w, false), "\n") {
 			if got := cells(row); got > w-2 {
 				t.Errorf("%d wide, the plan's row %d is %d cells: %q", w, i, got, ansi.Strip(row))
 			}

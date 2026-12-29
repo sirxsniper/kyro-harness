@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
 // The user's own status command: run in the project folder every 10 s, its
@@ -88,7 +89,7 @@ func (m *model) onStatus(msg tea.Msg) tea.Cmd {
 func runStatusCommand(command, dir string, timeout time.Duration) string {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd := statusShell(ctx, command)
 	cmd.Dir = dir
 	cmd.WaitDelay = 200 * time.Millisecond // a child keeping the output open cannot hold us
 	var out bytes.Buffer
@@ -97,6 +98,22 @@ func runStatusCommand(command, dir string, timeout time.Duration) string {
 		return ""
 	}
 	return statusLine(out.String())
+}
+
+// statusShell is the command that runs a status command: sh from PATH;
+// where there is none (Windows with Git for Windows as it installs, whose
+// PATH has Git\cmd only, and so Kyro Desktop started from the Start menu)
+// the shell the shell tool runs commands with (Git Bash), so the status
+// line shows what it shows there, not nothing.
+func statusShell(ctx context.Context, command string) *exec.Cmd {
+	if sh, err := exec.LookPath("sh"); err == nil {
+		return exec.CommandContext(ctx, sh, "-c", command)
+	}
+	shell := tools.DefaultShell()
+	if tools.IsPowerShell(shell) {
+		return exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", command)
+	}
+	return exec.CommandContext(ctx, shell, "-c", command)
 }
 
 // statusLine keeps the first non-empty line, without colours or control

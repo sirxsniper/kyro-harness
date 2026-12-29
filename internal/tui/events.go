@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -193,12 +194,17 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		}
 	case agent.EvToolEnd:
 		m.activeTool = nil
+		if e.Tool == "memory" && e.Sub == "" && m.o.Memory != nil {
+			m.o.MemoryCount = m.memoryCount() // a note the model saved or forgot counts at once
+		}
 		if e.Sub == "" {
 			m.mainTool = ""
 			m.argsTool = nil
 			m.cv.progress = nil
 			pics := e.Images // shown under the line; the line and ctrl+o keep none
 			e.Images = nil
+			made := e.Media // a line each under the call, pictures drawn as pics are (cloud.go)
+			e.Media = nil
 			full := e
 			if m.lastTool == nil {
 				m.cv.toolHist = nil // the conversation was cleared, and its outputs with it
@@ -230,7 +236,11 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 				return tea.Batch(tea.Sequence(cmds...), git)
 			}
 			gap := m.spaceFor(kindWork)
-			return tea.Batch(tea.Sequence(gap, m.emit(draw), m.emitPictures(pics)), git)
+			var again tea.Cmd
+			if e.IsError && cloud.IsTool(e.Tool) {
+				again = m.cloudRefresh(false) // switched off, signed out: /model and the window follow
+			}
+			return tea.Batch(tea.Sequence(gap, m.emit(draw), m.emitPictures(pics), m.emitMedia(made)), git, again)
 		}
 		// A subagent's steps stay with it: the workflow panel shows what it
 		// is on, the work view (Tab) every step. The conversation gets its

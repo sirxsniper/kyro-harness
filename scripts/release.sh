@@ -18,7 +18,9 @@ fi
 
 echo "Running the test suite…"
 go vet ./...
+go vet -tags desktop ./cmd/kyro
 go test ./...
+go test -tags desktop -run 'Desk|Desktop' ./cmd/kyro
 
 rm -rf dist && mkdir dist
 

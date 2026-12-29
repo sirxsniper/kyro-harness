@@ -21,6 +21,9 @@ type Extensions struct {
 	Hooks   *Hooks
 	Plugins *Plugins
 	Guides  *Guides
+	// Installer installs skills the user asks for in the chat (the skill
+	// tool's install); nil: the tool says it cannot.
+	Installer Installer
 
 	mu          sync.Mutex
 	skillHanded bool
@@ -34,7 +37,8 @@ func New(root, logDir, shell string) *Extensions {
 
 // Tools waits for the MCP connections begun so far (each has its own time
 // limit) and returns the tools that became ready since the last call: the
-// skill tool once there are skills, then the servers' tools.
+// skill tool once there are skills (counting those turned off: the built-in
+// ones make that always), then the servers' tools.
 func (e *Extensions) Tools(ctx context.Context) []tools.Tool {
 	if e == nil {
 		return nil
@@ -43,7 +47,7 @@ func (e *Extensions) Tools(ctx context.Context) []tools.Tool {
 	e.mu.Lock()
 	if !e.skillHanded && e.Skills.Count() > 0 {
 		e.skillHanded = true
-		out = append(out, SkillTool{Skills: e.Skills})
+		out = append(out, SkillTool{Skills: e.Skills, Installer: e.Installer})
 	}
 	e.mu.Unlock()
 	return append(out, e.MCP.Wait(ctx)...)

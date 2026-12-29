@@ -29,6 +29,11 @@ func (a *Agent) SetHost(h *tools.Host) {
 	label := ""
 	if h != nil {
 		note, label = hostOnNote(h), h.Label()
+		// The machine is recorded as worked on, and what memory knows of
+		// it joins the note.
+		if known := a.memoryHostOn(h); known != "" {
+			note += "\n\n" + known
+		}
 	}
 	a.mu.Lock()
 	if old != nil || h != nil {

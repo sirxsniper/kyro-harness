@@ -685,8 +685,7 @@ func (l *Link) consoleError(f frame) {
 		l.setStatus(func(s *Status) { s.BadFrames++ })
 		l.logf("bad frame: %s", firstLine(f.Message))
 	case "blob_missing":
-		l.up.lost(f.Blobs)
-		l.cfg.Mirror.resendWith(l.q, f.Blobs)
+		l.cfg.Mirror.resendWith(l.q, l.up.lost(f.Blobs)) // never for a local-only file (a song)
 	}
 }
 

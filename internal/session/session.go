@@ -524,6 +524,30 @@ func Read(p string) (info Info, ok bool) {
 			}
 		}
 	}
+	// Then what was done: the commands the model ran, and the machines host
+	// mode worked on, so a search finds an ssh or a deploy by its words.
+	for _, m := range msgs {
+		for _, tc := range m.ToolCalls {
+			if text.Len() >= searchMax {
+				break
+			}
+			if tc.Function.Name != "run_shell_command" {
+				continue
+			}
+			var a struct {
+				Command string `json:"command"`
+			}
+			if json.Unmarshal([]byte(tc.Function.Arguments), &a) == nil && strings.TrimSpace(a.Command) != "" {
+				text.WriteString("$ " + strings.Join(strings.Fields(a.Command), " ") + "\n")
+			}
+		}
+	}
+	eachEvent(p, []string{"host"}, func(_ string, e Event) {
+		var target string
+		if text.Len() < searchMax && json.Unmarshal(e.Data, &target) == nil && target != "" {
+			text.WriteString("host: " + target + "\n")
+		}
+	})
 	info.Text = text.String()
 	info.Turns, info.Files = kept(p)
 	name, fork := meta(p)

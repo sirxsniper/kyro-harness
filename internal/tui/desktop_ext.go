@@ -12,7 +12,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
-	"github.com/sirxsniper/kyro-harness/internal/tools"
+	memstore "github.com/sirxsniper/kyro-harness/internal/memory"
 )
 
 // desktop.extensions: what this session has loaded besides the engine, as
@@ -51,7 +51,7 @@ func (m *model) deskExtensions() map[string]any {
 	guides := []any{}
 	if ex := m.o.Ext; ex != nil {
 		for _, s := range ex.Skills.List() {
-			skills = append(skills, map[string]any{"name": s.Name, "description": s.Description, "source": s.Source, "dir": s.Dir})
+			skills = append(skills, m.deskSkillRow(s))
 		}
 		for _, e := range ex.Hooks.List().Events() {
 			if len(e.List) == 0 {
@@ -113,14 +113,7 @@ func (m *model) deskExtensions() map[string]any {
 		}
 		agents = append(agents, row)
 	}
-	memory := []any{}
-	if m.o.MemDir != "" {
-		notes := tools.MemoryNotes(m.o.MemDir)
-		for i := len(notes) - 1; i >= 0; i-- { // the newest first, as /memory lists them
-			n := notes[i]
-			memory = append(memory, map[string]any{"id": n.ID, "text": n.Text, "saved": n.Saved.UnixMilli()})
-		}
-	}
+	memory := m.deskMemoryRows()
 	code := []any{}
 	for _, s := range lsp.Builtin {
 		found := ""
@@ -155,41 +148,111 @@ func nonNil(list []string) []string {
 	return list
 }
 
+// deskSkillRow is one skill of desktop.extensions: its state as the
+// settings have it now (on, off, user-only), what the loaded list says
+// until it is loaded again (after_reload), and where it came from.
+func (m *model) deskSkillRow(s ext.Skill) map[string]any {
+	state := "on"
+	off := s.Off
+	if set := m.o.Settings; set != nil {
+		off = set.SkillDisabled(s.Name)
+	}
+	switch {
+	case off:
+		state = "off"
+	case s.UserOnly:
+		state = "user-only"
+	}
+	row := map[string]any{"name": s.Name, "description": s.Description, "source": s.Source, "dir": s.Dir, "state": state,
+		"bundle": s.Bundle, "origin": s.Origin, "from": s.From, "hidden": s.Hidden}
+	if off != s.Off {
+		row["after_reload"] = map[bool]string{true: "off", false: "on"}[off]
+	}
+	return row
+}
+
+// deskMemoryRows are the memory notes this session finds: yours and this
+// project's, newest first, as /memory lists them.
+func (m *model) deskMemoryRows() []any {
+	out := []any{}
+	st := m.o.Memory
+	if st == nil {
+		return out
+	}
+	for _, scope := range []memstore.Scope{memstore.User, memstore.Project} {
+		for _, n := range st.Notes(scope, m.o.MemProject) {
+			row := map[string]any{"id": memstore.Ref(n, m.o.MemProject), "text": n.Text, "saved": n.Saved.UnixMilli(), "scope": string(n.Scope),
+				"kind": n.Kind, "subject": n.Subject}
+			if !n.Updated.IsZero() {
+				row["updated"] = n.Updated.UnixMilli()
+			}
+			if len(n.Hosts) > 0 {
+				row["hosts"] = n.Hosts
+			}
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
 // deskMemory is desktop.memory: a memory note added (args add, value
-// {text}), changed (change, name: its id, value {text}) or deleted (delete,
-// name), as /memory does it, said in the conversation the same way.
+// {text, scope ("user" or "project", the project's by default), kind,
+// subject}), changed (change, name: its id, value {text}) or deleted
+// (delete, name), as /memory does it, said in the conversation the same
+// way. Ids are as desktop.extensions gives them (u-…, p-…; a bare id is
+// this project's).
 func (m *model) deskMemory(c rcCmdMsg, res *rcResult) tea.Cmd {
-	if m.o.MemDir == "" {
-		return res.refuse("This session keeps no memory notes.")
+	st := m.o.Memory
+	if st == nil {
+		return res.refuse("This session keeps no memory.")
 	}
 	var v struct {
-		Text string `json:"text"`
+		Text    string `json:"text"`
+		Scope   string `json:"scope"`
+		Kind    string `json:"kind"`
+		Subject string `json:"subject"`
 	}
 	json.Unmarshal(c.Value, &v)
-	id := strings.TrimSpace(c.Name)
+	ref := strings.TrimSpace(c.Name)
 	var err error
 	var said string
 	switch strings.TrimSpace(c.Args) {
 	case "add":
-		_, err = tools.SaveMemoryNote(m.o.MemDir, v.Text)
+		n := memstore.Note{Text: v.Text, Kind: v.Kind, Subject: v.Subject, Source: "user", Scope: memstore.Project, Project: m.o.MemProject}
+		if v.Scope == string(memstore.User) {
+			n.Scope, n.Project = memstore.User, ""
+		}
+		if n.Kind == "" {
+			n.Kind = map[memstore.Scope]string{memstore.User: "user", memstore.Project: "project"}[n.Scope]
+		}
+		if n.Scope == memstore.Project {
+			st.SetFolder(m.o.MemProject, config.ProjectFolder(m.o.Root))
+		}
+		_, err = st.Add(n)
 		said = "Memory saved: "
 	case "change":
-		_, err = tools.UpdateMemoryNote(m.o.MemDir, id, v.Text)
+		scope, slug, id, ok := memstore.ParseRef(ref, m.o.MemProject)
+		if !ok || slug != m.o.MemProject && scope == memstore.Project {
+			return res.refuse("There is no memory note " + ref + " here.")
+		}
+		text := v.Text
+		_, _, err = st.Update(scope, slug, id, memstore.Patch{Text: &text})
 		said = "Memory changed: "
 	case "delete":
-		for _, n := range tools.MemoryNotes(m.o.MemDir) {
-			if n.ID == id {
-				v.Text = n.Text
-			}
+		scope, slug, id, ok := memstore.ParseRef(ref, m.o.MemProject)
+		if !ok || slug != m.o.MemProject && scope == memstore.Project {
+			return res.refuse("There is no memory note " + ref + " here.")
 		}
-		_, err = tools.DeleteMemoryNote(m.o.MemDir, id)
+		var gone memstore.Note
+		gone, err = st.Forget(scope, slug, id)
+		v.Text = gone.Text
 		said = "Memory deleted: "
 	default:
 		return res.refuse("desktop.memory takes add, change or delete.")
 	}
 	if err != nil {
-		return res.refuse("Cannot do it: " + err.Error())
+		return res.refuse("Cannot do it: " + memErr(err))
 	}
-	res.result = map[string]any{"memory": m.deskExtensions()["memory"]}
+	res.result = map[string]any{"memory": m.deskMemoryRows()}
 	return m.memoryChanged(said + truncate(strings.TrimSpace(v.Text), 80))
 }

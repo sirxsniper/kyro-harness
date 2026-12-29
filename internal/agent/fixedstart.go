@@ -45,6 +45,7 @@ func (a *Agent) fixedToolsLocked() ([]provider.ToolDef, bool) {
 // the conversation starts afresh. Call with a.mu held.
 func (a *Agent) unfixToolsLocked() {
 	a.toolsSent, a.toolsFixed, a.toolsTold = nil, false, ""
+	a.cloudToolsLocked() // Kyro Cloud's tools follow its state at a fresh start only
 }
 
 // toolsNoteLocked says how the tools differ from the list the conversation

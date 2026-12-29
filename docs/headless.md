@@ -38,7 +38,7 @@ They hold for this run only and are never saved. Each needs `-p`; with the scree
 | `--no-save` | Leaves no session file, so nothing can be reopened. The snapshots for `/undo` and what the model saves to memory stay as usual. |
 | `--schema <file>` | The answer must be JSON that fits this JSON Schema. See below. |
 
-The options any start takes work too: `-C <folder>`, `--model`, `--sub-model`, `--effort`, `--agents`, `--host`, and `--goal-turns` for a goal.
+The options any start takes work too: `-C <folder>`, `--model`, `--sub-model`, `--effort`, `--agents`, `--host`, `--no-memory`, and `--goal-turns` for a goal. `--no-memory` has the run neither find nor save memory: no notes on its messages, no machines recorded, and the `memory` tool refuses; its first message says so, and the start of the prompt is the same as with memory on ([memory.md](memory.md#turning-it-off)).
 
 ### Rules
 
@@ -96,13 +96,14 @@ An answer is not checked when the run ends with an error or with code 3, 4 or 5.
 | `checks` | `checked` (they passed after the last change, or nothing changed: files put back as they were proven, or only the project's data written by a command, are no change), `failing`, or `not_checked` (the folder has no build or tests). `verified` is true for the first. |
 | `evidence` | The checks that passed. |
 | `changed_files` | The files it changed (not one put back as it was last proven, nor one the turn made and deleted again). |
+| `media` | Each file the run's calls made (Kyro Cloud's pictures and songs, see [kyro-cloud.md](kyro-cloud.md)): `kind` (`image` or `audio`), `path`, `mime`, `bytes`, `width` and `height` or `seconds`, `title`, `also` (an animation's WebP, a song's `.txt`). Only when there is one; every output says each on stderr: `· saved <path> · 1024×1024 · 2.1 MB`. |
 | `pictures` | Each picture the run took, as taken: `n` (its number, as the reply names it), `of` (the page or window), `url`, `width`, `height`, `full_page`, `state` (what was done on the page before it), `covered_by`, `reviewed`, `no_proof` (why it counts for nothing), `after_last_change`. Only when there is one; with `text`, the same list goes to stderr. |
 | `tools` | Every tool call: `tool`, `summary`, `result`, and `error` when it failed or was refused. |
 | `model`, `context_used`, `cache_percent` | The model and how full its context is. |
 | `stopped` | What the run left running, which Kyro stopped at its end: each `job`, `command` and `ports`. |
 | `error`, `refusal`, `weekly_limit`, `goal` | Only when there is one. |
 
-`stream-json` sends lines by `type`: `text` (a piece of the answer), `reply_done`, `tool_start`, `tool_end`, `notice`, `goal`, `turn_end`, and at the end `result` with `reply`, `checks`, `changed_files` and the fields above that are there only when needed (`stopped` and `pictures` among them). A line from a subagent has its name as `agent`. Pass over types you do not know: more may come.
+`stream-json` sends lines by `type`: `text` (a piece of the answer), `reply_done`, `tool_start`, `tool_end` (with `media` when the call made files), `notice`, `goal`, `turn_end`, and at the end `result` with `reply`, `checks`, `changed_files` and the fields above that are there only when needed (`stopped`, `pictures` and `media` among them). Kyro Cloud's tools send words off this computer, so a run needs `--mode auto`, or `--allow make_picture` (`retouch_picture`, `make_song`), to use them. Signed in to a Kyro console, a run starts on the Kyro Cloud state last answered (under 7 days old, the same sign-in) and asks the console beside the run for the next start; only with nothing kept does it wait for the console's answer, 3 s at most. A line from a subagent has its name as `agent`. Pass over types you do not know: more may come.
 
 A run never leaves a server behind. When it ends, Kyro stops the jobs it started, a server started with `&` in a command among them (see [permissions.md](permissions.md#servers-and-ports)), and says which on stderr: `· Stopped what the run left running: job 1 (php -S localhost:8123 -t ., port 8123)`. A `/bench` run and each task of `kyro bench run` do the same, and their results keep it as `stopped`.
 
@@ -123,6 +124,20 @@ An error before the run starts is `{"error": "..."}` with `json`, and `{"type": 
 | 9 | `kyro wait --timeout` only: the session still runs. |
 
 When several apply, the first of 1, 3, 5, 4, 8, 2 is given.
+
+## Skills and memory in a run
+
+Installing skills needs your yes, and a run has no one to ask: when the model is asked to add a skill from a link (the
+`skill` tool's `install`), the run's answer says "Installing needs a yes and no one can answer here: run `kyro skill
+add LINK` in a terminal." (E15), or, for a link the model found itself, that it is not installed and the link goes back
+to you (E14). Two cases need no question: in Bypass (`--mode bypass`), one skill or bundle with no hooks or MCP servers
+from a link written in the task itself installs, and the answer says what was added and how to turn it off; and
+`kyro skill add <link> -y` in a script installs with programs off (`--with-programs` turns them on). With `--rpc` the
+question comes as an `ask` event (header `Install`, `show` what it adds, the options), and the answer installs it.
+
+Memory works in a run as in the screen: a message that names something memory knows gets those notes, and the machines
+the run's commands reach are recorded (`--no-memory`, or `kyro memory off`, turns both off). `--no-save` keeps what the
+model saves to memory.
 
 ## In the background
 

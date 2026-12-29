@@ -491,6 +491,14 @@ type mcpEntry struct {
 	name, source string
 	cfg          config.MCPServer
 	usedFrom     string // another source has the same name and wins
+	// held names the import whose hooks and MCP servers are off in this
+	// app (no yes to what it runs now): never started, even when named.
+	held string
+}
+
+// heldLine says why an import's server is not tried.
+func (e mcpEntry) heldLine() string {
+	return ext.PlainLine(e.name) + " belongs to " + e.held + ", whose hooks and MCP servers are off: kyro skill programs on " + e.held + " turns them on (it shows each command first)."
 }
 
 // from is the source in words, as /mcp says it.
@@ -535,8 +543,24 @@ func mcpServers(root string) (list []mcpEntry, untrusted bool, err error) {
 		}
 	}
 	for _, p := range ext.FindPlugins(config.PluginsDir(), projPlugins, s.PluginsDisabled) {
-		if p.Active() {
-			add(p.Servers(), p.Source())
+		if !p.Active() {
+			continue
+		}
+		n := len(list)
+		add(p.Servers(), p.Source())
+		if !p.Imported() || !p.RunsPrograms() {
+			continue
+		}
+		// An import's servers run on this app's own yes to what it runs
+		// now, whatever its files say (as a session loads them).
+		on := s.ProgramsOnFor(p.Bundle(), p.Import.Runs)
+		off := false
+		for i := n; i < len(list); i++ {
+			if on {
+				list[i].cfg.Enabled = nil
+			} else {
+				list[i].cfg.Enabled, list[i].held = &off, p.Bundle()
+			}
 		}
 	}
 	return list, untrusted, nil
@@ -559,6 +583,8 @@ func mcpList(o mcpOpts) error {
 		switch {
 		case e.usedFrom != "":
 			dot, state = tui.Dim("○"), "not used: "+e.usedFrom+" has the same name"
+		case e.held != "":
+			dot, state = tui.Dim("○"), "off until kyro skill programs on "+e.held
 		case !e.cfg.IsEnabled():
 			dot, state = tui.Dim("○"), "off"
 		}
@@ -678,6 +704,10 @@ func mcpDoctor(name string, o mcpOpts) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	for _, e := range list {
+		if name != "" && e.held != "" {
+			tui.Say("", e.heldLine())
+			return nil
+		}
 		if name != "" && !e.cfg.IsEnabled() {
 			tui.Say("dim", ext.PlainLine(e.name)+" is off; it is tried because you named it.")
 			e.cfg.Enabled = nil

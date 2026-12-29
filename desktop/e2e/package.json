@@ -1,7 +1,7 @@
 {
   "name": "kyro-desktop-e2e",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Kyro Desktop's end-to-end tests: the real window over CDP (project app), the frontend against its mock in Edge (project mock), and the resource probe (project measure).",
   "scripts": {

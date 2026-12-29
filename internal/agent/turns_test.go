@@ -51,7 +51,7 @@ func TestRewindCutsConversationBeforeTheTurn(t *testing.T) {
 	}
 	msgs := a.Messages()
 	// first, One., then the note saying the files were kept
-	if len(msgs) != 3 || msgs[0].Content != "first" || msgs[1].Content != "One." {
+	if len(msgs) != 3 || noToday(session.FlatText(msgs[0].Content)) != "first" || msgs[1].Content != "One." {
 		t.Fatalf("cut at the wrong place: %+v", msgs)
 	}
 	if s, _ := msgs[2].Content.(string); !strings.HasPrefix(s, "[Kyro] The user went back") {
@@ -193,7 +193,7 @@ func TestRunWithImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := seen[0][len(seen[0])-1]
-	flat := session.FlatText(sent.Content)
+	flat := noToday(session.FlatText(sent.Content))
 	if flat != "[Attached image: shot.png]\n[image]what is wrong here?" {
 		t.Fatalf("vision message: %q", flat)
 	}
@@ -209,6 +209,7 @@ func TestRunWithImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ := seen[0][len(seen[0])-1].Content.(string)
+	s = noToday(s)
 	if !strings.HasPrefix(s, "[Attached image: shot.png]\n```\nNot shown") || !strings.HasSuffix(s, "\n\nlook") {
 		t.Fatalf("no-vision message: %q", s)
 	}

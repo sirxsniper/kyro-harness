@@ -43,8 +43,9 @@ type jsonUI struct {
 	waiting map[string]chan string
 	text    strings.Builder
 	last    string
-	limit   string // the weekly limit notice, when the week ended or refused
-	refusal string // why the model declined to answer, in one line
+	limit   string           // the weekly limit notice, when the week ended or refused
+	refusal string           // why the model declined to answer, in one line
+	media   []map[string]any // the files the calls made (Kyro Cloud's), for the result
 }
 
 func newJSONUI(w io.Writer, rpc bool) *jsonUI {
@@ -120,6 +121,16 @@ func (u *jsonUI) Event(e agent.Event) {
 		toolMarks(ev, e)
 		if e.Auto {
 			ev["by_kyro"] = true
+		}
+		if len(e.Media) > 0 && e.Sub == "" {
+			var ms []map[string]any
+			for _, m := range e.Media {
+				ms = append(ms, mediaJSON(m))
+			}
+			ev["media"] = ms
+			u.mu.Lock()
+			u.media = append(u.media, ms...)
+			u.mu.Unlock()
 		}
 	case agent.EvNotice, agent.EvCompacted:
 		if e.Level == "limit" && e.Sub == "" {
@@ -300,6 +311,11 @@ func runStreamJSON(cfg agent.Config, prompt string, resumed []provider.Message, 
 	if pics := picturesJSON(a.State()); len(pics) > 0 {
 		res["pictures"] = pics
 	}
+	ui.mu.Lock()
+	if len(ui.media) > 0 {
+		res["media"] = ui.media
+	}
+	ui.mu.Unlock()
 	ans.into(res)
 	ui.send(res)
 	if err != nil {

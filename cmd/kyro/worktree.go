@@ -298,6 +298,9 @@ func nextArgs(f *startFlags, w tui.Left, a *agent.Agent, s *config.Settings, log
 	if f.sandbox {
 		args = append(args, "--sandbox")
 	}
+	if f.noMemory {
+		args = append(args, "--no-memory")
+	}
 	return args
 }
 

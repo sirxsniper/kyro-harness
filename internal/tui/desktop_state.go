@@ -114,6 +114,7 @@ func (m *model) deskPics() []any {
 				row["review"] = map[string]any{"seen": r.Seen, "wrong": r.Wrong, "missing": r.Missing}
 			}
 		}
+		deskMadeRow(row) // a Kyro Cloud picture (desktop_cloud.go)
 		out = append(out, row)
 	}
 	return out
@@ -263,6 +264,7 @@ func (m *model) deskPart() map[string]any {
 	}
 	p["changed"] = changed
 	p["pictures"] = m.deskPics()
+	p["cloud"] = m.deskCloud() // Kyro Cloud (desktop_cloud.go)
 	if g := m.goalShown(); g != nil {
 		p["goal"] = deskGoal(g)
 	}
@@ -438,6 +440,8 @@ func (m *model) deskCommand(c rcCmdMsg, res *rcResult) tea.Cmd {
 		return m.deskConfig(c, res)
 	case "desktop.changes":
 		return m.deskChanges(c, res)
+	case "desktop.cloud_folder":
+		return m.deskCloudFolder(res) // Kyro Cloud (desktop_cloud.go)
 	}
 	return res.refuse("Kyro does not know that command.")
 }

@@ -335,7 +335,7 @@ func benchSpeed(args []string) error {
 		Exe: exe, Runs: *runs, WorkDir: wd,
 		Tools: tools.NewRegistry(tools.All()...).Defs(nil),
 	}
-	o.System = agent.SystemPrompt(filepath.Join(os.TempDir(), "project"), tools.DefaultShell(), "", "", "", nil, "")
+	o.System = speedSystem()
 	s, err := config.Load()
 	if err == nil && len(s.Providers) > 0 {
 		o.Settings = config.SettingsPath()
@@ -387,4 +387,10 @@ func msText(ms int64) string {
 	}
 	s := (ms + 500) / 1000
 	return fmt.Sprintf("%d min %d s", s/60, s%60)
+}
+
+// speedSystem is the system prompt kyro bench speed sends: a session's, for
+// a project folder of its own, as every session's with no date and no memory.
+func speedSystem() string {
+	return agent.SystemPrompt(filepath.Join(os.TempDir(), "project"), tools.DefaultShell(), "", "", "", "")
 }

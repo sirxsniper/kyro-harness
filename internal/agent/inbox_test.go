@@ -367,3 +367,64 @@ func TestTakenBackIsNotTheUsersWords(t *testing.T) {
 		t.Fatalf("a message taken back counts as the user's words: %q", a.userWords())
 	}
 }
+
+// runCheckUI notes each agent's start or change the screen is told of
+// while no run has the agent's number yet: the screen (Kyro Desktop's
+// work items) would make an item "bg<N>" for it beside the run's own
+// "run<M>", the same agent twice, and the first left running for good.
+type runCheckUI struct {
+	recUI
+	a      *Agent
+	mu     sync.Mutex
+	told   int
+	orphan []string
+}
+
+func (u *runCheckUI) Event(e Event) {
+	if e.Kind == EvBackground && e.Background != nil && e.Background.Kind == tools.KindAgent && u.a != nil {
+		found := false
+		for _, r := range u.a.Runs() {
+			found = found || r.BgID == e.Background.ID
+		}
+		u.mu.Lock()
+		u.told++
+		if !found {
+			u.orphan = append(u.orphan, fmt.Sprintf("agent %d: %q", e.Background.ID, e.Text))
+		}
+		u.mu.Unlock()
+	}
+	u.recUI.Event(e)
+}
+
+// An agent's run has its number before the screen hears of it, in the
+// background and inline alike (the RC window run's work-app-agents flake:
+// two RUNNING cards "agent 2", one from the start event, one from the run).
+func TestAgentRunHasItsNumberBeforeItsStartIsTold(t *testing.T) {
+	s := newCrewServer()
+	ui := &runCheckUI{}
+	a, _ := newTestAgent(t, s.serve(t), permission.Full, ui, false)
+	ui.a = a
+	a.SetSubagents(2)
+	defer a.bg.StopAll()
+	bgIt, err := a.spawnBackground("explorer", "Watch the beat slowly and report.", "Watch the beat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inIt, err := a.startTracked("explorer", "List the files quickly and report.", "List the files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(s.release)
+	waitEnded(t, a, bgIt.ID)
+	waitEnded(t, a, inIt.ID)
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	if ui.told < 4 || len(ui.orphan) > 0 {
+		t.Fatalf("%d told, without their run's number: %v", ui.told, ui.orphan)
+	}
+	for _, r := range a.Runs() {
+		if r.BgID != bgIt.ID && r.BgID != inIt.ID {
+			t.Fatalf("a run without its agent: %+v", r)
+		}
+	}
+}

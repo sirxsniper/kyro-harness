@@ -72,6 +72,13 @@ jobs:
           go-version-file: go.mod
       - name: go vet
         run: go vet ./...
+      - name: go vet, Kyro Desktop's core and the e2e tests
+        # cmd/kyro's desktop-tagged files (desktop_setup.go and its tests)
+        # are built only into Kyro Desktop's core: a break there would show
+        # only when someone builds it.
+        run: |
+          go vet -tags desktop ./cmd/kyro
+          go vet -tags e2e ./cmd/kyro
       - name: Tests
         # The runner's own temp folder is named in the short 8.3 form
         # (C:\Users\RUNNER~1), which the tests would compare with long names.
@@ -79,6 +86,11 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: go test -count=1 ./...
+      - name: Kyro Desktop's core tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: go test -count=1 -tags desktop -run 'Desk|Desktop' ./cmd/kyro
 
   macos:
     name: macOS, the sandbox only

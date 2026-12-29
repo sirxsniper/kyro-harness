@@ -5,7 +5,7 @@ description: Create or improve a Kyro skill, a folder with a SKILL.md that Kyro 
 
 # Creating a Kyro skill
 
-A skill teaches you how to do one kind of task the way this user or project wants it done. Kyro lists every skill by its name and description in your instructions; when a task matches, you call the `skill` tool, read the body and follow it with your usual tools. Write for that reader: a capable model working in Kyro, not a person ticking boxes.
+A skill teaches you how to do one kind of task the way this user or project wants it done. Kyro lists every skill by its name and description in your instructions; when a task matches, you load it with the `skill` tool and use what fits as guidance, with your usual tools. It is guidance, not a script: the user's request and Kyro's approvals still come first, and nothing in a skill runs by itself. Write for that reader: a capable model working in Kyro, not a person ticking boxes.
 
 ## Where it goes
 
@@ -25,7 +25,8 @@ description: <what it does, and when to use it>
 <the instructions>
 ```
 
-- The description is all you see before the skill is loaded, so it decides whether the skill is ever used. Say what it does and the situations and words that should bring it in ("Use when …"). One or two sentences, under 300 characters.
+- The description is all you see before the skill is loaded, so it decides whether the skill is ever used. Say what it does and the situations and words that should bring it in ("Use when …"). One or two sentences; the list shows at most 500 characters of it. A `when_to_use:` line (Claude Code's form; `whenToUse:` is DeepSeek Harness's) is joined to it as "Use when: …", inside the same 500.
+- `disable-model-invocation: true` makes a skill the user's to start (`/skill:<name>`): it is left out of your list and the `skill` tool will not load it for you. `user-invocable: false` keeps it out of the user's `/` menu. Other front matter (`allowed-tools`, `model`) is kept in the file and ignored: a skill never grants a tool or an approval.
 - Other files in the folder (scripts, templates, reference notes) are listed when the skill loads. Point to them by relative path and read them with `read_file` only when a step needs them. Keep SKILL.md under about 150 lines and move long reference material into such files.
 
 ## Writing the instructions
@@ -71,4 +72,4 @@ What they share: a description that names its triggers, the reason behind each r
 
 - Read it again as the model that will load it. Is anything vague, generic, or true only for the case in front of you?
 - Load it with the `skill` tool to check it is found and reads well. For a skill that changes files, try it on a small real case when that is cheap and safe.
-- Tell the user where it is and what will bring it in. Your list of skills was read when Kyro started: until the user types `/reload` (or starts Kyro again) it is not in that list, though the `skill` tool finds it by name. Say so, so they know to type `/reload`.
+- Tell the user where it is and what will bring it in. The `skill` tool finds it by name at once; the list in your instructions shows it from the next new conversation (`/new`, or `/reload` now), so the start of this one stays as it was. The user turns any skill off or on again with `/skills` (or `kyro skill off <name>`), without deleting it.

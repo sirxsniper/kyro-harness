@@ -36,6 +36,11 @@ func TestATypedPasswordNeverReachesTheModel(t *testing.T) {
 	if !strings.Contains(first, "password: $KYRO_SECRET_1") || !strings.Contains(first, "Kyro took 1 secret") || !strings.Contains(first, "KYRO_ASKPASS=KYRO_SECRET_1") {
 		t.Fatalf("the model must see the name and how to use it:\n%s", first)
 	}
+	// Asked to remember it, the model says it is kept for this session
+	// only (the RC live run's model said "Remembered").
+	if !strings.Contains(first, "memory never keeps it: if the user asked you to remember it, tell them it is kept for this session only.") {
+		t.Fatalf("the model must hear that memory never keeps it:\n%s", first)
+	}
 	if !strings.Contains(messagesText(bodies[1]), "login ok: $KYRO_SECRET_1") {
 		t.Fatalf("the command must get the value and its output show the name:\n%s", messagesText(bodies[1]))
 	}

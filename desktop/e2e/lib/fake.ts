@@ -30,6 +30,7 @@ export interface Model {
   owned_by?: string;
 }
 export interface Match {
+  /** A pattern on the newest user message: the user's words, without the notes Kyro adds after them (`any` sees those). */
   user?: string;
   tool_result?: string;
   tool?: string;
@@ -82,7 +83,10 @@ export interface FakeRequest {
   system?: string;
   messages?: number;
   last_role?: string;
+  /** The newest user message's words, as the user wrote them. */
   user?: string;
+  /** The notes Kyro added after them (today's date, what memory knows …), in their <system-reminder> blocks. */
+  notes?: string;
   tool_result?: string;
   tool_name?: string;
   images?: number;

@@ -10,9 +10,9 @@ import (
 // and the part that no longer applies named as it was.
 func TestInstructionsChangeMidSessionNote(t *testing.T) {
 	root := t.TempDir()
-	none := SystemPrompt(root, "/bin/sh", "", "", "", nil, "")
-	tabs := SystemPrompt(root, "/bin/sh", "KYRO.md", "## Checks\n- go test ./...", "", nil, "")
-	spaces := SystemPrompt(root, "/bin/sh", "KYRO.md", "## Checks\n- go vet ./...", "", nil, "")
+	none := SystemPrompt(root, "/bin/sh", "", "", "", "")
+	tabs := SystemPrompt(root, "/bin/sh", "KYRO.md", "## Checks\n- go test ./...", "", "")
+	spaces := SystemPrompt(root, "/bin/sh", "KYRO.md", "## Checks\n- go vet ./...", "", "")
 
 	// A KYRO.md written during the session (by /init, say).
 	added := systemChanges(none, tabs)
@@ -39,7 +39,7 @@ func TestInstructionsChangeMidSessionNote(t *testing.T) {
 	}
 
 	// The same instructions again: nothing to tell.
-	if got := systemChanges(tabs, SystemPrompt(root, "/bin/sh", "KYRO.md", "## Checks\n- go test ./...", "", nil, "")); got != "" {
+	if got := systemChanges(tabs, SystemPrompt(root, "/bin/sh", "KYRO.md", "## Checks\n- go test ./...", "", "")); got != "" {
 		t.Fatalf("no change: %q", got)
 	}
 }

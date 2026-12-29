@@ -124,8 +124,8 @@ func Summarise(name string, args map[string]any) string {
 		return firstLine(g("question"), 80)
 	case "approve_plan":
 		return g("plan_file")
-	case "save_memory":
-		return "" // its line says it: saved, updated or deleted, with the text
+	case "memory", "save_memory":
+		return "" // its line says it: saved, updated, forgot or searched, with the text
 	case "session_search":
 		return "“" + firstLine(g("query"), 60) + "” in earlier sessions"
 	case "verify":
@@ -173,6 +173,13 @@ func Summarise(name string, args map[string]any) string {
 		return g("name")
 	case "codemode":
 		return codemodeSummary(g("code"))
+	case "make_picture", "make_song": // Kyro Cloud's: what it makes, in the words asked
+		if g("prompt") == "" && g("song_id") != "" {
+			return "song " + g("song_id")
+		}
+		return "“" + firstLine(g("prompt"), 70) + "”"
+	case "retouch_picture":
+		return strings.TrimSpace(strings.ReplaceAll(g("action"), "_", " ") + " " + g("image"))
 	}
 	b, _ := json.Marshal(args)
 	return firstLine(string(b), 80)

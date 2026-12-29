@@ -10,7 +10,7 @@ func All() []Tool {
 	return []Tool{
 		ReadFile{}, WriteFile{}, Edit{}, Glob{}, GrepSearch{}, RepoMap{}, RunShell{},
 		TodoWrite{}, WorkflowTool{}, ApprovePlan{}, AskUser{}, WebSearch{}, WebFetch{},
-		Screenshot{}, BrowserTool{}, Verify{}, TryChecks{}, SaveMemory{}, AgentTool{}, JobsTool{}, LSP{},
+		Screenshot{}, BrowserTool{}, Verify{}, TryChecks{}, MemoryTool{}, AgentTool{}, JobsTool{}, LSP{},
 		SessionSearch{},
 	}
 }

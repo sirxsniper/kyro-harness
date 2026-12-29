@@ -2,14 +2,16 @@
   // The document shown before a question (design spec 7, Document card): a
   // PLAN (its sections side by side with their titles, as the board draws
   // it), a GOAL and its success criteria, a change of CHECKS (now and
-  // proposed), or any other text as Markdown. The conversation draws
-  // `document` items with it.
+  // proposed), an import's preview as written (the one code block the
+  // engine sends it as: what its hooks run, long lines wrapped so nothing
+  // hides off to the side), or any other text as Markdown. The
+  // conversation draws `document` items with it.
   import type { Item, TextOrBlob } from "../../../lib/contract";
   import type { Session } from "../../../lib/session/store.svelte";
   import Icon from "../Icon.svelte";
   import Markdown from "./Markdown.svelte";
   import { promptsBackend } from "../app";
-  import { checksDoc, goalDoc, planSections, questionParts } from "../logic";
+  import { checksDoc, goalDoc, planSections, questionParts, verbatimDoc } from "../logic";
 
   let { item, session }: { item: Item<"document">; session?: Session } = $props();
 
@@ -20,6 +22,7 @@
   const plan = $derived(kind === "plan" ? planSections(text) : undefined);
   const goal = $derived(kind === "goal" ? goalDoc(text) : undefined);
   const checks = $derived(kind === "checks" ? checksDoc(text) : undefined);
+  const verbatim = $derived(plan || goal || checks ? undefined : verbatimDoc(text));
   // A plan's file, from the question asked under it ("Approve this plan (…)?").
   const path = $derived.by(() => {
     if (kind !== "plan" || !session) return "";
@@ -88,6 +91,8 @@
           <ol class="list">{#each checks.proposed as c, i (i)}<li class={{ new: !checks.now.includes(c) }}><span class="n">{i + 1}</span><code>{c}</code></li>{/each}</ol>
         </div>
       </div>
+    {:else if verbatim !== undefined}
+      <pre class="verbatim">{verbatim}</pre>
     {:else}
       <Markdown {text} />
     {/if}
@@ -138,6 +143,13 @@
   }
   .body.all {
     max-height: none;
+  }
+  .verbatim {
+    margin: 0;
+    font: 400 12.5px/20px var(--mono);
+    color: var(--text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .title {
     margin: 0;

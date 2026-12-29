@@ -253,7 +253,7 @@ func TestKeepForLaterEndsAtThePlan(t *testing.T) {
 // A request for only a plan ends at the approved plan, in the system
 // prompt too.
 func TestPromptSaysAPlanOnlyRequestEndsThere(t *testing.T) {
-	p := SystemPrompt(t.TempDir(), "sh", "", "", "", nil, "linux")
+	p := SystemPrompt(t.TempDir(), "sh", "", "", "", "linux")
 	if !strings.Contains(p, "is planned first with the /plan steps (workflow start gives them) and approve_plan, and a request for only a plan ends there; otherwise the workflow tool") {
 		t.Fatal("the prompt does not say a request for only a plan ends at the plan")
 	}

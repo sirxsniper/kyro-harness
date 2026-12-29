@@ -169,7 +169,8 @@
   </div>
   {#if knowsLoading}
     <div class="foot">
-      {#if loaded}<span class="slot loaded" aria-hidden="true"></span><span>loaded · picking another model unloads {loaded.label}</span>
+      <!-- only the loaded model's own server loads and unloads: another server's model (Kyro Cloud's Sparky) leaves it loaded -->
+      {#if loaded}<span class="slot loaded" aria-hidden="true"></span><span>loaded · picking another {[loaded.group || provider, "model"].filter(Boolean).join(" ")} unloads {loaded.label}</span>
       {:else}<span>Nothing is loaded · picking a model loads it</span>{/if}
     </div>
   {/if}

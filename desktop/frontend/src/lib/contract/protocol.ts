@@ -143,7 +143,19 @@ interface Base {
 
 export interface ItemFields {
   welcome: Base & { mode: Mode };
-  history: Base & { turns: { user: string; replies: string[]; tools: number; /** When it was sent (unix ms), when the session knows. */ at?: number }[]; earlier: number };
+  history: Base & {
+    turns: {
+      user: string;
+      replies: string[];
+      tools: number;
+      /** When it was sent (unix ms), when the session knows. */ at?: number;
+      /** What the turn's calls made (Kyro Cloud's pictures and songs), from the log. */
+      media?: HistoryMedia[];
+    }[];
+    earlier: number;
+    /** What calls made that are not in the turns shown (a compaction took them, or turns past the 50 shown): "Earlier in this conversation". */
+    earlier_media?: HistoryMedia[];
+  };
   user_message: Base & {
     text: string;
     /** When it was sent (unix ms). */
@@ -190,7 +202,7 @@ export interface ItemFields {
 }
 
 export type ToolStatus = "writing" | "running" | "done" | "attention" | "denied" | "stopped" | "error";
-export type ToolFamily = "command" | "read" | "edit" | "write" | "search" | "web" | "agent" | "mcp" | "other";
+export type ToolFamily = "command" | "read" | "edit" | "write" | "search" | "web" | "agent" | "mcp" | "media" | "other";
 /** Danger flags, every mode: delete, leave, stop, system, discard, secrets, disaster. */
 export type DangerFlag = "delete" | "leave" | "stop" | "system" | "discard" | "secrets" | "disaster";
 
@@ -227,9 +239,50 @@ export interface ToolCallFields {
   /** A file or address its line links to (the picture a screenshot saved). */
   link?: string;
   images?: BlobRef[];
+  /** Per images item: the animation (a GIF) a still stands for, null for a still picture (Kyro Cloud's animate). The viewer plays it; the row shows the still. */
+  moving?: (BlobRef | null)[];
+  /** The songs the call made (Kyro Cloud's make_song): file-backed, local to this computer. */
+  audio?: AudioClipRef[];
+  /** The files the call made (family media). */
+  saved?: string[];
   duration_ms?: number;
   exit_code?: number;
   reason?: string;
+}
+
+/** A song a call made: its file at /kd/blob/<clip.blob> (served with ?type=<mime>), its title, length, style and lyrics, and its file on disk. */
+export interface AudioClipRef {
+  clip: BlobRef;
+  mime: string;
+  title?: string;
+  duration_ms?: number;
+  style?: string;
+  lyrics?: TextOrBlob;
+  path?: string;
+}
+
+/** A file a reopened conversation's call made, as its history shows it: a picture (with the animation it stands for in moving) or a song; missing when its file is gone or changed since; not_loaded past the newest 200. */
+export interface HistoryMedia {
+  kind: "picture" | "song";
+  picture?: BlobRef;
+  moving?: BlobRef;
+  clip?: BlobRef;
+  name: string;
+  path?: string;
+  title?: string;
+  mime?: string;
+  duration_ms?: number;
+  width?: number;
+  height?: number;
+  style?: string;
+  lyrics?: TextOrBlob;
+  missing?: boolean;
+  not_loaded?: boolean;
+  /** The tool that made it, when (Unix ms, from the log) and in which turn of the history (from 1; none: earlier):
+   * the viewer's When and From. */
+  tool?: string;
+  at?: number;
+  turn?: number;
 }
 
 export interface TurnEndFields {
@@ -545,8 +598,10 @@ export interface DesktopPart {
   git?: { branch: string; dirty: number };
   /** The files this session changed (anyone's changes, as the snapshots see them), newest first. */
   changed: { path: string; added: number; removed: number; binary?: boolean }[];
-  /** Pictures this session's tools took (screenshots), newest first: show /kd/blob/<sha>. */
+  /** Pictures this session's tools took (screenshots) and Kyro Cloud made, newest first: show /kd/blob/<sha>. */
   pictures: DesktopPicture[];
+  /** Kyro Cloud for this account, as the console last said (Settings › Models' card; the model picker's "Kyro Cloud" group comes with the model list). */
+  cloud?: DesktopCloud;
   /** The goal of /goal while one is set. */
   goal?: {
     text: string;
@@ -584,6 +639,23 @@ export interface DesktopPart {
   };
 }
 
+/** Kyro Cloud for this account (the desktop part's cloud). no_console: no Kyro console is set up (the card is hidden). */
+export interface DesktopCloud {
+  state: "on" | "off" | "off_all" | "signed_out" | "key_console" | "not_set_up" | "unreachable" | "no_console";
+  /** The console it comes through (its server's name). */
+  console?: string;
+  /** Why it is not on, in the console's or Kyro's words. */
+  line?: string;
+  /** Its chat models (Sparky). */
+  chat?: string[];
+  pictures?: boolean;
+  songs?: boolean;
+  /** Where its pictures and songs are saved for this project. */
+  folder?: string;
+  /** The songs' licence ("Personal use only (music made with ACE Music)."). */
+  licence?: string;
+}
+
 export interface DesktopPicture {
   /** Its file ("" for a picture kept only in the conversation). */
   path?: string;
@@ -610,6 +682,12 @@ export interface DesktopPicture {
   /** What the model wrote of it in its review, one line each as written
    * (the Pictures tab's Seen, Wrong, Missing); absent until it reviewed it. */
   review?: { seen: string; wrong: string; missing: string };
+  /** "made": a picture Kyro Cloud made (never proof of the work). */
+  kind?: "made";
+  /** For a made animation: the GIF its still stands for (the viewer plays it). */
+  moving?: string;
+  /** Its file's name. */
+  name?: string;
 }
 
 // ---------------------------------------------------------------- commands
@@ -664,8 +742,10 @@ export type DesktopCommand =
   | { type: "desktop.state"; id: string }
   /** What the session loaded: MCP servers, skills, hooks, guides, plugins, commands, agents, memory notes, code intelligence. */
   | { type: "desktop.extensions"; id: string }
-  /** A memory note added (value.text), changed (name: its id, value.text) or deleted (name), as /memory does. */
-  | { type: "desktop.memory"; id: string; args: "add" | "change" | "delete"; name?: string; value?: { text: string } }
+  /** A memory note added (value: text, scope user or project (default), kind, subject), changed (name: its id, value.text)
+   * or deleted (name), as /memory does; ids as desktop.extensions gives them (u-…, p-…). The Memory section (backend
+   * memory) works with no session; this one says it in the conversation. */
+  | { type: "desktop.memory"; id: string; args: "add" | "change" | "delete"; name?: string; value?: { text: string; scope?: "user" | "project"; kind?: string; subject?: string } }
   /** A permission rule added (Settings › Permission rules › Add a rule): args what the user wrote (a command's start, a tool, a file
    * pattern, or a rule as the settings file writes it), name the scope (yours, project: shared, local: this project on this computer). */
   | { type: "desktop.rule"; id: string; args: string; name?: "yours" | "project" | "local"; value?: { effect: "allow" | "ask" | "deny" } }
@@ -676,7 +756,10 @@ export type DesktopCommand =
    * {event, index}, rule_add {pattern, effect allow/ask/deny, scope
    * yours/project}), or how a permission pattern reads (describe, value: the
    * pattern). */
-  | { type: "desktop.config"; id: string; args: "get" | "set" | "describe"; name?: string; value?: unknown };
+  | { type: "desktop.config"; id: string; args: "get" | "set" | "describe"; name?: string; value?: unknown }
+  /** Kyro Cloud's folder for pictures and songs (the desktop part's cloud.folder), made when it is not there yet:
+   * Settings' Show folder before anything was made. Refused when Kyro Cloud is not on. */
+  | { type: "desktop.cloud_folder"; id: string };
 
 /** desktop.config's result: those settings as they are now. */
 export interface DesktopConfig {
@@ -764,6 +847,8 @@ export interface DesktopResults {
   "desktop.rule": { rules: string[]; effect: string; scope: string };
   /** get and set: the settings now; describe: {reads} instead. */
   "desktop.config": DesktopConfig & { reads?: string };
+  /** The folder, there now. */
+  "desktop.cloud_folder": { folder: string };
 }
 
 /** What a session loaded besides the engine (desktop.extensions), as /mcp,
@@ -787,8 +872,21 @@ export interface DesktopExtensions {
     /** It refused Kyro: signing in may help (/mcp login). */
     needs_sign_in?: boolean;
   }[];
-  /** source: built-in, user, project, plugin <name>, other (<folder>) */
-  skills: { name: string; description: string; source: string; dir: string }[];
+  /** source: built-in, user, project, plugin <name>, other (<folder>). state as the settings have it now (on, off,
+   * user-only: started by the user only); after_reload: what the loaded list says until the session reloads; bundle,
+   * origin (kyro, claude, anthropic, pi, dsh, agents, other) and from (the link) as the import's record says. */
+  skills: {
+    name: string;
+    description: string;
+    source: string;
+    dir: string;
+    state?: "on" | "off" | "user-only";
+    after_reload?: "on" | "off";
+    bundle?: string;
+    origin?: string;
+    from?: string;
+    hidden?: boolean;
+  }[];
   /** By event (pre_tool, post_tool, tool_failed, session_start, user_prompt, pre_compact, agent_end, stop, attention, session_end). */
   hooks: { event: string; what: string; tool: boolean; hooks: { command: string; match?: string; plugin?: string }[] }[];
   guides: { name: string; when: string; source: string; file: string }[];
@@ -815,8 +913,8 @@ export interface DesktopExtensions {
   /** source: built-in, user, project, plugin <name> */
   commands: { name: string; description: string; source: string }[];
   agents: { name: string; description: string; path: string; edits: boolean; model?: string }[];
-  /** The project's memory notes, newest first (saved: Unix ms). */
-  memory: { id: string; text: string; saved: number }[];
+  /** Yours and this project's memory notes, newest first (saved, updated: Unix ms; ids u-… yours, p-… this project's). */
+  memory: { id: string; text: string; saved: number; updated?: number; scope?: "user" | "project"; kind?: string; subject?: string; hosts?: string[] }[];
   /** The language servers Kyro knows (code intelligence), and whether one is installed. */
   code: { name: string; lang: string; installed: boolean; command: string }[];
   /** The folder is not trusted: its own extensions wait for that. */

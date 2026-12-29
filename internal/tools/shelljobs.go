@@ -242,7 +242,8 @@ func runShellJobs(ctx context.Context, env *Env, shell RunShell, args map[string
 		out.WriteString("The rest of the command was not run, as it came after &&.\n")
 	}
 	if rest == "" || stop {
-		return Result{Content: head + out.String(), Display: strings.Join(shown, " · "), IsError: failed}
+		// The jobs tool ran; no shell command did.
+		return Result{Content: head + out.String(), Display: strings.Join(shown, " · "), IsError: failed, Exit: -1}
 	}
 	more := maps.Clone(args)
 	more["command"] = rest

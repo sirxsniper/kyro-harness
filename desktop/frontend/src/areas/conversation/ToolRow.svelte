@@ -6,11 +6,13 @@
   // ticking and its last two lines; a failure its reason. Ctrl O on the row
   // opens the output viewer.
   import { Button, Chip, Icon, Spinner, duration, toolLook } from "../../lib/ui";
-  import type { BlobRef, Item, ToolCallFields } from "../../lib/contract";
+  import type { AudioClipRef, BlobRef, Item, ToolCallFields } from "../../lib/contract";
   import { getApp } from "../shell/app.svelte";
   import { clock } from "../shell/clock.svelte";
   import Diff from "./Diff.svelte";
   import Markdown from "./Markdown.svelte";
+  import SongCard from "./SongCard.svelte";
+  import { copyOf, picturePaths, rowPicture } from "./media";
   import { blobUrl, commandLines, failLine, linesOf, shown } from "./text";
   import { phaseName } from "../panel/lib/format";
 
@@ -175,6 +177,27 @@
   });
   const moreOut = $derived(Math.max(0, allOut.length - 12));
   const images = $derived((f.images ?? []) as BlobRef[]);
+  // What a Kyro Cloud call made (family media): its pictures open in the
+  // viewer over the conversation (an animation shows its still here and
+  // plays there; the conversation stays as it is, a song plays on), each
+  // with Open, Save a copy… and Show in folder; its songs play in a card.
+  const media = $derived(f.family === "media");
+  const songs = $derived((f.audio ?? []) as AudioClipRef[]);
+  const picPaths = $derived(picturePaths(f));
+  const moving = (i: number): BlobRef | null | undefined => f.moving?.[i];
+  function openPic(im: BlobRef, i: number) {
+    if (media) app.openPicture(session, im.blob, rowPicture(f, im, i));
+    else if (!f.link) app.openView("pictures", { item: im.blob });
+    else app.openPath(f.link, "default");
+  }
+  async function saveCopy(im: BlobRef, i: number) {
+    try {
+      const to = await app.backend.saveBlob(copyOf(f, im, i)); // an animation: the GIF, not its still
+      if (to) app.toast({ level: "ok", title: "Saved to " + to });
+    } catch (e) {
+      app.toast({ level: "error", title: "The copy was not saved", body: e instanceof Error ? e.message : String(e) });
+    }
+  }
 </script>
 
 <div class={["tool", { live }]} data-kind="tool_call" data-status={f.status}>
@@ -223,17 +246,34 @@
     <!-- Settings › Appearance › Pictures in the conversation off: a line of text each -->
     <div class="pic-lines">
       {#each images as im, i (im.blob)}
-        <button type="button" class="pic-line" onclick={() => (f.link ? app.openPath(f.link, "default") : app.openView("pictures", { item: im.blob }))}>
-          <Icon name="image" size={12} />{im.name ?? im.alt ?? `Picture ${i + 1}`}
+        <button type="button" class="pic-line" onclick={() => openPic(im, i)}>
+          <Icon name="image" size={12} />{im.name ?? im.alt ?? `Picture ${i + 1}`}{#if moving(i)}<span class="mv">· moving</span>{/if}
         </button>
       {/each}
     </div>
   {:else if images.length}
-    <div class={["pics", app.prefs.pictureSize ?? "medium"]}>
-      {#each images as im (im.blob)}
-        <button type="button" class="pic" aria-label="Open the picture{im.name ? ' ' + im.name : ''}" onclick={() => (f.link ? app.openPath(f.link, "default") : app.openView("pictures", { item: im.blob }))}>
-          <img src={blobUrl(im.blob)} alt={im.alt ?? im.name ?? "A picture the tool took"} loading="lazy" decoding="async" />
-        </button>
+    <div class={["pics", app.prefs.pictureSize ?? "medium", { made: media }]}>
+      {#each images as im, i (im.blob)}
+        <div class="picwrap">
+          <button type="button" class="pic" aria-label="Open the picture{im.name ? ' ' + im.name : ''}{moving(i) ? ' (it moves)' : ''}" onclick={() => openPic(im, i)}>
+            <img src={blobUrl(im.blob)} alt={im.alt ?? im.name ?? "A picture the tool took"} loading="lazy" decoding="async" />
+            {#if moving(i)}<span class="badge" aria-hidden="true">▶ moving</span>{/if}
+          </button>
+          {#if media}
+            <div class="picacts">
+              {#if picPaths[i] || f.link}<Button variant="ghost" size="sm" icon="external" onclick={() => app.openPath(picPaths[i] ?? f.link!, "default")}>Open</Button>{/if}
+              <Button variant="ghost" size="sm" icon="export" onclick={() => saveCopy(im, i)}>Save a copy…</Button>
+              {#if picPaths[i]}<Button variant="ghost" size="sm" icon="folder" onclick={() => app.openPath(picPaths[i], "reveal")}>Show in folder</Button>{/if}
+            </div>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+  {#if songs.length}
+    <div class="songs">
+      {#each songs as c, i (c.clip?.blob ?? i)}
+        <SongCard clip={c.clip} mime={c.mime} title={c.title} style={c.style} lyrics={c.lyrics} path={c.path} durationMs={c.duration_ms} />
       {/each}
     </div>
   {/if}
@@ -313,11 +353,12 @@
     flex: none;
   }
   /* what the call worked on keeps its room before the result does: a long
-     result ends in "…" first, then the summary */
+     result ends in "…" first, then the summary (in a phone-narrow window,
+     so the row never runs past the column) */
   .sum {
     font: 400 12.5px var(--mono);
     color: var(--text);
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     max-width: 60%;
     min-width: 0;
     overflow: hidden;
@@ -407,6 +448,45 @@
     max-height: 220px;
     max-width: min(100%, 480px);
     object-fit: contain;
+  }
+  .picwrap {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .pic {
+    position: relative;
+  }
+  .badge {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font: 600 11px/16px var(--font);
+    color: #fff;
+    background: rgba(0, 0, 0, 0.62);
+  }
+  .mv {
+    margin-left: 4px;
+    color: var(--text-3);
+    text-decoration: none;
+  }
+  .picacts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin-left: -8px;
+  }
+  .songs {
+    padding-left: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
   }
   /* Settings › Appearance › Picture size (medium: the sizes above) */
   .pics.small .pic,

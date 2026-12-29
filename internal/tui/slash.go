@@ -3,8 +3,8 @@ package tui
 import (
 	"context"
 	"fmt"
-	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/session"
@@ -222,7 +223,9 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.cmdInstructions()
 	case "mcp":
 		return m.cmdMCP(args)
-	case "skills", "hooks", "plugins":
+	case "skills":
+		return m.cmdSkills(args)
+	case "hooks", "plugins":
 		return m.extView(name)
 	case "jobs":
 		return m.cmdJobs(args)
@@ -607,111 +610,6 @@ func (m *model) cmdResume() tea.Cmd {
 	return nil
 }
 
-// cmdMemory is /memory: what Kyro remembers about this project and its
-// user, newest first, to add to, change or delete from.
-func (m *model) cmdMemory() tea.Cmd {
-	if m.o.MemDir == "" {
-		return m.say(memoryNote(m.o.MemoryCount), "info")
-	}
-	notes := tools.MemoryNotes(m.o.MemDir)
-	items := []pickItem{{Label: "+ Add a memory", Detail: "something Kyro should keep in mind here", Value: ""}}
-	for i := len(notes) - 1; i >= 0; i-- {
-		n := notes[i]
-		items = append(items, pickItem{Label: truncate(firstLineOf(n.Text), 70), Detail: n.Saved.Format("2 Jan 15:04"), Value: n.ID})
-	}
-	title := fmt.Sprintf("Memory · %s for this project · enter to add, change or delete", plural(len(notes), "note"))
-	m.pick = &picker{title: title, items: items, labelMax: 72, onPick: func(it pickItem) tea.Cmd {
-		id := it.Value.(string)
-		if id == "" {
-			return m.memoryEdit("", "")
-		}
-		for _, n := range notes {
-			if n.ID == id {
-				return m.memoryActions(n)
-			}
-		}
-		return nil
-	}}
-	return nil
-}
-
-// memoryActions asks what to do with one note.
-func (m *model) memoryActions(n tools.MemoryNote) tea.Cmd {
-	m.pick = &picker{title: "Memory · " + truncate(drawableLine(n.Text), max(m.width-20, 30)), items: []pickItem{
-		{Label: "Change it", Detail: "edit the text", Value: "edit"},
-		{Label: "Delete it", Detail: "Kyro forgets it", Value: "delete"},
-		{Label: "Back", Detail: "to the list", Value: "back"},
-	}, onPick: func(it pickItem) tea.Cmd {
-		switch it.Value.(string) {
-		case "edit":
-			return m.memoryEdit(n.ID, n.Text)
-		case "delete":
-			m.pick = &picker{title: "Delete this memory? " + truncate(drawableLine(n.Text), max(m.width-30, 30)), items: []pickItem{
-				{Label: "Delete it", Value: true}, {Label: "Keep it", Value: false},
-			}, onPick: func(it pickItem) tea.Cmd {
-				if !it.Value.(bool) {
-					return m.cmdMemory()
-				}
-				if _, err := tools.DeleteMemoryNote(m.o.MemDir, n.ID); err != nil {
-					return m.say("Cannot delete it: "+err.Error(), "error")
-				}
-				return m.memoryChanged("Memory deleted: " + truncate(n.Text, 80))
-			}}
-			return nil
-		}
-		return m.cmdMemory()
-	}}
-	return nil
-}
-
-// memoryEdit asks for a note's text: a new one, or a change to one.
-func (m *model) memoryEdit(id, text string) tea.Cmd {
-	label := "New memory"
-	if id != "" {
-		label = "Change this memory"
-	}
-	m.input = &inputState{label: label, hint: "one or two sentences · enter saves · esc cancels", text: drawableLine(text), onSubmit: func(v string) tea.Cmd {
-		v = strings.TrimSpace(v)
-		if v == "" {
-			return m.cmdMemory()
-		}
-		var err error
-		if id == "" {
-			_, err = tools.SaveMemoryNote(m.o.MemDir, v)
-		} else {
-			_, err = tools.UpdateMemoryNote(m.o.MemDir, id, v)
-		}
-		if err != nil {
-			return m.say("Cannot save it: "+err.Error(), "error")
-		}
-		what := "Memory saved: "
-		if id != "" {
-			what = "Memory changed: "
-		}
-		return m.memoryChanged(what + truncate(v, 80))
-	}}
-	return nil
-}
-
-// memoryChanged says what changed and has the model see the notes as they
-// are now, from its next reply.
-func (m *model) memoryChanged(text string) tea.Cmd {
-	m.o.MemoryCount = len(tools.MemoryNotes(m.o.MemDir))
-	if m.o.Reload != nil && !m.running {
-		if res, err := m.o.Reload(); err == nil {
-			m.o.Commands, m.o.NotesName, m.o.MemoryCount = res.Commands, res.NotesName, res.MemoryCount
-		}
-	}
-	m.stats = m.a.Stats()
-	return m.say(text, "ok")
-}
-
-// memoryNote says how many notes there are and where they live, under
-// Kyro's home folder ($KYRO_HOME when set).
-func memoryNote(n int) string {
-	return fmt.Sprintf("%s for this project. Kyro saves new ones with save_memory; they live in %s.", plural(n, "memory note"), tildify(config.Path("memory")))
-}
-
 // newlineKeys are the keys that make a new line in the message here, how
 // to say it, and a condition to say on a row of its own under that: Windows
 // tells Shift+Enter apart, a Mac's Option is Meta only when the terminal is
@@ -979,8 +877,10 @@ func (m *model) deleteSession(path, title string) tea.Cmd {
 }
 
 // startSkill sends a message with a skill the user chose: its instructions
-// go before the message, so the model follows them without being asked to
-// look the skill up.
+// go before the message, as guidance for it, so the model uses them without
+// being asked to look the skill up. A skill only the user starts
+// (disable-model-invocation) is started here too; what the user wrote after
+// the name is the skill's arguments.
 func (m *model) startSkill(name, args, typed string) tea.Cmd {
 	if m.o.Ext == nil {
 		return m.say("No skills are loaded.", "warn")
@@ -989,21 +889,57 @@ func (m *model) startSkill(name, args, typed string) tea.Cmd {
 	if !ok {
 		var names []string
 		for _, s := range m.o.Ext.Skills.List() {
-			names = append(names, s.Name)
+			if !s.Off {
+				names = append(names, s.Name)
+			}
 		}
 		return m.say(fmt.Sprintf("There is no skill named %q. Skills: %s.", name, strings.Join(names, ", ")), "warn")
 	}
 	if m.running {
 		return m.say("Kyro is working; wait for it to finish or press Esc first.", "warn")
 	}
-	res := ext.SkillTool{Skills: m.o.Ext.Skills}.Run(context.Background(), nil, map[string]any{"name": sk.Name})
-	if res.IsError {
-		return m.say(res.Content, "error")
+	text, err := ext.SkillText(sk, ext.TextOptions{User: true, Args: args, ProjectRoot: m.o.Root, PluginDir: skillPluginDir(sk), PluginData: skillPluginData(sk)})
+	if err != nil {
+		return m.say(err.Error()+" (/skills turns it on)", "warn")
 	}
 	if args == "" {
 		args = "Use this skill as its instructions say."
 	}
-	m.turnPrefix = "[Kyro] The user chose the skill «" + sk.Name + "» for this message; follow it. Its instructions:\n\n" + res.Content + "\n\n"
+	m.turnPrefix = "[Kyro] The user chose the skill «" + sk.Name + "» for this message: use it as guidance for this task. Its instructions:\n\n" + text + "\n\n"
 	_ = typed
 	return m.startTurn("/skill:" + sk.Name + " " + args)
+}
+
+// skillPluginDir is the folder of the plugin a skill came with
+// (<plugin>/skills/<name>), "" for none.
+func skillPluginDir(sk ext.Skill) string {
+	if sk.Bundle == "" && !strings.HasPrefix(sk.Source, "plugin ") {
+		return ""
+	}
+	if up := filepath.Dir(sk.Dir); filepath.Base(up) == "skills" {
+		return filepath.Dir(up)
+	}
+	return ""
+}
+
+// skillPluginData is the data folder of a skill that names one
+// (${CLAUDE_PLUGIN_DATA}, ${KYRO_PLUGIN_DATA}), made on first use; "" for
+// the others.
+func skillPluginData(sk ext.Skill) string {
+	if sk.Source == "built-in" {
+		return ""
+	}
+	file := sk.File
+	if file == "" {
+		file = filepath.Join(sk.Dir, "SKILL.md")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(b), "_PLUGIN_DATA}") {
+		return ""
+	}
+	bundle := sk.Bundle
+	if bundle == "" {
+		bundle = sk.Name
+	}
+	return config.PluginDataDir(bundle)
 }

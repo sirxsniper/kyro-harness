@@ -167,6 +167,10 @@ func gateFor(base string) *gate {
 	return g
 }
 
+// MarkSideBySide says the client's server runs many conversations at once
+// (Kyro Cloud's Sparky takes 64): its calls never take turns.
+func (c *Client) MarkSideBySide() { gateFor(c.BaseURL).sideBySide() }
+
 // sideBySide marks a server known to keep every conversation's cache, so
 // its calls never take turns.
 func (g *gate) sideBySide() {

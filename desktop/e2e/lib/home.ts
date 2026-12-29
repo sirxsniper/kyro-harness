@@ -91,18 +91,26 @@ export function makeHome(root: string, o: HomeOptions = {}): Home {
  * The environment the app gets: this one, with Kyro Desktop's home and
  * Kyro Code's (the import offer reads it) inside the throwaway folder, so
  * neither the real %APPDATA%\Kyro Desktop nor the real ~/.kyro is ever
- * read or written. The profile folder itself stays the user's: WebView2
- * opens no debugging port when USERPROFILE is changed.
+ * read or written. The profile folder stays the user's for the window and
+ * the session cores (Chromium, WebView2 and the browser tool alike, opens
+ * no debugging port when USERPROFILE is not the user's); the core's program
+ * that answers Settings gets the throwaway one (KYRO_DESKTOP_TOOL_PROFILE),
+ * so the skills it finds in other apps' ~/.claude, ~/.pi … are the test's.
+ * Keys, tokens and the ssh agent of the shell that runs the tests never
+ * reach the app (a spec passes its own in extra).
  */
 export function appEnv(h: Home, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  const drop = new Set(["KYRO_HOME", "KYRO_DESKTOP_HOME", "KYRO_DESKTOP_CDP_PORT", "KYRO_KILL_SCOPE", "KYRO_DESKTOP_CORE"]);
+  const drop = new Set(["KYRO_HOME", "KYRO_DESKTOP_HOME", "KYRO_DESKTOP_CDP_PORT", "KYRO_KILL_SCOPE", "KYRO_DESKTOP_CORE", "KYRO_DESKTOP_TOOL_PROFILE", "SSH_AUTH_SOCK", "SSH_AGENT_PID"]);
   for (const [k, v] of Object.entries(process.env)) {
-    if (!drop.has(k.toUpperCase())) env[k] = v;
+    if (!drop.has(k.toUpperCase()) && !secretVar.test(k)) env[k] = v;
   }
   // KYRO_NO_LOCAL_SCAN: a first start never asks localhost's model ports (8080 among them)
-  return { ...env, KYRO_DESKTOP_HOME: h.dir, KYRO_HOME: join(h.user, ".kyro"), KYRO_KILL_SCOPE: h.root, KYRO_NO_LOCAL_SCAN: "1", ...extra };
+  return { ...env, KYRO_DESKTOP_HOME: h.dir, KYRO_HOME: join(h.user, ".kyro"), KYRO_DESKTOP_TOOL_PROFILE: h.user, KYRO_KILL_SCOPE: h.root, KYRO_NO_LOCAL_SCAN: "1", ...extra };
 }
+
+/** A variable that may hold a key or a sign-in: a model server's or the console's key, a token, a password. */
+const secretVar = /(API_?KEY|_KEY$|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|^ANTHROPIC_|^OPENAI_|^CLAUDE_CODE_|^KYRO_API)/i;
 
 /** Makes another project folder in the home's root and trusts it (as the trust question's yes would). */
 export function addProject(h: Home, name: string, files: Record<string, string> = {}): string {
@@ -122,4 +130,39 @@ export function addProject(h: Home, name: string, files: Record<string, string> 
   trusted[dir] = new Date().toISOString();
   writeFileSync(p, JSON.stringify(trusted, null, 2) + "\n");
   return dir;
+}
+
+/**
+ * A local git repository of skills for the import specs (settings-app-skills):
+ * files relative to dir (absolute, in the run folder: never ~), committed on
+ * main with a throwaway identity and no user or system git config. Returns
+ * dir; a later commitSkillRepo changes it (an update to fetch).
+ */
+export function makeSkillRepo(dir: string, files: Record<string, string>): string {
+  mkdirSync(dir, { recursive: true });
+  git(dir, ["init", "-q", "-b", "main"]);
+  commitSkillRepo(dir, files, "skills");
+  return dir;
+}
+
+/** Writes files into a skill repository and commits them. */
+export function commitSkillRepo(dir: string, files: Record<string, string>, message = "change"): void {
+  for (const [rel, text] of Object.entries(files)) {
+    const p = join(dir, rel);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, text);
+  }
+  git(dir, ["add", "-A"]);
+  git(dir, ["-c", "user.name=Kyro Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", message]);
+}
+
+function git(dir: string, args: string[]): void {
+  // the repository's own folder as HOME: no ~/.gitconfig, no credential helper, nothing asked
+  const env = { ...process.env, HOME: dir, USERPROFILE: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", MSYS_NO_PATHCONV: "1" };
+  execFileSync("git", ["-c", "core.autocrlf=false", ...args], { cwd: dir, env, stdio: "ignore", windowsHide: true });
+}
+
+/** A SKILL.md with its front matter. */
+export function skillFile(name: string, description: string, body = "Do it.\n"): string {
+  return `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
 }

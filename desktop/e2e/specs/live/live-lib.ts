@@ -14,6 +14,7 @@
 //   KD_LIVE_SHOTS     where the screenshots go
 //   KD_LIVE_OUT       where live-results-<model>.json goes (the run folder)
 
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
@@ -92,6 +93,12 @@ export interface LiveRequest {
   lastRole?: string;
   /** The newest user message's text and pictures. */
   user?: string;
+  /** The system message's text (the start of the prompt: # Skills, # Memory …), and the hash of it with the tools:
+   * the prefix a server caches, the same while nothing in the start changed. */
+  system?: string;
+  prefix?: string;
+  /** Every user message's text, oldest first (what a recall note added rides there, never in system). */
+  users?: string[];
   images: number;
   status?: number;
   outcome: "open" | "done" | "aborted" | "error";
@@ -243,6 +250,12 @@ function readRequest(rec: LiveRequest, b: any): void {
     rec.user = t.text.slice(0, 4000);
     rec.images = t.images;
   }
+  const sys = msgs.find((m) => m?.role === "system");
+  rec.system = sys ? textOf(sys.content).text : "";
+  rec.prefix = createHash("sha256")
+    .update(rec.system + "\u0000" + JSON.stringify(b.tools ?? []))
+    .digest("hex");
+  rec.users = msgs.filter((m) => m?.role === "user").map((m) => textOf(m.content).text.slice(0, 8000));
 }
 
 function readWhole(rec: LiveRequest, text: string): void {
@@ -333,10 +346,21 @@ export function liveSettings(proxy: LiveProxy, more: Record<string, unknown> = {
 /** The window's prefs for the report's screens: dark, full motion, thinking folded. */
 export const darkPrefs = { theme: "dark", motion: "full", thinking: "collapsed" };
 
+/**
+ * The live server's key variable, for the app's environment: the e2e library
+ * leaves every variable that may hold a key out of the app's (appEnv drops
+ * names like *_KEY), so a live launch passes this one on itself, and the
+ * server saved with key_env finds it. Empty when the variable is not set.
+ */
+export function liveKeyEnv(): Record<string, string> {
+  const v = process.env[live.keyEnv];
+  return v ? { [live.keyEnv]: v } : {};
+}
+
 /** Launch options for an app on the live server through the proxy. */
 export function onLive(proxy: LiveProxy, o: LaunchOptions & { more?: Record<string, unknown> } = {}): LaunchOptions {
   const { more, ...rest } = o;
-  return { noServer: true, prefs: darkPrefs, ...rest, settings: liveSettings(proxy, { ...(more ?? {}), ...(rest.settings ?? {}) }) };
+  return { noServer: true, prefs: darkPrefs, ...rest, env: { ...liveKeyEnv(), ...(rest.env ?? {}) }, settings: liveSettings(proxy, { ...(more ?? {}), ...(rest.settings ?? {}) }) };
 }
 
 /** The session's status state (ready, idle, working, waiting …). */

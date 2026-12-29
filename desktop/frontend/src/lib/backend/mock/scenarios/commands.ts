@@ -4,6 +4,7 @@
 
 import type { DesktopConfig, DesktopExtensions } from "../../../contract";
 import type { Scenario } from "../core";
+import { extensionMemory, extensionSkills, sessionMemory } from "../skills";
 
 const numbered = [
   " … ",
@@ -64,7 +65,7 @@ const settingsGroups = [
       { key: "servers", label: "Servers and keys", value: "2 servers" },
       { key: "exa", label: "Web search key (Exa)", value: "free, no key" },
       { key: "mcp", label: "MCP servers", value: "1 connected · turn on or off, reconnect, sign in" },
-      { key: "skills", label: "Skills", value: "4 · view only" },
+      { key: "skills", label: "Skills", value: "10 on · 2 off · turn on or off, add from a link" },
       { key: "hooks", label: "Hooks", value: "0 · view only" },
       { key: "plugins", label: "Plugins", value: "1 · turn on or off" },
     ],
@@ -80,13 +81,6 @@ const settingsGroups = [
   },
 ];
 
-const day = 86_400_000;
-let memory: DesktopExtensions["memory"] = [
-  { id: "20261226-091500", text: "The theme choice is saved on the member's profile, not only in the browser.", saved: Date.now() - 3_600_000 },
-  { id: "20261220-101500", text: "Use php -S localhost:8123 for the dev server; 8080 is reserved.", saved: Date.now() - 6 * day },
-  { id: "20261212-101500", text: "Members never load models; only Daniel presses Load on the console.", saved: Date.now() - 14 * day },
-  { id: "20261203-101500", text: "The console runs in its own container; its address for the PC is pinned in three files there.", saved: Date.now() - 23 * day },
-];
 
 /** What desktop.config gives (the settings with no /settings row). */
 const config: DesktopConfig = {
@@ -124,7 +118,8 @@ function setConfig(name: string, v: never): string {
       return "MCP tools in the model's list saved (applies from the next start).";
     case "other_skills":
       config.other_skills = (x as string[]).map((path) => ({ path, skills: config.other_skills.find((o) => o.path === path)?.skills ?? 0 }));
-      return "Other tools' skill folders saved.";
+      // the core's words (internal/tui/desktop_config.go)
+      return config.other_skills.length ? `Other apps' skill folders: ${config.other_skills.length} folder${config.other_skills.length === 1 ? "" : "s"}.` : "Other apps' skill folders: none.";
     case "hook_add": {
       const h = x as { event: string; match?: string; command: string };
       config.hooks = [...config.hooks, { ...h, index: config.hooks.filter((k) => k.event === h.event).length }];
@@ -141,8 +136,9 @@ function setConfig(name: string, v: never): string {
   return "!Kyro Desktop has no setting " + name + " to set here.";
 }
 
-/** What desktop.extensions gives, as the Extensions board shows it. */
-function extensions(): DesktopExtensions {
+/** What desktop.extensions gives, as the Extensions board shows it (the skills and the memory notes are the mock's
+ * store, skills.ts: what Settings › Skills and Memory show and change). */
+function extensions(folder: string): DesktopExtensions {
   const home = "C:\\Users\\you\\AppData\\Roaming\\Kyro Desktop";
   return {
     mcp: [
@@ -151,12 +147,7 @@ function extensions(): DesktopExtensions {
       { name: "searxng", source: "user", transport: "http", target: "http://10.11.11.20:8888/mcp", state: "failed", tools: [], error: "connection refused" },
       { name: "postgres", source: "project", transport: "stdio", target: "npx -y @modelcontextprotocol/server-postgres", state: "off", tools: [] },
     ],
-    skills: [
-      { name: "frontend-design", description: "Distinctive, production-grade pages", source: "built-in", dir: "" },
-      { name: "changelog-entry", description: "Write a changelog entry. Use when asked for one.", source: "plugin git-tools", dir: home + "\\plugins\\git-tools\\skills\\changelog-entry" },
-      { name: "php-console", description: "How the console's PHP pages are laid out", source: "project", dir: "D:\\Projects\\kyro-console\\.kyro\\skills\\php-console" },
-      { name: "pdf", description: "Read and make PDF files", source: "other (%USERPROFILE%\\.claude\\skills)", dir: "C:\\Users\\you\\.claude\\skills\\pdf" },
-    ],
+    skills: extensionSkills(),
     hooks: [
       { event: "post_tool", what: "after a tool runs; what it prints goes to the model", tool: true, hooks: [{ match: "edit|write_file", command: "npm run lint --silent", plugin: "review-kit" }] },
       { event: "stop", what: "when a turn ends", tool: false, hooks: [{ command: "notify-send done" }] },
@@ -178,7 +169,7 @@ function extensions(): DesktopExtensions {
       { name: "security-reviewer", description: "Finds what an attacker would", path: home + "\\agents\\security-reviewer.md", edits: false },
       { name: "php-fixer", description: "Fixes PHP pages to the console's style", path: "D:\\Projects\\kyro-console\\.kyro\\agents\\php-fixer.md", edits: true, model: "Kyro/flash-next" },
     ],
-    memory,
+    memory: extensionMemory(folder),
     code: [
       { name: "gopls", lang: "Go", installed: true, command: "gopls" },
       { name: "typescript-language-server", lang: "TypeScript and JavaScript", installed: true, command: "typescript-language-server" },
@@ -266,19 +257,19 @@ export const commands: Scenario = async ({ core, cmd }) => {
         result = core.state.desktop;
         break;
       case "desktop.extensions":
-        result = extensions();
+        result = extensions(core.folder);
         break;
       case "desktop.memory": {
-        const text = cmd.value?.text?.trim() ?? "";
-        if (cmd.args === "add" && text) memory = [{ id: String(Date.now()), text, saved: Date.now() }, ...memory];
-        else if (cmd.args === "change" && text) memory = memory.map((n) => (n.id === cmd.name ? { ...n, text } : n));
-        else if (cmd.args === "delete") memory = memory.filter((n) => n.id !== cmd.name);
-        else {
-          core.ack(cmd, { status: "refused", what: "refused", message: "desktop.memory takes add, change or delete." });
+        const before = extensionMemory(core.folder).find((n) => n.id === cmd.name)?.text ?? "";
+        try {
+          await sessionMemory(core.folder, cmd.args, cmd.name, cmd.value);
+        } catch (e) {
+          core.ack(cmd, { status: "refused", what: "refused", message: "Cannot do it: " + (e instanceof Error ? e.message : String(e)) });
           return true;
         }
+        const text = cmd.args === "delete" ? before : (cmd.value?.text?.trim() ?? "");
         core.add("notice", { text: { add: "Memory saved: ", change: "Memory changed: ", delete: "Memory deleted: " }[cmd.args] + text.slice(0, 80), level: "ok" });
-        result = { memory };
+        result = { memory: extensionMemory(core.folder) };
         break;
       }
       case "desktop.config": {

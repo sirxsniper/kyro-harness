@@ -83,7 +83,7 @@ func TestToolModeTable(t *testing.T) {
 		{"todo_write", map[string]any{"todos": []any{}}, CatOther, d3{Allow, Allow, Allow}},
 		{"workflow", nil, CatOther, d3{Allow, Allow, Allow}},
 		{"ask_user", map[string]any{"question": "?"}, CatOther, d3{Allow, Allow, Allow}},
-		{"save_memory", map[string]any{"fact": "x"}, CatOther, d3{Allow, Allow, Allow}},
+		{"memory", map[string]any{"action": "save", "text": "x"}, CatOther, d3{Allow, Allow, Allow}},
 		{"verify", nil, CatOther, d3{Allow, Allow, Allow}},
 		{"agent", map[string]any{"role": "reviewer", "task": "review the change"}, CatOther, d3{Allow, Allow, Allow}},
 		{"agent", map[string]any{"role": "critic", "task": "break it", "background": true}, CatOther, d3{Allow, Allow, Allow}},
@@ -303,8 +303,8 @@ func TestRules(t *testing.T) {
 			"github__create_issue", map[string]any{"title": "x"}, Allow},
 		{"external tool deny", Full, Rules{Deny: []string{"github__delete_repo"}},
 			"github__delete_repo", nil, Deny},
-		{"deny on a helper tool", Auto, Rules{Deny: []string{"save_memory"}},
-			"save_memory", nil, Deny},
+		{"deny on a helper tool", Auto, Rules{Deny: []string{"memory"}},
+			"memory", nil, Deny},
 		{"malformed rule ignored", Ask, Rules{Allow: []string{"write_file(src/*", "(x)"}},
 			"write_file", map[string]any{"file_path": "src/a.go"}, AskUser},
 	}
@@ -996,5 +996,20 @@ func TestHomeAsProjectKeepsScratchThrowaway(t *testing.T) {
 	}
 	if v := c.Tool("edit", map[string]any{"file_path": filepath.Join(kh, "settings.json")}); v.Category != CatKyro {
 		t.Errorf("settings are Kyro's own: %+v", v)
+	}
+}
+
+// The memory tool never asks, in any mode and for any action: it keeps
+// only Kyro's own notes (save_memory, its old name, is no tool any more).
+func TestMemoryIsHelperTool(t *testing.T) {
+	for _, m := range []Mode{Ask, Auto, Full} {
+		for _, a := range []string{"search", "save", "update", "forget"} {
+			if v := checker(m, Rules{}).Tool("memory", map[string]any{"action": a, "text": "x", "id": "u-20261228-120000"}); v.Decision != Allow {
+				t.Errorf("%s in %v: %v", a, m, v.Decision)
+			}
+		}
+	}
+	if helperTools["save_memory"] || !helperTools["memory"] {
+		t.Fatal("the helper is memory")
 	}
 }

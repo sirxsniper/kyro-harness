@@ -23,7 +23,11 @@ import (
 // and used at once where the session can (a goal's turns, codemode, the
 // formatters); hooks, rules and other tools' skill folders are loaded by a
 // reload, which the window runs; MCP tools in the model's list apply from
-// the next start. Only Kyro Desktop's window sends it (deskCommand).
+// the next start. The skills turned off (skills_disabled, a list of names)
+// are loaded again here at once when Kyro is idle, else when it finishes,
+// and new conversations list the change; the memory switches (memory,
+// memory_auto: true or false) apply at once and change no prompt. Only
+// Kyro Desktop's window sends it (deskCommand).
 
 // deskHookEvents are the events a hook can run on, in the order Settings
 // shows them (config.Hooks.Events).
@@ -61,6 +65,9 @@ func (m *model) deskConfigNow() map[string]any {
 		"formatters":           formatters,
 		"mcp_tools":            cmp.Or(s.MCPTools, "auto"),
 		"other_skills":         other,
+		"skills_disabled":      nonNil(s.SkillsDisabled),
+		"memory":               s.MemoryOn(),
+		"memory_auto":          s.MemoryAutoOn(),
 		"hooks":                hooks,
 		"idle_compact_minutes": mins,
 		"idle_compact_percent": pct,
@@ -168,7 +175,7 @@ func (m *model) deskConfig(c rcCmdMsg, res *rcResult) tea.Cmd {
 	case "other_skills":
 		var l []string
 		if err := json.Unmarshal(c.Value, &l); err != nil {
-			return res.refuse("Other tools' skill folders are a list of folders.")
+			return res.refuse("Other apps' skill folders are a list of folders.")
 		}
 		var keep []string
 		for _, d := range l {
@@ -177,9 +184,50 @@ func (m *model) deskConfig(c rcCmdMsg, res *rcResult) tea.Cmd {
 			}
 		}
 		s.OtherSkills = keep
-		said = fmt.Sprintf("Other tools' skill folders: %s.", plural(len(keep), "folder"))
+		said = fmt.Sprintf("Other apps' skill folders: %s.", plural(len(keep), "folder"))
 		if len(keep) == 0 {
-			said = "Other tools' skill folders: none."
+			said = "Other apps' skill folders: none."
+		}
+	case "skills_disabled":
+		var l []string
+		if err := json.Unmarshal(c.Value, &l); err != nil {
+			return res.refuse("The skills turned off are a list of skill names.")
+		}
+		s.SkillsDisabled = nil
+		for _, n := range l {
+			if n = strings.TrimSpace(n); n != "" {
+				s.SetSkillEnabled(n, false)
+			}
+		}
+		said = fmt.Sprintf("Skills turned off: %s. New conversations use the change.", plural(len(s.SkillsDisabled), "skill"))
+		if len(s.SkillsDisabled) == 0 {
+			said = "Skills turned off: none. New conversations use the change."
+		}
+		if err := s.Save(); err != nil {
+			return res.refuse("Could not save: " + err.Error())
+		}
+		// Loaded again at once when Kyro is idle, else once it finishes.
+		if m.running {
+			m.skillsWait = true
+			said += " It applies when Kyro finishes."
+		} else if err := m.reloadSkillsNow(); err != nil {
+			said += " It could not be loaded yet: " + err.Error()
+		}
+		res.said(said, "ok")
+		res.result = m.deskConfigNow()
+		return nil
+	case "memory", "memory_auto":
+		var on bool
+		if err := json.Unmarshal(c.Value, &on); err != nil {
+			return res.refuse("Memory and automatic saving are on or off.")
+		}
+		auto := c.Name == "memory_auto"
+		if auto {
+			s.MemoryAuto = map[bool]string{true: "", false: "off"}[on]
+			said = "Automatic saving: " + onOff(on) + "."
+		} else {
+			s.Memory = map[bool]string{true: "", false: "off"}[on]
+			said = "Memory: " + onOff(on) + "."
 		}
 	case "hook_add", "hook_remove":
 		var h struct {

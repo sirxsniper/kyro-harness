@@ -12,11 +12,10 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, type App } from "../lib/fixtures.ts";
 import type { Script } from "../lib/fake.ts";
-import { until } from "../lib/env.ts";
+import { runDir, until } from "../lib/env.ts";
 
-/** Where each feature's screenshot goes ($KD_SESSION_SHOTS, else the scratch folder of this run). */
-export const shotsDir =
-  process.env.KD_SESSION_SHOTS || "C:/Users/xSniper/AppData/Local/Temp/claude/D--Projects/ea699193-20c1-4f10-a949-c6ca73321e20/scratchpad/kd-shots/session";
+/** Where each feature's screenshot goes: $KD_SESSION_SHOTS, else the run's own folder (shots\session). */
+export const shotsDir = process.env.KD_SESSION_SHOTS || join(runDir(), "shots", "session");
 
 /** A screenshot of the window at a feature's key state, named for it. */
 export async function shot(app: App, name: string): Promise<void> {

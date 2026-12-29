@@ -168,7 +168,7 @@ func judgeRun(ctx context.Context, t Test, r *PromptResult, js judgeSetup, live 
 	cfg := agent.Config{
 		Root: js.dir, Main: js.o.Model, Subagent: js.o.Subagent, Vision: js.o.Vision, Effort: js.o.Effort, ContextLimit: js.o.ContextLimit,
 		Mode: permission.Auto, Rules: js.rules, Web: js.web, Log: log, Headless: true, Unattended: true,
-		System: agent.SystemPrompt(js.dir, js.shell, notesName, projNotes, "", nil, scratch+tools.PlatformNote(js.shell)),
+		System: benchSystem(js.dir, js.shell, notesName, projNotes, scratch),
 		MemDir: filepath.Join(logDir, "memory"), TmpDir: tmp, KyroHome: js.o.KyroHome, Shell: js.shell,
 		Conv: "bench-judge",
 	}

@@ -59,7 +59,9 @@ func TestMain(m *testing.M) {
 		time.Sleep(2 * time.Minute)
 		return
 	}
+	done := testHome()
 	code := m.Run()
+	done()
 	if procDir != "" {
 		os.RemoveAll(procDir)
 	}
@@ -316,7 +318,7 @@ func TestBackgroundStartDetaches(t *testing.T) {
 	}
 	id := started(t, out)
 	en, err := bg.Read(id)
-	if err != nil || !bg.Live(en) {
+	if err != nil || !liveCode(en) {
 		t.Fatalf("the session does not run after the start returned: %+v %v", en, err)
 	}
 	if h := e.console.Hellos(); len(h) != 1 || h[0]["session"] != session.DerivedRemoteID(en.Conversation.Log) {
@@ -465,7 +467,7 @@ func TestTwoStartsOneSession(t *testing.T) {
 	}
 	n := 0
 	for _, en := range bg.Entries() {
-		if bg.Live(en) {
+		if liveCode(en) {
 			n++
 		}
 	}
@@ -587,7 +589,7 @@ func TestConsoleRefusesBeforeReady(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	for _, en := range bg.Entries() {
-		if bg.Live(en) {
+		if liveCode(en) {
 			t.Fatalf("left running: %+v", en)
 		}
 	}

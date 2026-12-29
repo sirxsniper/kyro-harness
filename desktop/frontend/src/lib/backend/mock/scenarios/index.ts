@@ -4,6 +4,7 @@
 // to your area's list.
 
 import type { Scenario } from "../core";
+import { cloudScenario } from "./cloud";
 import { commands } from "./commands";
 import { composerScenarios } from "./composer";
 import { conversation, gallery, prompts } from "./conversation";
@@ -15,6 +16,7 @@ import { shellScenarios } from "./shell";
 
 export function allScenarios(): Scenario[] {
   return [
+    cloudScenario,
     ...shellScenarios,
     ...composerScenarios,
     ...panelScenarios,

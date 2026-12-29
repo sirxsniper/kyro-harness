@@ -254,7 +254,10 @@ func (m *model) viewInput() string {
 	if in.hint != "" {
 		b.WriteString(sDim.Render(drawable(in.hint)) + "\n")
 	}
-	b.WriteString("\n" + sAccent.Render("› ") + in.line(0) + "\n\n" + sDim.Render("enter save · esc cancel"))
+	b.WriteString("\n" + sAccent.Render("› ") + in.line(0))
+	if !strings.Contains(in.hint, "enter ") { // one hint for the keys, never two
+		b.WriteString("\n\n" + sDim.Render("enter save · esc cancel"))
+	}
 	return boxLook{border: cAccent, width: max(m.width-4, 36), padX: 2, padY: 1, margin: 1, from: 1}.draw(b.String())
 }
 
@@ -372,9 +375,15 @@ func (m *model) settingsSections() []settingsSection {
 			{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
 			{"Web search key (Exa)", exa, "exa"},
 			{"MCP servers", fmt.Sprintf("%d connected · turn on or off, reconnect, sign in", m.mcpCount()), "mcp"},
-			{"Skills", fmt.Sprintf("%d · view only", m.skillCount()), "skills"},
+			{"Skills", m.skillsRowLine(), "skills"},
+			{"Other apps' skill folders", fmt.Sprintf("%d · add or remove, or use another app's", len(s.OtherSkills)), "otherskills"},
 			{"Hooks", fmt.Sprintf("%d · view only", m.hookCount()), "hooks"},
-			{"Plugins", fmt.Sprintf("%d · turn on or off", len(m.pluginList())), "plugins"},
+			{"Plugins", fmt.Sprintf("%d · turn on or off, their programs too", len(m.pluginList())), "plugins"},
+		}},
+		{"Memory", []pickItem{
+			{"Memory", m.memorySwitchLine(false), "memory"},
+			{"Automatic saving", m.memorySwitchLine(true), "memoryauto"},
+			{"Notes", m.memoryCountsLine() + " · search, add, change or delete", "memorynotes"},
 		}},
 		{"Safety", []pickItem{
 			{"Permission rules", fmt.Sprintf("%d yours · %d this project", rules, prn), "rules"},
@@ -647,7 +656,15 @@ func (m *model) configItem(key string) tea.Cmd {
 		return m.configServers()
 	case "mcp":
 		return m.mcpPick()
-	case "skills", "hooks":
+	case "skills":
+		return m.skillsPicker(0)
+	case "otherskills":
+		return m.skillsFolders()
+	case "memory", "memoryauto":
+		return tea.Sequence(m.memorySwitch(key == "memoryauto"), m.back())
+	case "memorynotes":
+		return m.cmdMemory()
+	case "hooks":
 		return m.extView(key)
 	case "plugins":
 		return m.configPlugins()

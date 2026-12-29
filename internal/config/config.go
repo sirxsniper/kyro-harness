@@ -33,7 +33,15 @@ type Provider struct {
 	// the control's name (Kyro's console: filters, ultracode). A toggle
 	// left out keeps the model's default.
 	Options map[string]bool `json:"options,omitempty"`
+	// Via is the Kyro console this provider signs in through (Kyro Cloud
+	// only; never saved).
+	Via string `json:"-"`
 }
+
+// Virtual gives providers Kyro makes itself and never saves: Kyro Cloud,
+// through each Kyro console that signs in with a Kyro account. Set by
+// cmd/kyro; nil in tests and tools that do not need it.
+var Virtual func(s *Settings) []Provider
 
 // Key is the key sent to p. Its environment variable is read only where a
 // key from the environment may go (provider.EnvKeyAllowed: over https, or
@@ -97,6 +105,7 @@ type Rules struct {
 // Settings is the user's ~/.kyro/settings.json.
 type Settings struct {
 	Providers      []Provider `json:"providers"`
+	KyroCloud      CloudOpts  `json:"kyro_cloud,omitzero"` // {"folder": "", "tools": true}
 	Model          ModelRef   `json:"model"`
 	VisionModel    ModelRef   `json:"vision_model,omitempty"`
 	SubagentModel  ModelRef   `json:"subagent_model,omitempty"`
@@ -153,6 +162,25 @@ type Settings struct {
 	// OtherSkills are more folders of skills, another tool's say
 	// ("~/.claude/skills"). Yours only: a project's settings cannot add any.
 	OtherSkills []string `json:"other_skills,omitempty"`
+	// SkillsDisabled names the skills turned off (any case): left out of the
+	// prompt's list, and the skill tool refuses them. Yours only.
+	SkillsDisabled []string `json:"skills_disabled,omitempty"`
+	// PluginPrograms names the imported plugins whose hooks and MCP servers may
+	// run; an imported plugin's programs are off until you say yes. Yours only.
+	PluginPrograms []string `json:"plugin_programs_on,omitempty"`
+	// PluginProgramsRuns is, for an import in plugin_programs_on, what its
+	// hooks and MCP servers ran when you said yes (its record's runs): an
+	// update or a rollback that changes what runs needs a new yes, also
+	// when the other Kyro app made it in the folder the two share. Yours only.
+	PluginProgramsRuns map[string]string `json:"plugin_programs_runs,omitempty"`
+	// Memory is "on" (the default) or "off": off, Kyro neither finds nor saves memory.
+	Memory string `json:"memory,omitempty"`
+	// MemoryAuto is "on" (the default) or "off": on, Kyro records the machines
+	// worked on and reminds the model to save what a later chat will need.
+	MemoryAuto string `json:"memory_auto,omitempty"`
+	// ShareWithCode (Kyro Desktop): use Kyro Code's memory and imported skills
+	// (on by default).
+	ShareWithCode *bool `json:"share_with_kyro_code,omitempty"`
 	// Hooks are commands run around tool calls and turns (see ext.go).
 	Hooks Hooks `json:"hooks,omitzero"`
 	// Screen is how the screen is laid out: "full" (the default) fills the
@@ -206,6 +234,22 @@ type Settings struct {
 	synced map[string]json.RawMessage
 }
 
+// CloudOpts are Kyro Cloud's settings (kyro_cloud): where its pictures and
+// songs go and whether its tools are offered. They apply from the next
+// session.
+type CloudOpts struct {
+	// Folder is an absolute folder for the pictures and songs Kyro Cloud
+	// makes, {project} replaced by the project's slug; "" is
+	// <home>/media/{project}.
+	Folder string `json:"folder,omitempty"`
+	// Tools: false keeps make_picture, retouch_picture and make_song off
+	// even when Kyro Cloud is on (nil: on).
+	Tools *bool `json:"tools,omitempty"`
+}
+
+// ToolsOn reports whether Kyro Cloud's tools may be offered.
+func (k CloudOpts) ToolsOn() bool { return k.Tools == nil || *k.Tools }
+
 // OpenBenchResults reports whether a bench's result and report open in
 // the browser when it has been judged.
 func (s *Settings) OpenBenchResults() bool { return s == nil || s.BenchOpen == nil || *s.BenchOpen }
@@ -258,6 +302,78 @@ func (s *Settings) SetSubagents(n int) {
 	}
 	n = min(n, 8)
 	s.MaxSubagents = &n
+}
+
+// MemoryOn reports whether memory is on: Kyro finds and saves memory unless
+// the user turned it off.
+func (s *Settings) MemoryOn() bool {
+	return s == nil || !strings.EqualFold(strings.TrimSpace(s.Memory), "off")
+}
+
+// MemoryAutoOn reports whether automatic saving is on: Kyro records the
+// machines worked on and reminds the model to save what a later chat needs.
+func (s *Settings) MemoryAutoOn() bool {
+	return s == nil || !strings.EqualFold(strings.TrimSpace(s.MemoryAuto), "off")
+}
+
+// SharesWithCode reports whether Kyro Desktop uses Kyro Code's memory and
+// imported skills (on unless turned off). Kyro Code ignores it.
+func (s *Settings) SharesWithCode() bool {
+	return s == nil || s.ShareWithCode == nil || *s.ShareWithCode
+}
+
+// CodeHome is Kyro Code's home folder (~/.kyro, or $KYRO_HOME), whichever
+// app runs: Kyro Desktop shares its memory and imports from there. It is
+// not ok when there is none (Kyro Code is not on this computer: no
+// settings.json and no bin folder there, so Kyro Desktop keeps its own
+// memory and imports, and makes no ~/.kyro; installing Kyro Code later
+// starts the sharing at Kyro Desktop's next start), and when Kyro Desktop
+// runs on a home of its own ($KYRO_DESKTOP_HOME: a test, or the portable
+// app) with no $KYRO_HOME, so an isolated home never reaches the real
+// ~/.kyro.
+func CodeHome() (string, bool) {
+	if product.Get().ID == product.KyroDesktop.ID && os.Getenv(product.KyroDesktop.HomeEnv) != "" && os.Getenv(product.KyroCode.HomeEnv) == "" {
+		return "", false
+	}
+	d, ok := product.HomeOf(product.KyroCode)
+	if !ok || !CodeThere(d) {
+		return "", false
+	}
+	return d, true
+}
+
+// CodeThere reports a Kyro Code home that Kyro Code made: its settings.json
+// (its first start) or its bin folder (its installer). A ~/.kyro with
+// neither is not Kyro Code's.
+func CodeThere(home string) bool {
+	for _, p := range []string{"settings.json", "bin"} {
+		if _, err := os.Stat(filepath.Join(home, p)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedHome is Kyro Code's home when this app is Kyro Desktop and shares
+// with it, else "".
+func sharedHome(s *Settings) string {
+	if product.Get().ID != product.KyroDesktop.ID || !s.SharesWithCode() {
+		return ""
+	}
+	if d, ok := CodeHome(); ok && filepath.Clean(d) != filepath.Clean(Dir()) {
+		return d
+	}
+	return ""
+}
+
+// MemoryRoot is the folder memory lives in: <home>/memory for Kyro Code;
+// for Kyro Desktop, Kyro Code's when it shares with it (and may: CodeHome),
+// else its own. Each project's notes are in a folder of its own inside it.
+func MemoryRoot(s *Settings) string {
+	if d := sharedHome(s); d != "" {
+		return filepath.Join(d, "memory")
+	}
+	return Path("memory")
 }
 
 // Dir is Kyro's home folder (~/.kyro, or $KYRO_HOME): the app's own
@@ -506,25 +622,88 @@ func settingsText(all map[string]json.RawMessage) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// TakeExtensions sets the MCP servers, hooks, rules and plugin choices from
-// a fresh Load, as /reload does. They count as read from the file, not as
-// changed here, so a later save does not write them back over newer ones.
+// TakeExtensions sets the MCP servers, hooks, rules, plugin and skill
+// choices and the memory switches from a fresh Load, as /reload does. They
+// count as read from the file, not as changed here, so a later save does not
+// write them back over newer ones.
 func (s *Settings) TakeExtensions(fresh *Settings) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	s.MCPServers, s.Hooks, s.Permissions, s.PluginsDisabled = fresh.MCPServers, fresh.Hooks, fresh.Permissions, fresh.PluginsDisabled
 	s.OtherSkills = fresh.OtherSkills
+	s.SkillsDisabled, s.PluginPrograms, s.PluginProgramsRuns = fresh.SkillsDisabled, fresh.PluginPrograms, fresh.PluginProgramsRuns
+	s.Memory, s.MemoryAuto, s.ShareWithCode = fresh.Memory, fresh.MemoryAuto, fresh.ShareWithCode
+	s.syncedFrom(fresh, "mcp_servers", "hooks", "permissions", "plugins_disabled", "other_skills",
+		"skills_disabled", "plugin_programs_on", "plugin_programs_runs", "memory", "memory_auto", "share_with_kyro_code")
+}
+
+// TakeSkillSettings sets the skill and plugin choices from a fresh Load: what
+// another process (kyro skill off in another terminal, Kyro Desktop, a hand
+// edit) changed in settings.json, which the next new conversation's list of
+// skills follows. As with TakeExtensions, they count as read from the file.
+// The memory switches are not taken here: a session loads its skills again
+// in the middle of a conversation, and a conversation keeps the memory
+// switches it started with (TakeMemorySettings, at the next new one). A
+// later save of this process's still leaves the file's switches as they
+// are, as a save writes only what changed here.
+func (s *Settings) TakeSkillSettings(fresh *Settings) {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	s.SkillsDisabled, s.PluginsDisabled, s.PluginPrograms, s.OtherSkills = fresh.SkillsDisabled, fresh.PluginsDisabled, fresh.PluginPrograms, fresh.OtherSkills
+	s.PluginProgramsRuns = fresh.PluginProgramsRuns
+	s.syncedFrom(fresh, SkillSettingKeys...)
+}
+
+// MemorySettingKeys are the memory switches: whether memory is on, and
+// whether Kyro saves to it by itself. They are not in a prompt (memory never
+// is), so they are no part of the skills' fingerprint; a running session
+// takes them as they are in settings.json at each new conversation.
+var MemorySettingKeys = []string{"memory", "memory_auto"}
+
+// TakeMemorySettings sets the memory switches from a fresh Load, as they are
+// in settings.json now (another process may have changed them), counted as
+// read from the file.
+func (s *Settings) TakeMemorySettings(fresh *Settings) {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	s.Memory, s.MemoryAuto = fresh.Memory, fresh.MemoryAuto
+	s.syncedFrom(fresh, MemorySettingKeys...)
+}
+
+// syncedFrom marks keys as fresh has them as read from the file. Call with
+// saveMu held.
+func (s *Settings) syncedFrom(fresh *Settings, keys ...string) {
 	if s.synced == nil {
 		return
 	}
 	now := fresh.fields()
-	for _, k := range []string{"mcp_servers", "hooks", "permissions", "plugins_disabled", "other_skills"} {
+	for _, k := range keys {
 		if v, ok := now[k]; ok {
 			s.synced[k] = v
 		} else {
 			delete(s.synced, k)
 		}
 	}
+}
+
+// SkillSettingKeys are the settings that decide which skills a new
+// conversation lists: the skills and plugins turned off, the imports whose
+// programs may run, and the other tools' skill folders.
+var SkillSettingKeys = []string{"skills_disabled", "plugins_disabled", "plugin_programs_on", "plugin_programs_runs", "other_skills"}
+
+// SkillSettingsText is the SkillSettingKeys of settings.json as the file
+// holds them now (another process may have changed them), one per line, for
+// a fingerprint of the skills: the same file gives the same text.
+func SkillSettingsText() string {
+	m, err := readFields(SettingsPath())
+	if err != nil {
+		return "unreadable: " + err.Error()
+	}
+	var b strings.Builder
+	for _, k := range SkillSettingKeys {
+		b.WriteString(k + "=" + string(bytes.TrimSpace(m[k])) + "\n")
+	}
+	return b.String()
 }
 
 // readFields reads settings.json setting by setting; a missing file has none.
@@ -571,9 +750,15 @@ func writeAtomic(path string, data []byte, perm os.FileMode) error {
 	return err
 }
 
-// Provider finds a provider by name.
+// Provider finds a provider by name: a saved one, else one Kyro makes
+// itself (Virtual), so a saved model of Kyro Cloud is usable.
 func (s *Settings) Provider(name string) (Provider, bool) {
 	for _, p := range s.Providers {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	for _, p := range s.virtual() {
 		if p.Name == name {
 			return p, true
 		}
@@ -581,8 +766,38 @@ func (s *Settings) Provider(name string) (Provider, bool) {
 	return Provider{}, false
 }
 
-// UpsertProvider adds or replaces a provider by name.
+// AllProviders is Providers, then the virtual ones whose names no saved
+// one takes.
+func (s *Settings) AllProviders() []Provider {
+	out := append([]Provider(nil), s.Providers...)
+	return append(out, s.virtual()...)
+}
+
+// virtual are the providers Kyro makes itself whose names no saved one
+// takes.
+func (s *Settings) virtual() []Provider {
+	if Virtual == nil || s == nil {
+		return nil
+	}
+	var out []Provider
+	for _, v := range Virtual(s) {
+		taken := false
+		for _, p := range s.Providers {
+			taken = taken || p.Name == v.Name
+		}
+		if !taken {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// UpsertProvider adds or replaces a provider by name. A provider Kyro makes
+// itself (Via set) is never kept.
 func (s *Settings) UpsertProvider(p Provider) {
+	if p.Via != "" {
+		return
+	}
 	provMu.Lock()
 	defer provMu.Unlock()
 	for i := range s.Providers {

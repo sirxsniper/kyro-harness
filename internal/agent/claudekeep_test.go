@@ -207,10 +207,16 @@ func TestClaudeResumeKeepsMCPToolList(t *testing.T) {
 	}
 }
 
-// promptOn is the system prompt with the date of the day d days from today.
+// promptOn is the system prompt as Kyro before 0.1.81 wrote it, dated the
+// day d days from today (a session such a Kyro began, reopened now).
 func promptOn(root string, d int) string {
-	today := time.Now().Format(dateLayout)
-	return strings.Replace(SystemPrompt(root, "/bin/bash", "", "", "", nil, ""), today, time.Now().AddDate(0, 0, d).Format(dateLayout), 1)
+	return datedPrompt(SystemPrompt(root, "/bin/bash", "", "", "", ""), time.Now().AddDate(0, 0, d))
+}
+
+// datedPrompt is p as an older Kyro wrote it, with the date in its
+// Environment line.
+func datedPrompt(p string, day time.Time) string {
+	return strings.Replace(p, ", git repository: ", ", date "+day.Format(dateLayout)+", git repository: ", 1)
 }
 
 // A helper agent started in a Claude session resumed on a later day shares
@@ -252,11 +258,12 @@ func TestResumedHelperKnowsToday(t *testing.T) {
 	if main, _ := json.Marshal(got[0]["system"]); string(sys) != string(main) {
 		t.Fatal("the helper no longer shares the main agent's prompt")
 	}
-	if strings.Contains(string(sys), today) || !strings.Contains(string(msgs), "[Kyro] Today's date is "+today+".") {
+	if strings.Contains(string(sys), today) || !strings.Contains(string(msgs), "[Kyro] Today is "+today+".") {
 		t.Fatalf("the helper is not told today's date (%s): %s", today, msgs)
 	}
 
-	// On the day the prompt was written, nothing is added.
+	// On the day the prompt was written, its task says the day, and no
+	// change of it.
 	srv3, bodies3 := fakeAnthropic(t,
 		claudeReply("Ask.", "sig-1", "", "agent", `{"role":"reviewer","task":"look"}`, [4]int{10, 0, 0, 5}),
 		claudeReply("Report.", "sig-r", "Fine.", "", "", [4]int{10, 0, 0, 5}),
@@ -343,8 +350,8 @@ func TestClaudeForkKeepsTheSentSystem(t *testing.T) {
 	c.mu.Lock()
 	sys := c.cfg.System
 	c.mu.Unlock()
-	if !strings.Contains(sys, time.Now().Format(dateLayout)) {
-		t.Fatalf("a fork without signed reasoning kept yesterday's prompt")
+	if sys != SystemPrompt(root, "/bin/bash", "", "", "", "") {
+		t.Fatalf("a fork without signed reasoning kept yesterday's dated prompt: %.200s", sys)
 	}
 }
 

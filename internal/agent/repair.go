@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -127,6 +128,12 @@ var toolAliases = map[string]string{
 	"fetch": "web_fetch", "webfetch": "web_fetch", "websearch": "web_search", "search_web": "web_search",
 	"todowrite": "todo_write", "todo": "todo_write",
 	"task": "agent", "subagent": "agent",
+	// Names from the tools imported skills were written for (Claude Code's,
+	// pi's), and Kyro's own old one.
+	"askuserquestion": "ask_user", "ask_user_question": "ask_user",
+	"ls": "glob", "list_dir": "glob", "notebookedit": "edit", "powershell": "run_shell_command",
+	"skill": "skill", "save_memory": "memory", "memory_search": "memory", "remember": "memory",
+	"browser_screenshot": "screenshot", "browser_eval": "browser", "browser_console": "browser",
 }
 
 // toolAlias finds the tool a familiar name means, if it is here.
@@ -141,14 +148,16 @@ func toolAlias(name string, has func(string) bool) (string, bool) {
 	return "", false
 }
 
-// ToolNames are the built-in tools a permission rule may name. mcp_call is
-// not one: a call of it is judged as the MCP tool it names.
+// ToolNames are the built-in tools a permission rule may name, Kyro
+// Cloud's included (listed only while it is on, but a rule may name them
+// whenever: --deny make_song keeps it off). mcp_call is not one: a call of
+// it is judged as the MCP tool it names.
 func ToolNames() []string {
 	names := []string{"skill", "mcp_search", "codemode"}
 	for _, t := range tools.All() {
 		names = append(names, t.Name())
 	}
-	return names
+	return append(names, cloud.Names...)
 }
 
 // ToolNamed is the built-in tool a familiar name means: Bash is

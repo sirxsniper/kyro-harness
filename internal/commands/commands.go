@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -27,6 +28,15 @@ type Command struct {
 	Write       []string // the files it may write or edit (globs); empty = any
 	Body        string
 	Source      string // "built-in", "user", "project" or "plugin <name>"
+	// Args is how the command reads positional arguments ($1, $0…): "pi"
+	// (pi's prompts: $1 is the first, a missing one is ""), "claude0"
+	// (Claude Code's commands: $0 is the first, a missing one stays as
+	// written) or "claude1" (older Claude commands: $1 is the first). ""
+	// for none: only $ARGUMENTS and $TARGET, so a body with awk '{print $1}'
+	// stays as it is.
+	Args string
+	// Dir is the folder the command's file is in ("" for a built-in one).
+	Dir string
 }
 
 // Dir is a folder of command files and the source shown for them, such as
@@ -71,7 +81,7 @@ func LoadDir(dir, source string) []*Command {
 			continue
 		}
 		if c := Parse(strings.TrimSuffix(f.Name(), ".md"), string(b)); c != nil {
-			c.Source = source
+			c.Source, c.Dir = source, dir
 			out = append(out, c)
 		}
 	}
@@ -120,6 +130,11 @@ func Parse(name, text string) *Command {
 					c.Tools = parseList(v)
 				case "write":
 					c.Write = parseList(v)
+				case "args":
+					switch v = strings.ToLower(strings.Trim(v, `"'`)); v {
+					case "pi", "claude0", "claude1":
+						c.Args = v
+					}
 				}
 			}
 		}
@@ -143,20 +158,244 @@ func parseList(v string) []string {
 	return out
 }
 
-// Expand fills in the arguments the user typed after the command.
+// Expand fills in the arguments the user typed after the command:
+// $ARGUMENTS (or what it means when nothing was given), ${ARGUMENTS:-default}
+// and $TARGET in every command; the positional forms only in a command
+// whose front matter says args: (§3.6.1). A plugin's command gets its
+// folder for ${KYRO_PLUGIN_DIR}.
 func (c *Command) Expand(args string) string {
-	args = strings.TrimSpace(args)
+	raw := strings.TrimSpace(args)
 	body := c.Body
-	target := args
+	if dir := c.pluginDir(); dir != "" {
+		body = strings.ReplaceAll(body, "${KYRO_PLUGIN_DIR}", filepath.ToSlash(dir))
+	}
+	target := raw
 	if target == "" {
 		target = "the current changes"
 	}
-	if args == "" {
-		args = "(nothing given; use the conversation so far)"
+	all := raw
+	if all == "" {
+		all = "(nothing given; use the conversation so far)"
 	}
-	body = strings.ReplaceAll(body, "$ARGUMENTS", args)
+	body = expandDefaults(body, "ARGUMENTS", raw)
+	if c.Args != "" {
+		return expandPositional(body, raw, all, c.Args, target)
+	}
+	body = strings.ReplaceAll(body, "$ARGUMENTS", all)
 	body = strings.ReplaceAll(body, "$TARGET", target)
 	return body
+}
+
+// pluginDir is the folder of the plugin a command came with ("" for none).
+func (c *Command) pluginDir() string {
+	if c.Dir == "" || !strings.HasPrefix(c.Source, "plugin ") || filepath.Base(c.Dir) != "commands" {
+		return ""
+	}
+	return filepath.Dir(c.Dir)
+}
+
+// expandDefaults fills ${NAME:-default}: the value, or the default when
+// there is none.
+// The scan goes on after what it put in, so a value that holds the form
+// itself is left as it is.
+func expandDefaults(body, name, value string) string {
+	open := "${" + name + ":-"
+	var b strings.Builder
+	for {
+		i := strings.Index(body, open)
+		if i < 0 {
+			break
+		}
+		j := strings.IndexByte(body[i+len(open):], '}')
+		if j < 0 {
+			break
+		}
+		def := body[i+len(open) : i+len(open)+j]
+		v := value
+		if v == "" {
+			v = def
+		}
+		b.WriteString(body[:i])
+		b.WriteString(v)
+		body = body[i+len(open)+j+1:]
+	}
+	b.WriteString(body)
+	return b.String()
+}
+
+// expandPositional fills the arguments of a command with args: set. A $
+// right after a letter, a digit, another $ or a \ is never a placeholder
+// ($B$2 stays), and \$ gives $.
+func expandPositional(body, raw, all, mode, target string) string {
+	words := splitWords(raw)
+	zero := mode == "claude0"
+	pi := mode == "pi"
+	word := func(n int) (string, bool) { // n counted as the mode counts
+		if !zero {
+			n--
+		}
+		if n >= 0 && n < len(words) {
+			return words[n], true
+		}
+		return "", false
+	}
+	var b strings.Builder
+	used := false
+	for i := 0; i < len(body); i++ {
+		ch := body[i]
+		if ch == '\\' && i+1 < len(body) && body[i+1] == '$' {
+			b.WriteByte('$')
+			i++
+			continue
+		}
+		if ch != '$' || i > 0 && stopsArg(body[i-1]) {
+			b.WriteByte(ch)
+			continue
+		}
+		rest := body[i:]
+		switch {
+		case strings.HasPrefix(rest, "$ARGUMENTS["):
+			if j := strings.IndexByte(rest, ']'); j > 0 {
+				if n, err := strconv.Atoi(rest[len("$ARGUMENTS["):j]); err == nil {
+					used = true
+					if n >= 0 && n < len(words) {
+						b.WriteString(words[n])
+					} else if pi {
+						// a missing one is "" in pi's rule
+					} else {
+						b.WriteString(rest[:j+1])
+					}
+					i += j
+					continue
+				}
+			}
+		case strings.HasPrefix(rest, "$ARGUMENTS"):
+			used = true
+			b.WriteString(all)
+			i += len("$ARGUMENTS") - 1
+			continue
+		case strings.HasPrefix(rest, "$TARGET"):
+			b.WriteString(target)
+			i += len("$TARGET") - 1
+			continue
+		case pi && strings.HasPrefix(rest, "$@"):
+			used = true
+			b.WriteString(raw)
+			i++
+			continue
+		case pi && strings.HasPrefix(rest, "${"):
+			if j := strings.IndexByte(rest, '}'); j > 0 {
+				if v, ok := piBraced(rest[2:j], words, raw); ok {
+					used = true
+					b.WriteString(v)
+					i += j
+					continue
+				}
+			}
+		case len(rest) > 1 && rest[1] >= '0' && rest[1] <= '9' && (len(rest) == 2 || !isDigit(rest[2])):
+			n := int(rest[1] - '0')
+			if n == 0 && !zero {
+				break
+			}
+			used = true
+			if v, ok := word(n); ok {
+				b.WriteString(v)
+			} else if !pi {
+				b.WriteString(rest[:2])
+			}
+			i++
+			continue
+		}
+		b.WriteByte(ch)
+	}
+	out := b.String()
+	if !used && !pi && raw != "" {
+		out = strings.TrimRight(out, "\n") + "\n\nARGUMENTS: " + raw
+	}
+	return out
+}
+
+// piBraced fills pi's ${N:-default}, ${@:-default}, ${@:N} and ${@:N:L}.
+func piBraced(inner string, words []string, raw string) (string, bool) {
+	name, def, hasDef := strings.Cut(inner, ":-")
+	switch {
+	case name == "@" && hasDef:
+		if raw == "" {
+			return def, true
+		}
+		return raw, true
+	case strings.HasPrefix(inner, "@:"):
+		parts := strings.Split(inner[2:], ":")
+		start, err := strconv.Atoi(parts[0])
+		if err != nil || start < 1 {
+			return "", false
+		}
+		end := len(words)
+		if len(parts) > 1 {
+			l, err := strconv.Atoi(parts[1])
+			if err != nil || l < 0 {
+				return "", false
+			}
+			end = min(len(words), start-1+l)
+		}
+		if start-1 >= len(words) {
+			return "", true
+		}
+		return strings.Join(words[start-1:end], " "), true
+	}
+	n, err := strconv.Atoi(name)
+	if err != nil || n < 1 {
+		return "", false
+	}
+	if n-1 < len(words) {
+		return words[n-1], true
+	}
+	if hasDef {
+		return def, true
+	}
+	return "", true
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// stopsArg: after one of these a $ is part of other text ($B$2, a$1, \$).
+func stopsArg(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || isDigit(c) || c == '$' || c == '\\' || c == '_'
+}
+
+// splitWords splits the arguments as a shell does: quotes keep words
+// together.
+func splitWords(s string) []string {
+	var out []string
+	var cur strings.Builder
+	quote := byte(0)
+	in := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else {
+				cur.WriteByte(c)
+			}
+		case c == '"' || c == '\'':
+			quote, in = c, true
+		case c == ' ' || c == '\t' || c == '\n':
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteByte(c)
+			in = true
+		}
+	}
+	if in {
+		out = append(out, cur.String())
+	}
+	return out
 }
 
 // ToolNames returns the plain tool names a command allows, and the shell

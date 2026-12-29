@@ -647,6 +647,8 @@
   margin: 0;
   font: 600 17px/22px var(--k-font);
   color: var(--k-text);
+  /* a long local path in a title wraps inside the dialog at phone width */
+  overflow-wrap: anywhere;
 }
 .kds-dialog .dlg-body {
   margin: 0;

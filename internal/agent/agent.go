@@ -18,10 +18,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sirxsniper/kyro-harness/internal/cloud"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/lsp"
+	"github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
 	"github.com/sirxsniper/kyro-harness/internal/review"
@@ -50,7 +52,14 @@ func (a *Agent) HasModel() bool {
 
 // UpdateProject applies the project's files after the folder is trusted.
 func (a *Agent) UpdateProject(system string, rules permission.Rules, checks []string) {
+	fp := ""
+	if a.cfg.SkillsFingerprint != nil {
+		fp = a.cfg.SkillsFingerprint() // the skills in system, so not loaded again for it
+	}
 	a.mu.Lock()
+	if fp != "" {
+		a.skillsPrint = fp
+	}
 	a.setSystemLocked(system + a.hookSystem)
 	a.setChecksLocked(checks)
 	a.mu.Unlock()
@@ -269,6 +278,32 @@ type Config struct {
 	// Answer is what the last message of a one-task run must fit (kyro -p
 	// --schema), checked by the run itself at its end; nil: anything.
 	Answer *AnswerSchema
+	// Memory is the memory between conversations (nil: none, as in a bench
+	// run), MemProject this project's name in it (the slug of its folder,
+	// config.ProjectSlug of config.ProjectFolder), and MemoryMode whether
+	// memory is on and whether it saves by itself (nil: both on).
+	Memory     *memory.Store
+	MemProject string
+	MemoryMode func() (on, auto bool)
+	// SkillsFingerprint is what decides the skills a new conversation lists
+	// (ext.SkillsFingerprint over the settings and the skill folders), looked
+	// at as each turn starts and at a new conversation, so a change another
+	// process made (kyro skill off in another terminal, an import from Kyro
+	// Desktop, settings.json edited) is seen too. When it changed,
+	// ReloadSkills loads the skills again (nil: never looked at).
+	SkillsFingerprint func() string
+	// ReloadSkills loads the skills, plugins, commands, guides and custom
+	// agents again for a, starting and stopping no MCP server and changing no
+	// hook, and gives the system prompt they make: it takes over at the next
+	// fresh start, and the model is told what changed at its next step.
+	ReloadSkills func(a *Agent) string
+	// Cloud is Kyro Cloud's live state, which its tools read when they are
+	// called (nil: no Kyro Cloud, as in a bench run), and CloudCaps the caps
+	// its tools are built with (the state cache's): the three tools are
+	// listed, last of the built-in ones, when the state is on as the agent
+	// starts, and follow SetCloud at each fresh start (cloud.go).
+	Cloud     *cloud.Live
+	CloudCaps cloud.Caps
 }
 
 // Agent runs one conversation.
@@ -415,6 +450,9 @@ type Agent struct {
 	toolsSent  []provider.ToolDef
 	toolsFixed bool
 	toolsTold  string
+	// cloudAt is the built-in tool Kyro Cloud's tools follow in the list,
+	// so they come back where they were (cloud.go).
+	cloudAt string
 	// poolAsk: a helper asked to compact at its next step, to make room in
 	// a shared pool for another (parallel.go).
 	poolAsk atomic.Bool
@@ -425,6 +463,30 @@ type Agent struct {
 	// helpersTold is what the model was last told of the subagents the Kyro
 	// console allows (subagentsNote): 0 nothing, 1 none can start, 2 some can.
 	helpersTold int
+
+	// now is the agent's clock (nil: the system's); see clock.
+	now func() time.Time
+	// hookStartNote is what imported plugins' session_start hooks printed:
+	// it goes on the conversation's first user message, never into the
+	// system prompt, and is taken once (guarded by mu). hookStartKept is
+	// what was taken last, given again to each conversation that starts
+	// again (startAgainLocked), and hookStartAgain why one started again
+	// since the hooks last ran: "clear" (a new conversation), "resume" (one
+	// reopened) or "compact" (a compaction's summary); "" for none. The
+	// session_start hooks run once a process (prepareExtensions); to run
+	// imported ones again, as Claude Code runs SessionStart at each of
+	// those, prepareExtensions takes it (takeHookStartAgain) and sets
+	// hookStartNote to what they print now, in place of the kept words.
+	hookStartNote  string
+	hookStartKept  string
+	hookStartAgain string
+	// skillsPrint is the skills' fingerprint last looked at, and
+	// skillsKnown every skill's name (in lower case) when the system prompt
+	// was last set, to tell a new skill from one turned on (guarded by mu).
+	skillsPrint string
+	skillsKnown map[string]bool
+	// mem is what memory keeps for this conversation (agent/memory.go).
+	mem memState
 }
 
 // SetSubagents changes the most subagents that may run at once: 0 turns
@@ -459,6 +521,7 @@ func New(cfg Config, ui UI) *Agent {
 		cfg:     cfg,
 		ui:      ui,
 		reg:     tools.NewRegistry(builtinTools(cfg)...),
+		cloudAt: lastBuiltin(cfg),
 		state:   tools.NewState(),
 		checker: &permission.Checker{Root: cfg.Root, Home: home, Mode: cfg.Mode, Scratch: tools.ScratchPath(cfg.TmpDir), KyroHome: cfg.KyroHome, Sandbox: cfg.Sandbox.Enforced(),
 			Rules: permission.Rules{Allow: cfg.Rules.Allow, Ask: cfg.Rules.Ask, Deny: cfg.Rules.Deny, AllowDisasters: cfg.AllowDisasters}, Procs: stopTable,
@@ -481,6 +544,18 @@ func New(cfg Config, ui UI) *Agent {
 		Sandbox:    cfg.Sandbox,
 		AskOutside: func() bool { return !cfg.Headless && a.Mode() != permission.Full },
 		Reserved:   cfg.ReservedPorts, Port: tools.FreePort(cfg.ReservedPorts),
+		Memory: cfg.Memory, MemProject: cfg.MemProject, MemoryMode: cfg.MemoryMode,
+		Bypass: func() bool { return a.Mode() == permission.Full },
+	}
+	a.env.UserSaid = a.userSaid
+	if cfg.SkillsFingerprint != nil {
+		a.skillsPrint = cfg.SkillsFingerprint() // as they were when the prompt was made
+	}
+	a.skillsKnown = a.skillNames()
+	if cfg.ReloadSkills != nil && cfg.Ext != nil {
+		// A skill turned on or off, or installed, in this process: its
+		// conversation's next fresh start lists it.
+		cfg.Ext.Skills.SetOnChange(a.SkillsChanged)
 	}
 	if cfg.Host != nil {
 		a.SetHost(cfg.Host)
@@ -632,7 +707,7 @@ func builtinTools(cfg Config) []tools.Tool {
 		}
 		out = append(out, t)
 	}
-	return out
+	return append(out, cloudTools(cfg)...)
 }
 
 // SessionChanges are the files this conversation changed so far, by any
@@ -919,7 +994,8 @@ func (a *Agent) LoadMessages(m []provider.Message) {
 	a.redo = nil // undos of the conversation left are not this one's
 	a.files = files
 	a.nestedSeen = nil
-	a.freshSystemLocked()
+	a.freshSystemLocked() // today's date is told at its next step, unless its kept prompt says it
+	a.startAgainLocked("resume")
 	a.sysLogged, a.mcpLogged, a.mcpKept = "", "", nil
 	if ok && a.sub == "" && signedIn(m) {
 		a.keepSystemLocked(sent)
@@ -1229,6 +1305,181 @@ func (a *Agent) Resume() Resumed {
 	return a.ResumeCopyOf(a.cfg.CopyOf)
 }
 
+// takeHookStartNote returns what imported plugins' session_start hooks
+// printed, once: it goes on the conversation's first message, and is kept
+// for the next conversation that starts (startAgainLocked).
+func (a *Agent) takeHookStartNote() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := strings.TrimSpace(a.hookStartNote)
+	a.hookStartNote = ""
+	if n != "" {
+		a.hookStartKept = n
+	}
+	return n
+}
+
+// startAgainLocked has what imported plugins' session_start hooks printed
+// reach a conversation that starts again (why: "clear", "resume" or
+// "compact"): a new one, one reopened, a compaction's summary in place of
+// the message that held it. Their words last taken go on its next user
+// message, unless the hooks are run again first (takeHookStartAgain). A
+// subagent's conversation gets none. Call with a.mu held.
+func (a *Agent) startAgainLocked(why string) {
+	if a.sub != "" {
+		return
+	}
+	if a.sessionStarted { // before the hooks' first run, that run is the start
+		a.hookStartAgain = why
+	}
+	if a.hookStartNote == "" {
+		a.hookStartNote = a.hookStartKept
+	}
+}
+
+// takeHookStartAgain returns why the conversation started again since the
+// session_start hooks last ran ("clear", "resume", "compact"; "" for
+// none), once: the imported hooks may run again with it as Claude Code's
+// source, and what they print then replaces the kept words in
+// hookStartNote.
+func (a *Agent) takeHookStartAgain() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	why := a.hookStartAgain
+	a.hookStartAgain = ""
+	return why
+}
+
+// userSaid reports whether the user's own words in this conversation (what
+// they sent, a pasted install command included) hold source: in any case,
+// a trailing / or .git aside, owner/repo for its GitHub address and the
+// other way round, each where a name starts (never inside another address
+// or path). A link the model found itself (a web search, a page, a file)
+// is not one, so installing it asks the user first; nor is a source of one
+// bare word (pdf, docs), which the user may have written for anything else.
+func (a *Agent) userSaid(source string) bool {
+	forms := saidForms(source)
+	if len(forms) == 0 {
+		return false
+	}
+	var texts []string
+	a.mu.Lock()
+	for _, t := range a.turns {
+		texts = append(texts, t.Text)
+	}
+	a.mu.Unlock()
+	texts = append(texts, a.userWords()...)
+	for _, t := range texts {
+		t = saidText(t)
+		for _, f := range forms {
+			for i := 0; ; {
+				j := strings.Index(t[i:], f.text)
+				if j < 0 {
+					break
+				}
+				j += i
+				if saidStart(t, j, f.short) && saidEnd(t[j+len(f.text):]) {
+					return true
+				}
+				i = j + 1
+			}
+		}
+	}
+	return false
+}
+
+// saidText is the user's words as userSaid compares them: lower case, /
+// for \, with no scheme or www. in front of an address.
+func saidText(s string) string {
+	s = strings.ToLower(s)
+	return strings.NewReplacer(`\`, "/", "https://", "", "http://", "", "www.", "").Replace(s)
+}
+
+// saidForm is one way the user may have written a source; short is
+// owner/repo (or a folder named so), which must not follow : @ or ~ either.
+type saidForm struct {
+	text  string
+	short bool
+}
+
+// reOwnerRepo is owner/repo, as GitHub's short form and pi's write it.
+var reOwnerRepo = regexp.MustCompile(`^[a-z0-9_-][a-z0-9_.-]*/[a-z0-9_.-]+$`)
+
+// saidForms are the ways the user may have written source: as it is,
+// owner/repo and the GitHub addresses that hold it (github.com/o/r,
+// github:o/r, git@github.com:o/r), and a folder with or without ./ in
+// front. None for a bare word (no / : @ or .).
+func saidForms(source string) []saidForm {
+	s := saidText(strings.TrimSpace(source))
+	s = strings.TrimRight(s, "/")
+	s = strings.TrimSuffix(s, ".git")
+	s = strings.TrimRight(s, "/")
+	if !strings.ContainsAny(s, "/:@.") {
+		return nil
+	}
+	var forms []saidForm
+	seen := map[string]bool{}
+	add := func(text string, short bool) {
+		if text != "" && !seen[text] {
+			seen[text] = true
+			forms = append(forms, saidForm{text, short})
+		}
+	}
+	add(s, reOwnerRepo.MatchString(s))
+	repo, ok := strings.CutPrefix(s, "github.com/")
+	if !ok && reOwnerRepo.MatchString(s) {
+		repo, ok = s, true
+	}
+	if ok && repo != "" {
+		add(repo, true)
+		add("github.com/"+repo, false)
+		add("github:"+repo, false)
+		add("github.com:"+repo, false)
+	}
+	if rest, dot := strings.CutPrefix(s, "./"); dot {
+		add(rest, true)
+	} else if reOwnerRepo.MatchString(s) {
+		add("./"+s, false)
+	}
+	return forms
+}
+
+// saidStart reports whether a match at j in t starts a name there: at the
+// start, or after a character no name goes on (a space, a quote), never
+// after / (it is then part of another address or path), and owner/repo
+// (short) not after : @ or ~ either (another host's git address, an npm
+// scope, a home folder).
+func saidStart(t string, j int, short bool) bool {
+	if j == 0 {
+		return true
+	}
+	c := t[j-1]
+	if saidWordByte(c) || c == '/' {
+		return false
+	}
+	return !short || !strings.ContainsRune(":@~", rune(c))
+}
+
+// saidEnd reports whether rest, what follows a match, ends the name there:
+// nothing, a character no name goes on (a space, /, #, @), .git, or a full
+// stop that ends the sentence.
+func saidEnd(rest string) bool {
+	end := func(s string) bool { return s == "" || !saidWordByte(s[0]) }
+	switch {
+	case end(rest):
+		return true
+	case strings.HasPrefix(rest, ".git") && (end(rest[4:]) || rest[4] == '.'):
+		return true
+	}
+	return rest[0] == '.' && end(rest[1:])
+}
+
+// saidWordByte: a letter, digit or one of _ - . that goes on a name, so a
+// match must not be inside a longer one.
+func saidWordByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.'
+}
+
 // takeResumeNote returns the note for a reopened workflow, once.
 func (a *Agent) takeResumeNote() string {
 	a.mu.Lock()
@@ -1238,8 +1489,10 @@ func (a *Agent) takeResumeNote() string {
 	return n
 }
 
-// Reset starts a clean conversation.
+// Reset starts a clean conversation. Skills another process changed since
+// the last look join its system prompt.
 func (a *Agent) Reset() []tools.BackgroundItem {
+	a.refreshSkills()
 	a.mu.Lock()
 	a.msgs = nil
 	a.lastPrompt = 0
@@ -1247,7 +1500,8 @@ func (a *Agent) Reset() []tools.BackgroundItem {
 	a.redo = nil // undos of the conversation left are not this one's
 	a.files = review.History{}
 	a.sentLen = 0
-	a.freshSystemLocked()
+	a.freshSystemLocked() // the new conversation is told today's date at its first step
+	a.startAgainLocked("clear")
 	a.mcpKept = nil
 	a.nestedSeen = nil
 	ls := a.lastStats
@@ -1453,9 +1707,11 @@ func (a *Agent) runCommand(ctx context.Context, c *commands.Command, args string
 	}
 	defer func() {
 		a.turnTools, a.turnShell, a.turnWrite, a.turnCmd, a.env.Command, a.env.LiftLimits = nil, nil, nil, "", "", nil
+		a.env.ReadOnly = false
 		a.lifted.Store(false)
 	}()
 	readOnly := a.turnTools != nil && !a.turnTools["write_file"] && !a.turnTools["edit"]
+	a.env.ReadOnly = readOnly // a turn that changes no files installs nothing either
 	prompt := fmt.Sprintf("[/%s] %s", c.Name, text)
 	if note := limitsNote(c.Name, a.turnTools, a.turnShell, a.turnWrite, a.toolNames()); note != "" {
 		prompt += "\n\n" + note
@@ -1489,6 +1745,7 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 	a.inTurn.Store(true)
 	defer a.turnDone()
 	defer a.inTurn.Store(false)
+	defer a.memoryTurnDone() // what the turn did on machines is recorded at its end
 	a.unfinished = ""
 	input := in.Prompt
 	if input == "" {
@@ -1577,6 +1834,20 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		}
 		if note := a.takeHostNote(); note != "" {
 			appendNote(&msg, noteBlock([]string{note}))
+		}
+		// What imported plugins' session_start hooks printed rides on the
+		// conversation's first message, so the system prompt stays as it
+		// was; and what memory knows of what the message names.
+		if note := a.takeHookStartNote(); note != "" {
+			appendNote(&msg, noteBlock([]string{note}))
+		}
+		if note := a.memoryTurnNote(in.Text); note != "" {
+			appendNote(&msg, noteBlock([]string{note}))
+		}
+		if line := a.takeMemoryShown(); line != "" {
+			// What rode on the message is shown, so the user sees when
+			// memory was used, and for what.
+			a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: line})
 		}
 		_, a.turnHost = a.state.HostChanges(1 << 30)
 	}
@@ -2082,6 +2353,16 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					draft = words
 					a.cfg.Log.Event("checked_asked", map[string]any{"none": none})
 					a.add(provider.Message{Role: "user", Content: a.checkedNote(turnStart, none)})
+					continue
+				}
+			}
+			if a.sub == "" && ctx.Err() == nil {
+				// Once the proof is settled: what a later conversation will
+				// need (a machine worked on that memory has no note of, a
+				// "remember" the user asked for), at most one step more.
+				if note := a.memoryEndNote(); note != "" {
+					reportStep = carried(reportStep, step)
+					a.addNote(note)
 					continue
 				}
 			}
@@ -3103,10 +3384,17 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 			"category": string(v.Category), "detail": v.Detail, "sub": a.sub, "wait_ms": time.Since(asked).Milliseconds()})
 		if !ans.Allow {
 			msg := "The user declined this action."
-			if ans.Reason != "" {
-				msg += " They said: " + ans.Reason
+			if r := strings.TrimSpace(ans.Reason); r != "" {
+				msg += " They said: " + r
+				if !strings.ContainsAny(r[len(r)-1:], ".!?") {
+					msg += "." // what follows is a sentence of its own
+				}
 			}
-			reply(msg + " " + tools.NoWayAround)
+			after := tools.NoWayAround
+			if v.Declined != "" {
+				after = v.Declined // the check's own words: what to do instead (a skill folder: Kyro's install)
+			}
+			reply(msg + " " + after)
 			ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "declined", IsError: true, Sub: a.sub})
 			return nil
 		}
@@ -3204,6 +3492,11 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		nested = a.nestedNotes(name, args)
 		res.Content += nested
 	}
+	// A command that reached a machine memory knows: what it knows, once.
+	if note := a.memoryAfterTool(name, args, res); note != "" {
+		nested += note
+		res.Content += note
+	}
 	a.guideAfterTool(name, args, res, started)
 	content := own
 	// One result may fill at most a quarter of the window.
@@ -3236,7 +3529,7 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		disp = firstLine(said, n)
 	}
 	end := Event{Kind: EvToolEnd, Tool: name, CallID: p.tc.ID, Took: p.took, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images,
-		Flags: p.flags, Unasked: p.unasked}
+		Flags: p.flags, Unasked: p.unasked, Media: res.Media}
 	if a.sub != "" && res.Change != nil && !res.IsError {
 		end.ChangedFile, end.Added, end.Removed = changedFile(a.cfg.Root, res.Change)
 	}
@@ -3267,6 +3560,11 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		}
 	}
 	a.cfg.Log.Event("tool", ev)
+	if len(res.Media) > 0 {
+		// What the call made, without its data: a reopened conversation
+		// shows the files again by their hashes.
+		a.cfg.Log.Event("media", map[string]any{"id": p.tc.ID, "tool": name, "items": mediaLog(res.Media)})
+	}
 	return res.Images
 }
 
@@ -3604,16 +3902,6 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 		pending = systemChanges(a.cfg.System, a.pendingSys)
 	}
 	a.mu.Unlock()
-	// A resumed conversation keeps the prompt it was sent with, dated the
-	// day it began: the subagent is told today's date, as the main agent is.
-	if d := reDate.FindString(cfg.System); d != "" {
-		if today := time.Now().Format(dateLayout); d != "date "+today {
-			if pending != "" {
-				pending += "\n\n"
-			}
-			pending += "[Kyro] Today's date is " + today + "."
-		}
-	}
 	if h := a.env.Remote.Get(); h != nil {
 		if pending != "" {
 			pending += "\n\n"
@@ -3638,12 +3926,13 @@ func (a *Agent) childOn(role string, m Model, ui UI) *Agent {
 	child := &Agent{
 		cfg: cfg, ui: ui, reg: a.reg, state: state, subTools: custom.Tools, role: prompt, rolePending: pending,
 		checker: a.checker, perm: a.perm, sub: role, bg: a.bg, session: a.session, unasked: a.unasked, week: a.box(), dec: a.dec,
-		sharesState: state == a.state,
+		sharesState: state == a.state, now: a.now,
 	}
 	child.env = &tools.Env{Root: cfg.Root, State: child.state, Web: cfg.Web, Browser: a.env.Browser, TmpDir: cfg.TmpDir, Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Warm: a.env.Warm, Code: a.env.Code, Symbols: a.env.Symbols, MayRead: a.fileReads, Diagnose: a.env.Diagnose, BG: a.bg, Sub: role, Format: a.env.Format, Formatters: a.env.Formatters, Secrets: a.env.Secrets, Remote: a.env.Remote,
 		Sandbox: a.env.Sandbox, AskOutside: a.env.AskOutside, Reserved: a.env.Reserved, Port: tools.FreePort(a.env.Reserved),
-		Owner: fmt.Sprintf("%s#%d", role, childSeq.Add(1))}
+		Owner:  fmt.Sprintf("%s#%d", role, childSeq.Add(1)),
+		Memory: a.env.Memory, MemProject: a.env.MemProject, MemoryMode: a.env.MemoryMode, Bypass: a.env.Bypass} // memory: search only (the tool says so to a subagent)
 	child.env.Nested = child.scriptCall
 	// A check of the workflow a reviewer finds failing goes on the main
 	// agent's workflow, which its own record does not hold.
@@ -3712,13 +4001,16 @@ func (a *Agent) report(ctx context.Context, task string) (string, error) {
 		}
 	}()
 	in := Input{Text: task}
+	// The system prompt holds no date: the task says today's.
+	today := "\n\n[Kyro] Today is " + a.clock().Format(dateLayout) + "."
+	in.Prompt = task + today
 	if a.role != "" {
 		var b strings.Builder
 		b.WriteString("# Your role\n" + a.role + "\n\nYour tools: " + strings.Join(a.ownTools(), ", ") + ". The others listed are not yours.\n")
 		if a.rolePending != "" {
 			b.WriteString("\n" + a.rolePending + "\n")
 		}
-		b.WriteString("\n# Your task\n" + task)
+		b.WriteString("\n# Your task\n" + task + today)
 		in.Prompt = b.String()
 	}
 	// A subagent that changes the main agent's files proves its work before

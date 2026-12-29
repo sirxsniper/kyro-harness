@@ -19,11 +19,32 @@ import (
 // are /c/users/x) and in lower case, since Windows ignores case. Calls to
 // the system get the path back in its own form.
 
-// winCanon writes a Windows path the one way Kyro compares them.
+// winCanon writes a Windows path the one way Kyro compares them. The
+// forms Windows reads as the same path are written as it: the long-path
+// prefix (\\?\D:\x is D:\x, \\?\UNC\s\x is \\s\x), and the dots and
+// spaces at a name's end, which Windows drops (.pi\skills.\x is
+// .pi\skills\x, KYRO.md. is KYRO.md).
 func winCanon(p string) string {
 	p = strings.ReplaceAll(p, `\`, "/")
+	if rest, ok := strings.CutPrefix(p, "//?/"); ok {
+		switch {
+		case len(rest) >= 2 && rest[1] == ':' && isDriveLetter(rest[0]):
+			p = rest
+		case len(rest) >= 4 && strings.EqualFold(rest[:4], "unc/"):
+			p = "//" + rest[4:]
+		}
+	}
 	if len(p) >= 2 && p[1] == ':' && isDriveLetter(p[0]) && (len(p) == 2 || p[2] == '/') {
 		p = "/" + string(p[0]) + p[2:]
+	}
+	if strings.Contains(p, "./") || strings.Contains(p, " /") || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
+		parts := strings.Split(p, "/")
+		for i, part := range parts {
+			if t := strings.TrimRight(part, ". "); t != part && strings.Trim(part, ".") != "" && t != "" {
+				parts[i] = t
+			}
+		}
+		p = strings.Join(parts, "/")
 	}
 	return strings.ToLower(p)
 }
@@ -314,6 +335,9 @@ func (cl *classifier) winTarget(raw string, sc *scope) (p string, ok, reg bool) 
 	c := winCanon(raw)
 	if c == "" {
 		return "", false, false
+	}
+	if len(c) >= 2 && c[1] == ':' && sc.known {
+		c = cl.pe.driveRelative(c, cl.pe.canon(sc.cwd)) // D:x, from D:'s current folder
 	}
 	if !strings.HasPrefix(c, "/") {
 		if !sc.known {
@@ -850,7 +874,7 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 		for _, s := range pos {
 			source(s)
 			if base == "move" {
-				write(s)
+				cl.leaving(func() { write(s) })
 			}
 		}
 	case "robocopy":
@@ -880,7 +904,7 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 				r.meet(CatDelete)
 			}
 			if moves {
-				write(pos[0])
+				cl.leaving(func() { write(pos[0]) })
 				r.meet(CatDelete)
 			}
 		}
@@ -898,6 +922,7 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 				r.meet(CatUnclear)
 			} else {
 				r.meet(cl.linkTarget(arg{val: c, known: true}, sc))
+				cl.noteLink(pos[0], c, sc)
 			}
 		} else {
 			r.meet(CatUnclear)
@@ -919,15 +944,26 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 			for _, x := range d {
 				write(x)
 			}
+			r.meet(cl.winSkillInto(srcs, d, sc))
 			for _, s := range srcs {
 				source(s)
 				if base == "move-item" || base == "mi" {
-					write(s)
+					cl.leaving(func() { write(s) }) // out of a skill folder: gone from there (see mv)
 				}
 			}
 		case "expand-archive":
 			if len(named["destinationpath"]) == 0 {
-				write(".")
+				// Its second word, or the first after -Path, is where it
+				// unpacks (Expand-Archive a.zip .pi\skills); else here.
+				at := 1
+				if len(named["path"])+len(named["literalpath"])+len(named["lp"]) > 0 {
+					at = 0
+				}
+				if len(pos) > at {
+					write(pos[at])
+				} else {
+					write(".")
+				}
 			}
 			for _, x := range named["destinationpath"] {
 				write(x)
@@ -943,8 +979,31 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 				source(s)
 			}
 		default: // set-content, add-content, out-file, new-item, rename-item, set-item, tee-object, export-*
+			named0 := len(dests) > 0
 			if len(dests) == 0 && len(pos) > 0 {
 				dests = pos[:1]
+			}
+			if base == "rename-item" || base == "rni" || base == "ren" {
+				// The item takes the new name in its folder (Rename-Item
+				// kyro.txt KYRO.md writes KYRO.md); what it had is gone, as
+				// with a move.
+				nn := named["newname"]
+				switch {
+				case len(nn) > 0:
+				case named0 && len(pos) > 0:
+					nn = pos[:1]
+				case !named0 && len(pos) > 1:
+					nn = pos[1:2]
+				}
+				for _, x := range dests {
+					for _, n := range nn {
+						if c, ok, reg := cl.winTarget(x, sc); ok && !reg {
+							write(path.Dir(strings.TrimRight(c, "/")) + "/" + n)
+						}
+					}
+					cl.leaving(func() { write(x) })
+				}
+				break
 			}
 			for _, x := range dests {
 				write(x)
@@ -961,6 +1020,9 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 							r.meet(CatUnclear)
 						} else {
 							r.meet(cl.linkTarget(arg{val: c, known: true}, sc))
+							for _, x := range dests {
+								cl.noteLink(x, c, sc)
+							}
 						}
 					}
 				}
@@ -968,6 +1030,47 @@ func (cl *classifier) winWrite(base string, raws []string, sc *scope) result {
 		}
 	}
 	return r
+}
+
+// noteLink notes a link mklink or New-Item makes at raw (PowerShell's or
+// cmd's path) to target (as compared here): later writes in the line
+// through it land there (see throughLinks), as after ln -s.
+func (cl *classifier) noteLink(raw, target string, sc *scope) {
+	c, ok, reg := cl.winTarget(raw, sc)
+	if !ok || reg {
+		return
+	}
+	if cl.links == nil {
+		cl.links = map[string]string{}
+	}
+	cl.links[c] = target
+}
+
+// winSkillInto is skillInto for Copy-Item and Move-Item, whose sources
+// and destinations are PowerShell's paths: Copy-Item -Recurse x\skills
+// .claude\ writes .claude\skills.
+func (cl *classifier) winSkillInto(srcs, dests []string, sc *scope) Category {
+	var names, into []string
+	for _, s := range srcs {
+		if c, ok, reg := cl.winTarget(s, sc); ok && !reg && !hasGlob(c) {
+			names = append(names, path.Base(strings.TrimRight(c, "/")))
+		}
+	}
+	for _, d := range dests {
+		c, ok, reg := cl.winTarget(d, sc)
+		if !ok || reg {
+			continue
+		}
+		isDir := len(srcs) > 1 || strings.HasSuffix(d, `\`) || strings.HasSuffix(d, "/")
+		if !isDir && !cl.pe.remote {
+			fi, err := statPath(c)
+			isDir = err == nil && fi.IsDir()
+		}
+		if isDir || !cl.inSkillDir(c) {
+			into = append(into, c)
+		}
+	}
+	return cl.skillIntoAbs(names, into)
 }
 
 // cmdShell judges cmd: the line after /c (or /k), also one joined to it

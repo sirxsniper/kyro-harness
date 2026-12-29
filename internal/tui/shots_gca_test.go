@@ -289,7 +289,7 @@ const shotPlan = "# Plan: tags for notes\n\n## Goal\n`notes tag N WORD` adds tag
 func TestShotsPlanAndHistory(t *testing.T) {
 	dir := shotDir(t)
 	m := shotModel(t, 160, 80)
-	m.emit(func(w int) string { return renderShown("Plan", shotPlan, w) })
+	m.emit(func(w int) string { return renderShown("Plan", shotPlan, w, false) })
 	m.emit(static(""))
 	m.emit(historyBlock(shotHistory(shotPlan), true))
 	shotWrite(t, dir, "plan_160x80", m)

@@ -48,6 +48,11 @@ export interface ImportOffer {
   mcpServers: number;
   plugins: number;
   memory: number;
+  /** Kyro Desktop uses Kyro Code's memory itself (sharing on, Kyro Code's home here): memory is never copied. */
+  memory_shared?: boolean;
+  /** Kyro Code's imports Kyro Desktop shares with it (loaded from Kyro Code's folder): never copied; plugins counts the
+   * others. */
+  plugins_shared?: number;
   exaKey: boolean;
   settings: boolean;
 }
@@ -98,4 +103,15 @@ export interface ConversationTurn {
   tools: number;
   /** The turns before it were compacted into a summary. */
   summary?: boolean;
+  /** The files its calls made (Kyro Cloud's pictures and songs), listed with Open and Show in folder; those of calls no longer in the messages are the first turn's. */
+  media?: TurnMedia[];
+}
+
+/** A file a turn's call made: a picture or a song, by its path. */
+export interface TurnMedia {
+  kind: "picture" | "song";
+  path: string;
+  name: string;
+  title?: string;
+  seconds?: number;
 }

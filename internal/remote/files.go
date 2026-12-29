@@ -361,6 +361,9 @@ type uploads struct {
 	ua  string
 	mu  sync.Mutex
 	has map[string]bool // the files this remote holds
+	// local are the local-only files items referred to (Blob.Local): never
+	// uploaded, never sent again for.
+	local map[string]bool
 }
 
 func newUploads(tr http.RoundTripper, ua string) *uploads {
@@ -385,21 +388,38 @@ func (u *uploads) held(sha string) {
 	u.mu.Unlock()
 }
 
-// lost marks files the console says it does not hold.
-func (u *uploads) lost(shas []string) {
+// lost marks files the console says it does not hold, and returns those
+// to send again: a local-only file (Blob.Local, a song) never went and
+// never goes, so the items that refer to it are not sent again for it
+// (the console would answer blob_missing for ever).
+func (u *uploads) lost(shas []string) []string {
 	u.mu.Lock()
+	defer u.mu.Unlock()
+	var again []string
 	for _, s := range shas {
 		delete(u.has, s)
+		if !u.local[strings.ToLower(s)] {
+			again = append(again, s)
+		}
 	}
-	u.mu.Unlock()
+	return again
 }
 
-// missing is the files of want the console does not hold yet.
+// missing is the files of want the console does not hold yet. A
+// local-only file (Blob.Local: a song, an animation, a file of a reopened
+// conversation's history) is never uploaded.
 func (u *uploads) missing(want map[string]*Blob) []*Blob {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	var out []*Blob
 	for sha, b := range want {
+		if b.Local {
+			if u.local == nil {
+				u.local = map[string]bool{}
+			}
+			u.local[sha] = true
+			continue
+		}
 		if !u.has[sha] && len(b.Data) <= blobMax {
 			out = append(out, b)
 		}

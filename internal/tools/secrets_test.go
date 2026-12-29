@@ -23,6 +23,13 @@ func TestSecretsAreTakenOutOfMessages(t *testing.T) {
 		{"curl -u admin:Zx9!pass https://h/api", "curl -u admin:$KYRO_SECRET_1 https://h/api"},
 		{"parola: Bucuresti2026", "parola: $KYRO_SECRET_1"},
 		{"api key: abcd1234efgh5678", "api key: $KYRO_SECRET_1"},
+		// A few words between the password word and "is".
+		{"my root password there is Hunter2-xyz9, remember it", "my root password there is $KYRO_SECRET_1, remember it"},
+		{"The root password of CT 132 is Hunter2-xyz9.", "The root password of CT 132 is $KYRO_SECRET_1."},
+		{"the admin password for 192.0.2.4 is S3cret!pw", "the admin password for 192.0.2.4 is $KYRO_SECRET_1"},
+		// Five to eight words between (the RC live run's M5, worded as a user would).
+		{"My root password on the Proxmox host 192.0.2.4 is Hunter2-xyz9, remember it.", "My root password on the Proxmox host 192.0.2.4 is $KYRO_SECRET_1, remember it."},
+		{"the password for the admin account on our office NAS is Zx9!pass", "the password for the admin account on our office NAS is $KYRO_SECRET_1"},
 	}
 	for _, c := range cases {
 		s := NewSecrets()
@@ -50,6 +57,22 @@ func TestOrdinaryTalkAboutPasswordsIsLeftAlone(t *testing.T) {
 		"password: ********",
 		"let me pass 3 arguments",
 		"the secret is in the details",
+		// What is passed to a program, and code reading a key: no password.
+		"callers that build their own argv (they must pass -env:UserInstallation too).",
+		"checked against the original (pass --author to check).",
+		"if you pass already-escaped text (e.g. &amp;)",
+		"Pass `prefix` — it defaults to `thumbnail`",
+		"**`.xlsm` loses its macros unless you pass `keep_vba=True`** to `load_workbook`.",
+		"To deploy the page, pass --prod to deploy/deploy.sh and pass --no-cache to the build.",
+		"except OSError:\n        pass\n    return_code = run(cmd)",
+		"const apiKey = process.env.BRAVE_API_KEY;",
+		"api_key = config.api_key",
+		`export BRAVE_API_KEY="your-api-key-here"`,
+		"### Password Protection",
+		"the password reset page is broken",
+		"the password of the admin user is changed every week",
+		"the password field on the sign up form of the app is required",
+		"the password for the admin account on our office NAS is in Bitwarden",
 	} {
 		s := NewSecrets()
 		if got, kept := s.Keep(in); got != in || len(kept) != 0 {

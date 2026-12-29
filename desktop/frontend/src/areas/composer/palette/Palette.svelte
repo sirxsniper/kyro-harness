@@ -89,7 +89,9 @@
 
   // the Settings window's section for a /settings row
   function sectionOf(group: string, key: string): string {
-    if (key === "mcp" || key === "skills" || key === "hooks" || key === "plugins") return "extensions";
+    if (key === "mcp" || key === "hooks" || key === "plugins") return "extensions";
+    if (key === "skills" || key === "otherskills") return "skills";
+    if (key === "memory" || key === "memoryauto" || key === "memorynotes" || group === "Memory") return "memory";
     if (key === "motion" || key === "thinking") return "appearance";
     if (key === "alerts") return "alerts";
     return { Model: "models", Behaviour: "behaviour", Connections: "models", Safety: "safety", Screen: "appearance" }[group] ?? "models";

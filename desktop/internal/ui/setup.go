@@ -138,10 +138,158 @@ func (d *Desktop) OpenEngineFile(req api.EngineFileRequest) (string, error) {
 		return "", errors.New("the engine gave no file")
 	}
 	how := "editor"
-	if got.Dir && req.Which == "home" {
-		how = "default" // the folder in Explorer
+	if got.Dir {
+		how = "default" // a folder (the home, memory's) in Explorer
 	}
 	return got.Path, d.OpenPath(api.OpenPathRequest{Path: got.Path, How: how})
+}
+
+// setupFolder is a skill or memory request's folder: the project, or this
+// app's own home when there is none. The engine's program runs with no
+// working folder of its own (runTool sets none), so it is always named: a
+// folder of no project's, whose own skills and notes there are none of.
+func (d *Desktop) setupFolder(folder string) (string, error) {
+	f, err := projectFolder(folder)
+	if err != nil || f != "" {
+		return f, err
+	}
+	return filepath.Clean(d.Paths.Home), nil
+}
+
+// Skill adds, updates, removes, turns on or off skills from a link or
+// another app, as kyro skill does (cmd/kyro/desktop_setup.go deskSkill):
+// a question comes back as Ask with its ID, answered by the same request
+// with yes and the ids answered (asked, picksFor).
+func (d *Desktop) Skill(req api.SkillRequest) (api.SetupResult, error) {
+	var out api.SetupResult
+	if !slices.Contains(api.SkillActions, req.Action) {
+		return out, fmt.Errorf("unknown skill action %q", req.Action)
+	}
+	if !slices.Contains(api.SkillScopes, req.Scope) {
+		return out, fmt.Errorf("unknown scope %q: user, shared or project", req.Scope)
+	}
+	if (req.Project || req.Scope == "project") && strings.TrimSpace(req.Folder) == "" {
+		return out, errors.New("a project's skills need the project's folder")
+	}
+	f, err := d.setupFolder(req.Folder)
+	if err != nil {
+		return out, err
+	}
+	req.Folder = f
+	switch req.Action {
+	case "add":
+		if strings.TrimSpace(req.Source) == "" {
+			return out, errors.New("give a link, a folder or another app's skill to add")
+		}
+	case "link", "unlink":
+		if strings.TrimSpace(req.Source) == "" && strings.TrimSpace(req.Name) == "" {
+			return out, errors.New("name the folder or the app")
+		}
+	case "update":
+	default:
+		if strings.TrimSpace(req.Name) == "" {
+			return out, errors.New("name the skill or the import")
+		}
+	}
+	err = d.runTool(toolRequest("skill", req), &out)
+	if out.Lines == nil {
+		out.Lines = []api.SetupLine{}
+	}
+	return out, err
+}
+
+// SkillList is every skill for a folder, with where each is from and
+// whether it is on (kyro skill list's, as data); no session is needed.
+func (d *Desktop) SkillList(req api.SkillListRequest) (api.SkillList, error) {
+	out := api.SkillList{}
+	f, err := d.setupFolder(req.Folder)
+	if err != nil {
+		return out, err
+	}
+	err = d.runTool(map[string]any{"op": "skill", "action": "list", "folder": f}, &out)
+	if out.Skills == nil {
+		out.Skills = []api.SkillRow{}
+	}
+	if out.Bundles == nil {
+		out.Bundles = []api.SkillBundle{}
+	}
+	if out.Found == nil {
+		out.Found = []api.SkillHarness{}
+	}
+	if out.Folders == nil {
+		out.Folders = []api.SkillFolder{}
+	}
+	return out, err
+}
+
+// Memory lists, searches and changes memory notes and machines, and its
+// switches (kyro memory's, as data); no session is needed.
+func (d *Desktop) Memory(req api.MemoryRequest) (api.MemoryResult, error) {
+	out := api.MemoryResult{}
+	if req.Action == "" {
+		req.Action = "list"
+	}
+	if !slices.Contains(api.MemoryActions, req.Action) {
+		return out, fmt.Errorf("unknown memory action %q", req.Action)
+	}
+	// The scope each action takes: list, search and stamp "" (yours and
+	// this project's), user, project or all; add and move user or project.
+	// Without a project open the folder sent is the app's own home, which
+	// is no project: its notes are yours, so a note is never saved as
+	// that folder's (where no list shows it).
+	noProject := strings.TrimSpace(req.Folder) == ""
+	switch req.Action {
+	case "add", "move":
+		if req.Scope == "" && req.Action == "add" && noProject {
+			req.Scope = "user"
+		}
+		if req.Scope != "user" && req.Scope != "project" {
+			return out, fmt.Errorf("a note goes to user (yours) or project (this project's), not %q", req.Scope)
+		}
+		if req.Scope == "project" && noProject {
+			return out, errors.New("a project's note needs the project's folder")
+		}
+	case "list", "search", "stamp":
+		if !slices.Contains(api.MemoryScopes, req.Scope) {
+			return out, fmt.Errorf("unknown scope %q: user, project or all", req.Scope)
+		}
+		if req.Scope == "project" && noProject {
+			return out, errors.New("a project's notes need the project's folder")
+		}
+	default:
+		if req.Scope != "" {
+			return out, fmt.Errorf("%s takes no scope", req.Action)
+		}
+	}
+	switch req.Action {
+	case "change", "move", "undo", "delete", "host_forget":
+		if strings.TrimSpace(req.ID) == "" {
+			return out, errors.New("name the note or the machine")
+		}
+	case "set_settings":
+		if len(req.Value) == 0 {
+			return out, errors.New("give the switches to set")
+		}
+	}
+	if req.Kind != nil && *req.Kind != "" && !slices.Contains(api.MemoryKinds, *req.Kind) {
+		return out, fmt.Errorf("a note's kind is one of %s", strings.Join(api.MemoryKinds, ", "))
+	}
+	if req.Limit < 0 || req.HostLimit < 0 {
+		return out, errors.New("a list sends a page of at least one, or all (0)")
+	}
+	f, err := d.setupFolder(req.Folder)
+	if err != nil {
+		return out, err
+	}
+	req.Folder = f
+	err = d.runTool(toolRequest("memory", req), &out)
+	if out.Notes == nil {
+		out.Notes = []api.MemoryNote{}
+	}
+	if out.Hosts == nil {
+		out.Hosts = []api.MemoryHost{}
+	}
+	return out, err
 }
 
 // CaptureScreen lets the user choose part of the screen with the system's
