@@ -80,8 +80,11 @@ export function installKeys(): () => void {
     if (e.defaultPrevented || e.isComposing) return;
     const name = keyName(e);
     if (name === "Escape") {
-      // the picture viewer closes on its own Esc (its dialog's), and nothing else does
-      if (app.ui.output || app.ui.picture || app.dialogs.length || app.ui.palette || document.querySelector(":popover-open")) return;
+      // the picture viewer closes on its own Esc (its dialog's), and nothing
+      // else does; so does any open <dialog> (a box in Settings, the
+      // sessions view's rewind, a lightbox): one Esc closes that box only,
+      // never the view under it too
+      if (app.ui.output || app.ui.picture || app.dialogs.length || app.ui.palette || document.querySelector(":popover-open, dialog[open]")) return;
       if (app.ui.help) {
         app.ui.help = false;
         e.preventDefault();
