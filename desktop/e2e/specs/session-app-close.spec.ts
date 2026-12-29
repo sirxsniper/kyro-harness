@@ -199,6 +199,10 @@ test("Settings adds a server while the session on screen has ended, and a new se
     await crash(app, first);
     await row(app, "hello one").locator("button.session").click();
     await expect(page.locator(".ended")).toContainText("stopped unexpectedly");
+    // Its message box says it takes nothing, never "Ask Kyro to do something" and "Enter sends" (review ux q02).
+    await expect(app.composer()).toBeDisabled();
+    await expect(app.composer()).toHaveAttribute("placeholder", "This session has ended · Open it again to go on");
+    await expect(page.locator('[id^="kdc-hint-"]')).toHaveText("Nothing typed here is sent: the session has ended");
     // Settings reads Kyro's settings through the session that runs: Add a server is there.
     let models = await openSettings(app, "models");
     await expect(models.getByRole("button", { name: "Add a server" })).toBeVisible();

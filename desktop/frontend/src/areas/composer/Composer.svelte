@@ -1005,8 +1005,11 @@
 
   // ---- what the box says
 
+  // An ended session's box takes nothing: it says so, never "Ask Kyro…" (review ux q02).
   const placeholder = $derived(
-    draft.mode === "shell"
+    ended
+      ? "This session has ended · Open it again to go on"
+      : draft.mode === "shell"
       ? `Run a command in ${folderName}`
       : draft.mode === "goal"
         ? "What must be true when Kyro is done?"
@@ -1121,7 +1124,7 @@
         </div>
       {/if}
 
-      <div class={["frame", { slash: slashOpen, flowing, bypass: mode === "bypass" }]}>
+      <div class={["frame", { slash: slashOpen, flowing, bypass: mode === "bypass", ended }]}>
         {#if flowing}<span class="flow kd-flow" aria-hidden="true"></span>{/if}
         <div class="card" role="group" aria-label="Message">
           {#if draft.tray.length}
@@ -1260,7 +1263,9 @@
     </div>
 
     <div class="hints" id="kdc-hint-{uid}">
-      {#if slashOpen}
+      {#if ended}
+        <span>Nothing typed here is sent: the session has ended</span>
+      {:else if slashOpen}
         <span>Enter runs it · Tab completes · Esc closes the list</span>
       {:else if mentionOpen}
         <span>Tab or Enter attaches · Esc closes the list · @"path with spaces" works too</span>
@@ -1509,6 +1514,14 @@
     background: var(--surface-2);
     display: flex;
     flex-direction: column;
+  }
+  /* an ended session's box: drawn as one that takes nothing */
+  .frame.ended .card {
+    background: var(--surface-1);
+    opacity: 0.62;
+  }
+  .frame.ended textarea {
+    cursor: not-allowed;
   }
   .textrow {
     display: flex;
