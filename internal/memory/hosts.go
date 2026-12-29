@@ -253,7 +253,13 @@ func (s *Store) Host(key string) (Host, bool) {
 	return cloneHost(found[0]), true
 }
 
-// ForgetHost deletes a machine's record.
+// ForgetHost deletes a machine's record: every file in hosts/ whose record
+// has its key, its own (hostFile) and a copy ("<name> - Copy.json", which
+// recordsOf would take next), so no reader finds it again; its own file
+// also when it holds no record memory could read, as before. A file of
+// another key stays, whatever its name, and so does every file a reader
+// never takes (not .json, a name starting with "."), and anything outside
+// hosts/.
 func (s *Store) ForgetHost(key string) error {
 	if s == nil {
 		return ErrNotYet
@@ -269,13 +275,28 @@ func (s *Store) ForgetHost(key string) error {
 		return err
 	}
 	defer unlock()
-	name := hostFile(h.Key)
-	if err := os.Remove(filepath.Join(s.root, hostsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	delete(s.dirAt, hostsDir) // listed again: a copy made since is seen
+	files := s.refresh(hostsDir)
+	var gone []string
+	for name, e := range files {
+		if e.host != nil && e.host.Key == h.Key {
+			gone = append(gone, name)
+		}
 	}
-	delete(s.dirs[hostsDir], name)
-	s.changed(hostsDir)
-	return nil
+	if own := hostFile(h.Key); files[own] == nil {
+		gone = append(gone, own)
+	}
+	sort.Strings(gone)
+	var errs []error
+	for _, name := range gone {
+		if err := os.Remove(filepath.Join(s.root, hostsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		delete(s.dirs[hostsDir], name)
+		s.changed(hostsDir)
+	}
+	return errors.Join(errs...)
 }
 
 // The most a record keeps.

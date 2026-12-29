@@ -675,6 +675,135 @@ func TestHostCopySameRecord(t *testing.T) {
 	check("oldbox", "olderbox")
 }
 
+// Forgetting a machine deletes every file of its key in hosts/, its own
+// and the copies Windows Explorer makes, where the copy left behind became
+// its record: back in recall, Host, Hosts, Count and a search. Another
+// key's files stay, one named as this key's copy too, and so do a file no
+// reader takes and the files outside hosts/.
+func TestForgetHostTakesItsCopies(t *testing.T) {
+	root := t.TempDir()
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.Local)
+	s := Open(root, Options{SSHConfig: "-", Now: func() time.Time { return at }})
+	const key, other = "192.0.2.50", "192.0.2.51"
+	for _, u := range []HostUse{{Kind: "ssh", User: "root", Address: key, Alias: "newbox"}, {Kind: "ssh", User: "root", Address: other, Alias: "keptbox"}} {
+		if err := s.Record([]HostUse{u}, Activity{At: at, Commands: []string{"uptime"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hosts := filepath.Join(root, hostsDir)
+	own, otherOwn := hostFile(key), hostFile(other)
+	base := strings.TrimSuffix(own, ".json")
+	write := func(path, k, alias string, last time.Time) {
+		t.Helper()
+		h := Host{Key: k, Address: strings.SplitN(k, "#", 2)[0], Aliases: []string{alias}, First: at, Last: last, Activity: []Activity{{At: last, Commands: []string{"reboot"}}}}
+		b, err := json.MarshalIndent(h, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// This key's copies: one used later than its own file, one earlier.
+	write(filepath.Join(hosts, base+" - Copy.json"), key, "oldbox", at.Add(time.Hour))
+	write(filepath.Join(hosts, base+" - Copy (2).json"), key, "olderbox", at.Add(-time.Hour))
+	// What stays: the other key's copy, a file of the other key with this
+	// key's copy's name, files no reader takes, files outside hosts/.
+	stay := map[string]string{
+		filepath.Join(hosts, strings.TrimSuffix(otherOwn, ".json")+" - Copy.json"): other,
+		filepath.Join(hosts, base+" - Copy (3).json"):                              other,
+		filepath.Join(hosts, own+".bak"):                                           key,
+		filepath.Join(hosts, "."+base+" - Copy.json"):                              key,
+		filepath.Join(root, own):                                                   key,
+		filepath.Join(root, userDir, own):                                          key,
+	}
+	if err := os.MkdirAll(filepath.Join(root, userDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for p, k := range stay {
+		write(p, k, "staybox", at.Add(2*time.Hour))
+	}
+	s.mu.Lock()
+	delete(s.dirAt, hostsDir) // as 30 s later, or after the folder's time changed
+	s.mu.Unlock()
+	if h, ok := s.Host(key); !ok || !h.Is("newbox") {
+		t.Fatalf("before: %+v", h)
+	}
+	if err := s.ForgetHost(key); err != nil {
+		t.Fatal(err)
+	}
+	// gone: no reader finds the machine by any name its files gave it; the
+	// other one is found as before. Twenty times, as a map's order changes;
+	// then a store opened afresh, as the next Kyro reads the folder.
+	gone := func(s *Store) {
+		t.Helper()
+		for i := 0; i < 20; i++ {
+			for _, name := range []string{key, "newbox", "oldbox", "olderbox"} {
+				if h, ok := s.Host(name); ok {
+					t.Fatalf("Host(%q) after forgetting: %+v", name, h)
+				}
+				if hits := s.Recall("ssh to "+name+" and look", "", map[string]bool{}); len(hits) != 0 {
+					t.Fatalf("recall of %s after forgetting: %s", name, FormatHits(hits, 0))
+				}
+				for _, h := range s.Search(Query{Text: name}) {
+					if h.Host != nil && (h.Host.Key == key || h.Host.Is(name)) {
+						t.Fatalf("search %q after forgetting: %+v", name, *h.Host)
+					}
+				}
+			}
+			if hs := s.Hosts(); len(hs) != 1 || hs[0].Key != other {
+				t.Fatalf("Hosts after forgetting: %+v", hs)
+			}
+			if _, _, n := s.Count(""); n != 1 {
+				t.Fatalf("Count after forgetting: %d machines", n)
+			}
+			if h, ok := s.Host("keptbox"); !ok || h.Key != other {
+				t.Fatalf("the other machine: %+v", h)
+			}
+		}
+	}
+	gone(s)
+	gone(Open(root, Options{SSHConfig: "-", Now: func() time.Time { return at }}))
+	for _, name := range []string{own, base + " - Copy.json", base + " - Copy (2).json"} {
+		if _, err := os.Stat(filepath.Join(hosts, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there: %v", name, err)
+		}
+	}
+	stay[filepath.Join(hosts, otherOwn)] = other
+	for p := range stay {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s was deleted: %v", p, err)
+		}
+	}
+	// Its own file holding no record memory reads goes too, as before; a
+	// machine no longer there is an error.
+	if err := s.Record([]HostUse{{Kind: "ssh", Address: key}}, Activity{At: at}); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(hosts, base+" - Copy.json"), key, "oldbox", at.Add(time.Hour))
+	if err := os.WriteFile(filepath.Join(hosts, own), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	delete(s.dirAt, hostsDir)
+	s.mu.Unlock()
+	if h, ok := s.Host(key); !ok || !h.Is("oldbox") {
+		t.Fatalf("the copy with its own file unread: %+v", h)
+	}
+	if err := s.ForgetHost(key); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{own, base + " - Copy.json"} {
+		if _, err := os.Stat(filepath.Join(hosts, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there: %v", name, err)
+		}
+	}
+	gone(s)
+	if err := s.ForgetHost(key); err == nil {
+		t.Fatal("a machine forgotten twice: no error")
+	}
+}
+
 func TestActivityCapAndScrub(t *testing.T) {
 	s := testStore(t)
 	u := []HostUse{{Kind: "ssh", User: "root", Address: "192.0.2.4"}}

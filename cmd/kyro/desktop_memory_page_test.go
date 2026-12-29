@@ -4,6 +4,9 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,5 +102,52 @@ func TestDeskMemoryPages(t *testing.T) {
 	}
 	if all := op(map[string]any{"action": "stamp", "scope": "all"})["stamp"]; all == "" || all == next {
 		t.Fatalf("every project's stamp: %v", all)
+	}
+}
+
+// Settings › Memory's Forget on a machine (host_forget) deletes its
+// record's copies too (Windows Explorer's "<name> - Copy.json"), where the
+// copy left behind was the machine again, in the list and in a recall;
+// another machine's files stay.
+func TestDeskMemoryHostForgetTakesCopies(t *testing.T) {
+	deskHome(t)
+	folder := t.TempDir()
+	s, _ := config.Load()
+	root := config.MemoryRoot(s)
+	st := memory.Open(root, memory.Options{SSHConfig: "-"})
+	for _, a := range []string{"192.0.2.60", "192.0.2.61"} {
+		if err := st.Record([]memory.HostUse{{Kind: "ssh", User: "root", Address: a}}, memory.Activity{Commands: []string{"uptime"}, OK: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(root, "hosts")
+	hostCopies(t, dir)
+	op := func(req map[string]any) map[string]any {
+		t.Helper()
+		req["op"], req["folder"] = "memory", folder
+		out, err := deskOp(t, req)
+		if err != nil {
+			t.Fatalf("%v: %v", req, err)
+		}
+		return out
+	}
+	if got := op(map[string]any{"action": "host_forget", "id": "192.0.2.60"}); !strings.Contains(fmt.Sprint(got["line"]), "forgot the machine 192.0.2.60") {
+		t.Fatalf("host_forget: %v", got["line"])
+	}
+	if hs := op(map[string]any{"action": "hosts"})["hosts"].([]any); len(hs) != 1 || hs[0].(map[string]any)["key"] != "192.0.2.61" {
+		t.Fatalf("the machines after forgetting one: %v", hs)
+	}
+	again := memory.Open(root, memory.Options{SSHConfig: "-"})
+	if h, ok := again.Host("192.0.2.60"); ok {
+		t.Fatalf("forgotten, its copy is the machine again: %+v", h)
+	}
+	if hits := again.Recall("ssh root@192.0.2.60 uptime", "", map[string]bool{}); len(hits) != 0 {
+		t.Fatalf("recall after forgetting: %s", memory.FormatHits(hits, 0))
+	}
+	if _, ok := again.Host("192.0.2.61"); !ok {
+		t.Fatal("the other machine went too")
+	}
+	if list, _ := os.ReadDir(dir); len(list) != 2 {
+		t.Fatalf("%d files in hosts/, want the other machine's two", len(list))
 	}
 }

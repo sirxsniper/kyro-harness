@@ -34,6 +34,34 @@ func memCLITest(t *testing.T) (*memCLI, *bytes.Buffer) {
 	return c, &out
 }
 
+// hostCopies copies every machine's record in a hosts folder as Windows
+// Explorer does ("<name> - Copy.json"): what forgetting a machine must
+// delete too, or the copy is its record again.
+func hostCopies(t *testing.T, dir string) {
+	t.Helper()
+	list, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range list {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, strings.TrimSuffix(e.Name(), ".json")+" - Copy.json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		n++
+	}
+	if n == 0 {
+		t.Fatalf("no machine's record in %s", dir)
+	}
+}
+
 func TestMemoryCLI(t *testing.T) {
 	c, out := memCLITest(t)
 	u, _ := c.store.Save(memory.Note{Kind: "host", Subject: "ct132 charades", Text: "The charades page runs in LXC CT 132 (192.0.2.50).", Hosts: []string{"ct132"}})
@@ -86,8 +114,12 @@ func TestMemoryCLI(t *testing.T) {
 	if got := step("forget", uref); !strings.Contains(got, "Forgot "+uref) || len(c.store.Notes(memory.User, "")) != 0 {
 		t.Fatalf("forget: %s", got)
 	}
+	hostCopies(t, filepath.Join(config.MemoryRoot(c.s), "hosts"))
 	if got := step("forget", "192.0.2.4#ct132"); !strings.Contains(got, "Forgot the machine 192.0.2.4 CT 132") || len(c.store.Hosts()) != 0 {
 		t.Fatalf("forget a machine: %s", got)
+	}
+	if _, ok := c.store.Host("192.0.2.4#ct132"); ok {
+		t.Fatal("forgotten, a copy of its record is the machine again")
 	}
 	for _, bad := range [][]string{{"forget"}, {"forget", "u-x"}, {"edit", "p:blockwood-00000001/" + p.Note.ID, "x"}, {"show", "nope"}, {"auto", "maybe"}, {"fly"}, {"search"}} {
 		if err := c.run(bad); err == nil {
