@@ -115,6 +115,42 @@ func TestReadCountsTheFilesChanged(t *testing.T) {
 	}
 }
 
+// kd-014: the owner's turn changed 33 files, 15 of them by edit and
+// write calls and the rest by the scripts it ran; the sessions row said 15
+// files. A turn's own count, from its snapshots, makes the count at least
+// that; a rewind that leaves the turn out takes it away again.
+func TestReadCountsTheFilesATurnsCommandsChanged(t *testing.T) {
+	dir := t.TempDir()
+	l, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string) provider.Message {
+		return provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: path, Type: "function",
+			Function: provider.FuncCall{Name: "write_file", Arguments: `{"file_path":"` + path + `","content":"x"}`}}}}
+	}
+	l.Message(provider.Message{Role: "user", Content: "first"})
+	l.Message(write("a.txt"))
+	l.Event("files", map[string]any{"op": "end", "files": 1})
+	l.Message(provider.Message{Role: "user", Content: "build the site"})
+	l.Message(write("index.html"))
+	l.Message(write("site.css"))
+	l.Event("files", map[string]any{"op": "end", "snap": "s", "tree": "t", "files": 33})
+	l.Close()
+	if info, _ := Read(l.Path); info.Files != 33 || info.Turns != 2 {
+		t.Fatalf("Files = %d, Turns = %d; want 33, 2", info.Files, info.Turns)
+	}
+	l2, err := Append(l.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l2.Reset([]provider.Message{{Role: "user", Content: "first"}, write("a.txt")}) // /rewind to before the site
+	l2.Close()
+	if info, _ := Read(l.Path); info.Files != 1 || info.Turns != 1 {
+		t.Fatalf("after the rewind: Files = %d, Turns = %d; want 1, 1", info.Files, info.Turns)
+	}
+}
+
 // Files are counted as turns are: a compaction keeps the files of the
 // turns in its summary, a rewind takes away the files only the turns it
 // left out changed.

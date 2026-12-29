@@ -329,7 +329,7 @@ type Info struct {
 	Named   bool   // the title is a name the user gave it
 	Fork    bool   // a fork of another session
 	Turns   int
-	Files   int    // the files its edit and write calls changed
+	Files   int    // the files it changed: its edit and write calls', or the most one turn changed as its snapshots saw (commands' writes too), whichever is more
 	Text    string // what was said, for searching (the start of it, for a long session)
 }
 
@@ -565,7 +565,10 @@ func Read(p string) (info Info, ok bool) {
 // files its edit and write calls changed, counted the same way: a reset
 // followed by a new summary is a compaction, whose earlier turns and files
 // still count; one without (a rewind) took the messages it left out away,
-// and the files only they changed.
+// and the files only they changed. A turn whose snapshots saw more files
+// changed (a generator, git checkout, a script the model ran) makes the
+// count at least that many: the owner's one turn changed 33 files, 15 of
+// them by edit and write (kd-014).
 func kept(path string) (turns, files int) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -576,6 +579,8 @@ func kept(path string) (turns, files int) {
 	var seg, before []string       // typed since the last reset, and in the part before it
 	compactedFiles := map[string]bool{}
 	segFiles, beforeFiles := map[string]bool{}, map[string]bool{}
+	// the most files one turn changed, as its snapshots saw
+	segMost, beforeMost, compactedMost := 0, 0, 0
 	summary, prev := "", "" // the summary in this part, and in the one before the reset
 	newPart := false        // a reset was read, nothing typed after it yet
 	sc := bufio.NewScanner(f)
@@ -584,6 +589,7 @@ func kept(path string) (turns, files int) {
 		var r struct {
 			Kind string          `json:"kind"`
 			Msg  json.RawMessage `json:"msg"`
+			Data json.RawMessage `json:"data"`
 		}
 		if json.Unmarshal(sc.Bytes(), &r) != nil {
 			continue
@@ -592,6 +598,15 @@ func kept(path string) (turns, files int) {
 		case "reset":
 			before, seg, prev, summary, newPart = seg, nil, summary, "", true
 			beforeFiles, segFiles = segFiles, map[string]bool{}
+			beforeMost, segMost = segMost, 0
+		case "files": // a turn's end in the file history (review.Event)
+			var e struct {
+				Op    string `json:"op"`
+				Files int    `json:"files"`
+			}
+			if json.Unmarshal(r.Data, &e) == nil && e.Op == "end" {
+				segMost = max(segMost, e.Files)
+			}
 		case "message":
 			var m provider.Message
 			if json.Unmarshal(r.Msg, &m) != nil {
@@ -623,7 +638,8 @@ func kept(path string) (turns, files int) {
 					for f := range beforeFiles {
 						compactedFiles[f] = true
 					}
-					before, beforeFiles = nil, map[string]bool{}
+					compactedMost = max(compactedMost, beforeMost)
+					before, beforeFiles, beforeMost = nil, map[string]bool{}, 0
 				}
 				summary = t
 				continue
@@ -650,7 +666,7 @@ func kept(path string) (turns, files int) {
 	for f := range segFiles {
 		compactedFiles[f] = true
 	}
-	return n, len(compactedFiles)
+	return n, max(len(compactedFiles), compactedMost, segMost)
 }
 
 func firstLine(s string) string {

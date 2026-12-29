@@ -49,7 +49,7 @@ type Conversation struct {
 	Started int64  `json:"started"`
 	Updated int64  `json:"updated"`
 	Turns   int    `json:"turns"`
-	Files   int    `json:"files,omitempty"` // the files its edit and write calls changed
+	Files   int    `json:"files,omitempty"` // the files it changed (session.Info.Files)
 	Fork    bool   `json:"fork"`
 	Match   string `json:"match,omitempty"`
 	// OK: it has a turn (one without is not listed).
