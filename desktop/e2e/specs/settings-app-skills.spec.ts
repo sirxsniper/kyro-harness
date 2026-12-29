@@ -40,7 +40,8 @@ async function lastSystem(app: { fake?: { chats(): Promise<{ system?: string }[]
 }
 
 test("skills from a local repository: the pick list, a switch, an update, remove; a plugin's programs; E1", async ({ launch }) => {
-  const app = await launch({ script });
+  // a fake Kyro Code home that Kyro Code made (its settings.json): Kyro Desktop shares its imports
+  const app = await launch({ script, kyroCode: { "settings.json": "{}\n" } });
   const page = app.page;
   const id = (await app.sessions())[0].id;
   const repo = makeSkillRepo(join(app.home.root, "kd-skills"), {
@@ -140,11 +141,16 @@ test("skills from a local repository: the pick list, a switch, an update, remove
   await shot(app, "skills-programs");
   const theirs = join(app.home.user, ".kyro", "plugins", "kd-guard", "plugin.json");
   const before = readFileSync(theirs, "utf8");
+  // an import's hooks and servers are in its .kyro-import/programs.json (never plugin.json): Kyro Code's stays too
+  const theirProgs = join(app.home.user, ".kyro", "plugins", "kd-guard", ".kyro-import", "programs.json");
+  const progsBefore = readFileSync(theirProgs, "utf8");
+  expect(before).not.toContain("kd-guard-hook-ran");
   await prog.getByRole("button", { name: "Turn them on" }).click();
   await expect(guard).toContainText("Programs on", { timeout: 30_000 });
   expect(readJSON(settingsFile(app))?.plugin_programs_on ?? []).toContain("kd-guard");
-  // Kyro Desktop's own yes: Kyro Code's plugin.json (its servers' on and off) is not rewritten
+  // Kyro Desktop's own yes: Kyro Code's plugin.json and programs.json (its servers' on and off) are not rewritten
   expect(readFileSync(theirs, "utf8")).toBe(before);
+  expect(readFileSync(theirProgs, "utf8")).toBe(progsBefore);
 
   // a link Kyro cannot read
   await field.fill("not a link at all");

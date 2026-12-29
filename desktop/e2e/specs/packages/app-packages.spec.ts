@@ -133,6 +133,8 @@ test("an update over the last release keeps the desktop shortcut and runs the ne
       [join(mine, "project-0a1b2c3d", "20261201-090100.md")]: "---\nkind: decision\nsubject: kd pkg theme\nsource: user\n---\nThe kd-pkg theme is saved on the member's profile.\n",
       [join(first.home.dir, "plugins", "kd-pkg-plugin", "plugin.json")]: JSON.stringify({ name: "kd-pkg-plugin", version: "1.0.0" }) + "\n",
       [join(first.home.dir, "plugins", "kd-pkg-plugin", "skills", "kd-pkg-skill", "SKILL.md")]: "---\nname: kd-pkg-skill\ndescription: A skill kept across the update.\n---\nBody.\n",
+      // Kyro Code is on this computer (the settings.json it makes): 0.1.3 shares with its home only then
+      [join(first.home.user, ".kyro", "settings.json")]: "{}\n",
     };
     for (const [f, text] of Object.entries(seeded)) {
       mkdirSync(dirname(f), { recursive: true });

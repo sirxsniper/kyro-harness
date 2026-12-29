@@ -67,6 +67,8 @@ function filesWith(dir: string, s: string): string[] {
 
 test("memory seeded in its folder: listed, searched, changed, moved, deleted; the switches; a note the model saves", async ({ launch }) => {
   const app = await launch({
+    // a fake Kyro Code home that Kyro Code made (its settings.json): Kyro Desktop shares its memory
+    kyroCode: { "settings.json": "{}\n" },
     script: {
       models: [{ id: "fake-model", context: 131072, loaded: true }],
       turns: [
