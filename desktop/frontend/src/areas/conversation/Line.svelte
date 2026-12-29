@@ -150,8 +150,9 @@
 {:else if item.kind === "history"}
   {const turns = $derived((f.turns as { user: string; replies: string[]; tools: number; media?: HistoryMedia[] }[]) ?? [])}
   {const before = $derived((f.earlier_media as HistoryMedia[] | undefined) ?? [])}
+  {const count = $derived(turns.length + Number(f.earlier ?? 0))}
   <div class="history" data-kind="history">
-    <div class="divider"><span class="rule"></span><span>Reopened · {turns.length + Number(f.earlier ?? 0)} turns</span><span class="rule"></span></div>
+    <div class="divider"><span class="rule"></span><span>Reopened · {count} turn{count === 1 ? "" : "s"}</span><span class="rule"></span></div>
     {#if Number(f.earlier ?? 0) > 0}<div class="quiet center">{f.earlier} earlier turn{Number(f.earlier) === 1 ? "" : "s"} not shown</div>{/if}
     {#if before.length}
       <div class="hturn" data-kind="earlier_media">
@@ -162,7 +163,8 @@
     {#each turns as t, i (i)}
       <div class="hturn">
         <div class="huser">{t.user}</div>
-        {#each t.replies as r, k (k)}<div class="hreply"><Tile size={16} /><span>{r}</span></div>{/each}
+        <!-- Kyro's words as it wrote them: Markdown, its lines kept -->
+        {#each t.replies as r, k (k)}<div class="hreply"><Tile size={16} /><Markdown text={r} /></div>{/each}
         {#if t.tools}<div class="quiet">{t.tools} tool call{t.tools === 1 ? "" : "s"}</div>{/if}
         {#if t.media?.length}{@render made(t.media)}{/if}
       </div>
@@ -405,6 +407,9 @@
     padding: 8px 12px;
     font-size: 13px;
     opacity: 0.85;
+    /* your message's lines as you wrote them */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .hreply {
     display: flex;
@@ -412,6 +417,11 @@
     align-items: flex-start;
     color: var(--text-2);
     font-size: 13px;
+    min-width: 0;
+  }
+  .hreply :global(.md) {
+    flex: 1;
+    color: var(--text-2);
   }
   /* a command's printed output: in the reply's column, in a quiet box */
   .output {
