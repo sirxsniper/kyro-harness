@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-    <assemblyIdentity type="win32" name="uk.skynest.kyro.desktop" version="0.1.2.0" processorArchitecture="*"/>
+    <assemblyIdentity type="win32" name="uk.skynest.kyro.desktop" version="0.1.3.0" processorArchitecture="*"/>
     <description>Kyro Desktop</description>
     <dependency>
         <dependentAssembly>

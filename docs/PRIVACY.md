@@ -29,7 +29,7 @@ Last changed 29 December 2026. Changes to this page are in the repository's hist
 **Kyro Desktop**, installed, asks GitHub for its releases:
 
 - **Where:** `https://api.github.com/repos/sirxsniper/kyro-harness/releases?per_page=40` (GitHub).
-- **What:** one request with the headers `Accept: application/vnd.github+json` and `User-Agent: kyro-desktop/<version>` (for example `kyro-desktop/0.1.2`). No token, no ID, nothing about you or your work.
+- **What:** one request with the headers `Accept: application/vnd.github+json` and `User-Agent: kyro-desktop/<version>` (for example `kyro-desktop/0.1.3`). No token, no ID, nothing about you or your work.
 - **When:** a minute after the app starts, then every 2 hours while it runs, and when you press **Check now** in Settings › Updates and about. The portable app and development builds never check. The installer's first box and the first run's welcome say that the app checks, and how to turn it off.
 - **Turn it off:** Settings › Updates and about › **Updates** › **Off**, or clear **Check for updates** in the installer's first box (`/noupdates` for a silent install, `KyroDesktop-Setup-x64.exe /S /noupdates`). The app then looks only when you press **Check now**. **Tell me** (the default) only tells you; **Install on their own** also downloads a new version and installs it when the app quits. The choice is saved as `"updates"` (`notify`, `auto` or `off`) in `%APPDATA%\Kyro Desktop\desktop\prefs.json`, and an update over an existing install keeps it.
 
