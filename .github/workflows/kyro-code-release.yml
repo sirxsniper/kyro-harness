@@ -130,15 +130,18 @@ jobs:
           stamp="$VERSION"
           [ -n "$stamp" ] || stamp=$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/version/version.go)
           echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
-          # Into dist/, as release.sh: the folder is ignored by git, so the
-          # second build does not see the first as a change (vcs.modified),
-          # nor the version resources (cmd/kyro/*.syso, ignored too).
+          # -buildvcs=false, as release.sh: the version is the one the
+          # -ldflags stamp, and Go records nothing from git (the module's
+          # version from the commit's tags, the tree's state), which
+          # differs between release.sh's build (before the tag exists: a
+          # pseudo-version) and this one (of the tag), so the same commit
+          # makes the same bytes in both.
           rm -rf dist && mkdir dist
           go run ./internal/winres -version "$stamp" -out cmd/kyro -arch amd64,arm64
           for arch in amd64 arm64; do
             out="dist/kyro-windows-$arch.exe"
             echo "Building $out"
-            CGO_ENABLED=0 GOOS=windows GOARCH=$arch go build -trimpath -ldflags "$ld" -o "$out" ./cmd/kyro
+            CGO_ENABLED=0 GOOS=windows GOARCH=$arch go build -trimpath -buildvcs=false -ldflags "$ld" -o "$out" ./cmd/kyro
           done
           rm -f cmd/kyro/zz_kyro_code_windows_*.syso
           (cd dist && sha256sum kyro-* > checksums.txt)
@@ -252,10 +255,11 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
           # A release tag's published files, if any: the same bytes show the
-          # release is built from this source. release.sh builds before
-          # gh release create makes the tag, so Go records the module as a
-          # pseudo-version (v0.1.80-0.<time>-<commit>) where a build of the
-          # tag records v0.1.80: expect that one line of build info to differ.
+          # release is built from this source. Releases up to v0.1.81 were
+          # built with git's details (release.sh before the tag: a
+          # pseudo-version, v0.1.81-0.<time>-<commit>, where this build of
+          # the tag recorded v0.1.81): for those, expect that one line of
+          # build info to differ.
           [ -n "$VERSION" ] || exit 0
           published=$(gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p checksums.txt -O - 2>/dev/null | tr -d '\r') || true
           [ -n "$published" ] || { echo "No published checksums for $VERSION."; exit 0; }
