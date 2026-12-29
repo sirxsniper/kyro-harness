@@ -286,7 +286,16 @@ func (a *Agent) startAgent(role, task, title string, inline bool) (tools.Backgro
 		phase = wf.Phase
 	}
 	run := a.newRun(role, task, !inline)
-	it := a.bg.StartAgentWith(tools.AgentStart{Role: role, Task: task, Title: title, Phase: phase, Inline: inline}, func(ctx context.Context, p tools.Progress) (rep string, err error) {
+	// The run gets the agent's number before the start is told: the
+	// screen finds the run by it (its item, its title "agent N"), and an
+	// event it took first would make a second item for the same agent,
+	// left running for good.
+	registered := func(id int) {
+		a.crewMu.Lock()
+		run.BgID = id
+		a.crewMu.Unlock()
+	}
+	it := a.bg.StartAgentWith(tools.AgentStart{Role: role, Task: task, Title: title, Phase: phase, Inline: inline, Registered: registered}, func(ctx context.Context, p tools.Progress) (rep string, err error) {
 		// Every way out ends its record, so the work view never shows a
 		// stopped agent as running or as failed.
 		defer func() {
@@ -327,9 +336,6 @@ func (a *Agent) startAgent(role, task, title string, inline bool) (tools.Backgro
 		p.Began()
 		return c.report(ctx, task)
 	})
-	a.crewMu.Lock()
-	run.BgID = it.ID
-	a.crewMu.Unlock()
 	if inline {
 		a.ui.Event(Event{Kind: EvNotice, Text: fmt.Sprintf("%s started with a clean context · agent %d", strings.Title(role), it.ID), Level: "info", Sub: role})
 	}

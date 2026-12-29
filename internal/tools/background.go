@@ -1126,6 +1126,10 @@ type AgentStart struct {
 	Title      string // a few words for the screen, from the model ("" for none)
 	Phase      string // the workflow phase it starts in
 	Inline     bool   // the main agent waits for it (see BackgroundItem.Inline)
+	// Registered is given the agent's number once it has one, before
+	// anyone is told it started and before it runs: what keeps a record of
+	// its own by that number has it before any event names it.
+	Registered func(id int)
 }
 
 // StartAgentWith is StartAgent with the phase and whether it is inline.
@@ -1134,6 +1138,9 @@ func (b *Background) StartAgentWith(s AgentStart, run func(ctx context.Context, 
 	ctx, cancel := context.WithCancel(context.Background())
 	it := &bgItem{BackgroundItem: BackgroundItem{Kind: KindAgent, Role: role, Phase: s.Phase, Inline: s.Inline, Task: task, Label: AgentLabel(role, task, s.Title, s.Phase)}, cancel: cancel}
 	b.add(it)
+	if s.Registered != nil {
+		s.Registered(it.ID)
+	}
 	b.mu.Lock()
 	snap := b.snapshot(it)
 	b.mu.Unlock()
