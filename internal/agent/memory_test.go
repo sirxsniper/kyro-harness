@@ -441,3 +441,25 @@ func TestMemoryForgetOnFreshStart(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+// What memory brought for a message is shown, as a line of Kyro's under
+// it: what, and what in the message named it; nothing when it brought
+// nothing.
+func TestRecallShownOnScreen(t *testing.T) {
+	ui := &recUI{}
+	mt := newMemTestUI(t, ui, true)
+	mt.store.Save(memory.Note{Kind: "host", Subject: "ct132 charades", Text: "The charades page runs in LXC CT 132 (192.0.2.50).", Hosts: []string{"192.0.2.50", "ct132"}})
+	mt.run(t, "write fizzbuzz.py")
+	mt.run(t, "the page on CT 132 is slow, look at it")
+	var lines []string
+	ui.mu.Lock()
+	for _, e := range ui.events {
+		if e.Kind == EvNotice && strings.HasPrefix(e.Text, "From memory:") {
+			lines = append(lines, e.Text)
+		}
+	}
+	ui.mu.Unlock()
+	if len(lines) != 1 || lines[0] != "From memory: ct132 charades (the message names CT 132)" {
+		t.Fatalf("lines: %q", lines)
+	}
+}

@@ -1844,6 +1844,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		if note := a.memoryTurnNote(in.Text); note != "" {
 			appendNote(&msg, noteBlock([]string{note}))
 		}
+		if line := a.takeMemoryShown(); line != "" {
+			// What rode on the message is shown, so the user sees when
+			// memory was used, and for what.
+			a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: line})
+		}
 		_, a.turnHost = a.state.HostChanges(1 << 30)
 	}
 	if a.sub == "" {

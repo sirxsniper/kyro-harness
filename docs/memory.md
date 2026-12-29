@@ -22,6 +22,8 @@ it): memory is read only when it is needed.
   Each is shown once a conversation. Everyday words never count: "deploy the page" or "write fizzbuzz.py" reads
   nothing. A name that is a common word (`web`, `db`, `nas`) counts only as `user@web` or next to ssh, host, server,
   machine, box, connect, log in, LXC, CT or VM.
+- **What a message brought is shown** under it, as a line of Kyro's: `From memory: ct132 charades (the message
+  names CT 132)`, so you see when memory was used, and for what.
 - **A command reaches a machine memory knows.** Its result gets what memory knows of it, once a conversation.
 - **Host mode** (`/host`, `--host`) on a machine memory knows: what it knows joins the note that says host mode is on.
 - **The model searches.** The `memory` tool's `search` finds notes and machines by words, an address or a container;

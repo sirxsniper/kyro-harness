@@ -35,6 +35,7 @@ type memState struct {
 	saved    bool // a memory save or update ran
 	kyroMD   bool // a KYRO.md was written or changed
 	asked    bool // the reminder was given (at most one step more a turn)
+	shown    string // what the turn's message brought from memory, for the screen ("" none)
 	order    []string
 	used     map[string]*machineUse // the machines reached, by key
 }
@@ -99,8 +100,10 @@ func (a *Agent) memoryTurnNote(text string) string {
 		if m.seen == nil {
 			m.seen = map[string]bool{}
 		}
+		m.shown = ""
 		if hits := a.cfg.Memory.Recall(text, a.cfg.MemProject, m.seen); len(hits) > 0 {
 			notes = append(notes, recallNote("the message names "+hitWhys(hits), hits))
+			m.shown = "From memory: " + hitNames(hits) + " (the message names " + hitWhys(hits) + ")"
 		}
 	}
 	return strings.Join(notes, "\n\n")
@@ -112,6 +115,43 @@ func recallNote(why string, hits []memory.Hit) string {
 }
 
 // hitWhys are the things the message named that found hits, each once.
+// hitNames are what memory brought, as the screen names them: a note's
+// subject (or its first words), a machine's label.
+func hitNames(hits []memory.Hit) string {
+	var out []string
+	for _, h := range hits {
+		switch {
+		case h.Note != nil && h.Note.Subject != "":
+			out = append(out, h.Note.Subject)
+		case h.Note != nil:
+			out = append(out, cutWords(h.Note.Text, 6))
+		case h.Host != nil:
+			out = append(out, h.Host.Label())
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+// cutWords is text's first n words, … when there were more.
+func cutWords(text string, n int) string {
+	w := strings.Fields(text)
+	if len(w) <= n {
+		return strings.Join(w, " ")
+	}
+	return strings.Join(w[:n], " ") + " …"
+}
+
+// takeMemoryShown is the line saying what the turn's message brought from
+// memory, once.
+func (a *Agent) takeMemoryShown() string {
+	m := &a.mem
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.shown
+	m.shown = ""
+	return s
+}
+
 func hitWhys(hits []memory.Hit) string {
 	var out []string
 	seen := map[string]bool{}
