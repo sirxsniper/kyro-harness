@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 )
 
 // installed installs the repository's skills/pdf and returns the bundle's
@@ -244,5 +245,54 @@ func TestWindowsRenameInUse(t *testing.T) {
 	}
 	if len(leftovers(env.plugins())) != 0 {
 		t.Fatalf("left: %v", leftovers(env.plugins()))
+	}
+}
+
+// A marketplace's plugins checked for updates right after their install
+// have none: one a marketplace folder here lists is fetched again as its
+// own folder (its record's path), never the whole marketplace, and one
+// from another repository (git-subdir) keeps the plugin's own description
+// at install as an update reads it. A real change still updates, into the
+// plugin's folder, and the record keeps its path.
+func TestMarketplacePluginsUpToDate(t *testing.T) {
+	env := newEnv(t)
+	upstream := gitRepo(t, map[string]string{
+		"plugins/up/.claude-plugin/plugin.json": `{"name":"up","description":"The plugin's own words"}`,
+		"plugins/up/skills/up-skill/SKILL.md":   skillMD("up-skill", "Up.", "x"),
+	})
+	mkt := gitRepo(t, map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"mk","owner":{"name":"o"},"plugins":[` +
+			`{"name":"p1","source":"./plugins/p1","description":"Marketplace words for p1"},` +
+			`{"name":"up","description":"Marketplace words for up","source":{"source":"git-subdir","url":"` + filepath.ToSlash(upstream) + `","path":"plugins/up"}}]}`,
+		"plugins/p1/.claude-plugin/plugin.json": `{"name":"p1","description":"P1's own words"}`,
+		"plugins/p1/skills/s1/SKILL.md":         skillMD("s1", "S1.", "x"),
+	})
+	if _, err := env.add(Request{Source: mkt, Yes: true, All: true}, nil); err != nil {
+		t.Fatalf("%v\n%s", err, env.said())
+	}
+	if p, _ := ext.ReadPlugin(filepath.Join(env.plugins(), "up")); p.Description != "The plugin's own words" {
+		t.Fatalf("up's description: %q", p.Description)
+	}
+	env.out = nil
+	res, err := env.e.Update(context.Background(), "", UpdateOptions{Check: true}, YesAsker{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res {
+		if !r.Already {
+			t.Errorf("%s has an update right after its install:\n%s", r.Bundle, env.said())
+		}
+	}
+	write(t, filepath.Join(mkt, "plugins", "p1", "skills", "s1", "SKILL.md"), skillMD("s1", "S1, better.", "x"))
+	commitAll(t, mkt, "better")
+	if _, err := env.e.Update(context.Background(), "p1", UpdateOptions{Yes: true}, YesAsker{}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(env.plugins(), "p1")
+	if !strings.Contains(read(t, filepath.Join(dir, "skills", "s1", "SKILL.md")), "S1, better.") || exists(filepath.Join(dir, "plugins")) || exists(filepath.Join(dir, ".claude-plugin", "marketplace.json")) {
+		t.Fatalf("updated into the wrong folder: %v", leftovers(dir))
+	}
+	if rec, _ := ReadRecord(dir); rec.Path != "plugins/p1" {
+		t.Fatalf("the record lost its path: %+v", rec)
 	}
 }

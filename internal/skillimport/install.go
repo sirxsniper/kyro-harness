@@ -1025,7 +1025,9 @@ func (e *Engine) entryBundle(ctx context.Context, plan *Plan, base *bundle, mlay
 	}
 	b.st, b.root, b.rel, b.lay, b.kind, b.skills = st, st.root(), st.path, lay, lay.Kind, lay.Skills
 	b.recRef, b.ownRef, b.recKind, b.recSource = ref, true, "", ""
-	if b.desc == "" {
+	// The plugin's own description (an update reads it the same way),
+	// else the marketplace's words for it.
+	if b.desc == "" && lay.Description == "" {
 		b.desc = en.Description
 	}
 	if lay.Kind == "dsh-bundle" && len(lay.Skills) == 0 {

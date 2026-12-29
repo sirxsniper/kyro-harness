@@ -162,6 +162,11 @@ func (e *Engine) fetch(ctx context.Context, l Link, dir string) (*stage, error) 
 		err = st.fetchGit()
 	case "local":
 		err = st.fetchLocal(l.Repo)
+		if err == nil && l.Path != "" {
+			// A plugin a marketplace folder here lists (its record's folder):
+			// the stage's root is that plugin's folder, as at install.
+			st.path = path.Join(st.path, l.Path)
+		}
 	case "archive":
 		err = st.fetchArchive(l.URL)
 	case "npm":

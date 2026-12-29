@@ -324,7 +324,9 @@ func (e *Engine) candidate(ctx context.Context, in Installed, ref string) (*pend
 	hookDiff := diffLines(HookLines(old.Hooks), HookLines(nm.Hooks))
 	serverDiff := diffLines(serverLines(old.MCPServers), serverLines(nm.MCPServers))
 	runs, runLines := runsChanged(old.Manifest, nm.Manifest, changes)
-	descDiff := old.Description != nm.Description && nm.Description != ""
+	// A description that differs at the same commit is no update (an
+	// older install took a marketplace's words for a plugin's own).
+	descDiff := old.Description != nm.Description && nm.Description != "" && (st.commit == "" || st.commit != rec.Commit)
 	os.RemoveAll(tmp)
 	if len(changes) == 0 && len(hookDiff) == 0 && len(serverDiff) == 0 && !descDiff {
 		if st.commit != rec.Commit && st.commit != "" || ref != "" && ref != rec.Ref {
@@ -633,7 +635,7 @@ func recordLink(rec Record) (Link, error) {
 	case "git":
 		return Link{Kind: "git", Repo: rec.Source, Ref: rec.Ref, Path: rec.Path, Typed: rec.Link}, nil
 	case "folder", "harness":
-		return Link{Kind: "local", Repo: rec.Source, Typed: rec.Link}, nil
+		return Link{Kind: "local", Repo: rec.Source, Path: rec.Path, Typed: rec.Link}, nil
 	case "archive":
 		return Link{Kind: "archive", URL: rec.Source, Typed: rec.Link}, nil
 	case "npm":
