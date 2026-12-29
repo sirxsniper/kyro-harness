@@ -23,6 +23,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/bg"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/signin"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 	"github.com/sirxsniper/kyro-harness/internal/tui"
@@ -848,6 +849,29 @@ func pythonRuns(name string, args ...string) bool {
 	return exec.CommandContext(ctx, name, args...).Run() == nil
 }
 
+// desktopSharesNote says, before everything is removed, that Kyro Desktop
+// on this computer uses this folder: its memory and the skills it added
+// from links are here (it shares with Kyro Code unless that is turned off
+// in it); "" when it does not.
+func desktopSharesNote() string {
+	d, ok := product.HomeOf(product.KyroDesktop)
+	if !ok || product.Get().ID != product.KyroCode.ID {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(d, "settings.json"))
+	if err != nil {
+		return "" // Kyro Desktop never started here
+	}
+	var their struct {
+		Share *bool `json:"share_with_kyro_code"`
+	}
+	json.Unmarshal(b, &their)
+	if their.Share != nil && !*their.Share {
+		return ""
+	}
+	return "Kyro Desktop uses this folder too: removing everything also removes Kyro Desktop's memory notes and the skills it added from links."
+}
+
 // runUninstall removes Kyro: the program, the PATH line the installer added
 // and, with everything, the settings, sessions, memory and stored keys.
 //
@@ -867,16 +891,19 @@ func runUninstall(args []string) error {
 	if !yes && !term.IsTerminal(int(os.Stdin.Fd())) {
 		return errors.New("kyro uninstall asks first: run it in a terminal, or add -y (and --all to remove settings and keys too)")
 	}
+	shared := desktopSharesNote()
 	if !yes {
 		opts := []string{"Remove the program only", "Remove everything: program, settings, sessions, memory and keys", "Cancel"}
 		if all {
 			opts = []string{"Remove everything: program, settings, sessions, memory and keys", "Cancel"}
 		}
-		i, err := tui.Choose("Remove Kyro?", "", opts, nil)
+		i, err := tui.Choose("Remove Kyro?", shared, opts, nil)
 		if err != nil || i == len(opts)-1 {
 			return tui.ErrCancelled
 		}
 		all = all || i == 1
+	} else if all && shared != "" {
+		tui.Say("dim", shared)
 	}
 	// The background sessions say bye to the console first; kyro --kill
 	// leaves this one alone while it removes the program.

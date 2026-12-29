@@ -185,3 +185,22 @@ func TestUninstallRemovesOnlyItsOwnLinks(t *testing.T) {
 		}
 	}
 }
+
+// kyro uninstall --all says, before it removes everything, that Kyro
+// Desktop uses this folder's memory and imports, when it is on this
+// computer and shares them.
+func TestUninstallSaysDesktopShares(t *testing.T) {
+	desk := t.TempDir()
+	t.Setenv("KYRO_DESKTOP_HOME", desk)
+	if got := desktopSharesNote(); got != "" {
+		t.Fatalf("Kyro Desktop never started: %q", got)
+	}
+	writeTestFile(t, filepath.Join(desk, "settings.json"), `{"theme": "dark"}`)
+	if got := desktopSharesNote(); !strings.Contains(got, "removes Kyro Desktop's memory notes and the skills it added from links") {
+		t.Fatalf("sharing: %q", got)
+	}
+	writeTestFile(t, filepath.Join(desk, "settings.json"), `{"share_with_kyro_code": false}`)
+	if got := desktopSharesNote(); got != "" {
+		t.Fatalf("not sharing: %q", got)
+	}
+}
