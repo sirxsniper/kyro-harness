@@ -12,7 +12,7 @@ Settings has a new **Skills** section, after Extensions. It works with no projec
 - The section says how much of the prompt the list of skills takes ("Skills in the prompt: 12.4 KB of 32 KB"). A skill past that budget is listed by its name only; turning skills off makes room.
 - A change applies to new conversations. An open session that is not working loads it at once; one that is working loads it once its turn is over.
 - Each app's yes to an import's hooks and MCP servers is its own, for what they run then: Kyro Desktop's switch never changes Kyro Code's, and an update in either app that changes what runs needs a new yes in both.
-- In a conversation, "add this skill <link>" works too: the same one question shows in the window. A link the model found by itself is always shown to you first, in every mode.
+- In a conversation, "add this skill <link>" works too: the same one question shows in the window, what the import would run shown exactly as written. A link the model found by itself is always shown to you first, in every mode.
 - Skills are guidance: the model reads one when a task needs it, and nothing in a skill runs by itself.
 - **Other apps' skill folders** (read in place) moved here from Extensions. Extensions keeps MCP servers, plugins, hooks, your agents and your commands, with a row that leads to Skills.
 
@@ -20,13 +20,14 @@ Settings has a new **Skills** section, after Extensions. It works with no projec
 
 Settings has a new **Memory** section, after Skills. It works with no project open, and shows what the model saved as soon as you come back to the window.
 
-- **Notes**, yours (every project, both apps) and this project's. Search them by an address, a container ("CT 132"), a subject or any words; show this project's, yours or every project's; filter by kind. Change a note, undo its last change, move it to yours or to this project, delete it, or add one.
-- **Machines**: the computers Kyro worked on over ssh, scp and pct, by address, container and the names in your `~/.ssh/config`, with what it ran on each and when, also when a command failed. Forget one when it is gone.
+- **Notes**, yours (every project, both apps) and this project's, 50 at a time (**Show more**). Search them by an address, a container ("CT 132"), a subject or any words; show this project's, yours or every project's; filter by kind. Change a note, undo its last change, move it to yours or to this project, delete it, or add one.
+- **Machines**: the computers Kyro worked on over ssh, scp and pct, by address, container and the names in your `~/.ssh/config`, with what it ran on each and when, also when a command failed (the last three visits, all of them once you open one). Forget one when it is gone.
 - **Switches**: Memory on or off, Automatic saving on or off, and Share with Kyro Code. They apply to each session's next new conversation.
-- Memory is no longer part of every prompt. Kyro reads a note only when your message names what it is about, or when the model searches its memory. So a new conversation starts with the same prompt as the last one, and the server can reuse what it stored.
+- Memory is no longer part of every prompt. Kyro reads a note only when your message names what it is about, or when the model searches its memory, and the conversation says so under your message ("From memory: …"). So a new conversation starts with the same prompt as the last one, and the server can reuse what it stored.
+- Notes saved before this version are no longer read in every conversation either. A rule among them ("use pnpm", "answer in British English") belongs in your instructions (Settings › Instructions), which Kyro reads every time.
 - Saving the same subject again updates the note instead of saving it twice; the old text can be brought back with Undo. Passwords, keys and tokens are never kept.
 - A rule for how Kyro should work ("always use pnpm") belongs in your instructions, which Kyro reads every time; Kyro offers to put it there.
-- **Shared with Kyro Code.** The installed Kyro Desktop and Kyro Code on the same computer keep one memory and the same skills added from links (in `~\.kyro`). Each app keeps its own switches: a shared skill that Kyro Code has turned off says "off in Kyro Code". The portable app keeps its own memory.
+- **Shared with Kyro Code.** The installed Kyro Desktop and Kyro Code on the same computer keep one memory and the same skills added from links (in `~\.kyro`). Each app keeps its own switches: a shared skill that Kyro Code has turned off says "off in Kyro Code". Turning sharing off asks first and says what stays with Kyro Code (its notes and its skills added from links, nothing deleted); Settings › Skills says so while it is off. The portable app keeps its own memory.
 - The memory tool is called Memory in the conversation, also in conversations saved before.
 - The section that was "Instructions and memory" is now **Instructions**, with a row that leads to Memory.
 
@@ -45,7 +46,7 @@ Kyro Cloud is for a Kyro account signed in on the Kyro console (kyro.skynest.uk)
 
 The installed 0.1.2 looks for a new version a minute after it starts and every two hours, or at once with Check now in Settings › Updates and about. When it finds 0.1.3, press Install and restart (with **Install on their own**, it installs when you quit). Your sessions, settings, sign-ins and the desktop shortcut are kept.
 
-- **With Kyro Code on this computer**, the first start of 0.1.3 copies your Kyro Desktop memory notes into the shared memory (`~\.kyro\memory`) once. A note that is there already is not copied again, and your old notes stay in Kyro Desktop's folder. Turn Share with Kyro Code off in Settings › Memory to keep Kyro Desktop's memory on its own.
+- **With Kyro Code on this computer**, the first start of 0.1.3 copies your Kyro Desktop memory notes into the shared memory (`~\.kyro\memory`) once. A note that is there already is not copied again, and your old notes stay in Kyro Desktop's folder. Turn Share with Kyro Code off in Settings › Memory to keep Kyro Desktop's memory on its own. Update Kyro Code to 0.1.81 too: an older Kyro Code reads the shared notes with the lines Kyro now keeps at their top (kind, subject, an earlier text) in every prompt.
 - Skills, commands and plugins you had stay where they are and keep working.
 - Without Kyro Code, nothing moves: Kyro Desktop keeps its own memory as before.
 
@@ -58,7 +59,7 @@ The portable app does not update itself. Download the new `KyroDesktop-x64.exe` 
 3. Windows SmartScreen may warn the first time, because the program is not signed: choose "More info", then "Run anyway".
 4. Open Kyro Desktop. The first run helps you connect a model: sign in to the Kyro console, pick a cloud provider, enter the address of your own server, or import your Kyro Code settings (your Kyro Code folder is only read, never changed). When Kyro Desktop shares Kyro Code's memory, the import says "Memory: shared with Kyro Code" and copies none; the skills Kyro Code added from links are shared too ("Skills added from links: shared with Kyro Code"), never copied.
 
-To remove it, use Settings › Apps › Installed apps › Kyro Desktop › Uninstall. For a silent install, run `KyroDesktop-Setup-x64.exe /S` (`/desktop` adds a desktop shortcut, `/noupdates` turns the update check off). `KyroDesktop-x64.exe` is the portable app: one file, no install, everything in a `Kyro Desktop Data` folder beside it.
+To remove it, use Settings › Apps › Installed apps › Kyro Desktop › Uninstall. Memory and skills added from links that Kyro Desktop shares with Kyro Code stay in Kyro Code's folder. For a silent install, run `KyroDesktop-Setup-x64.exe /S` (`/desktop` adds a desktop shortcut, `/noupdates` turns the update check off). `KyroDesktop-x64.exe` is the portable app: one file, no install, everything in a `Kyro Desktop Data` folder beside it.
 
 ## Checking your download
 

@@ -118,7 +118,8 @@ function setConfig(name: string, v: never): string {
       return "MCP tools in the model's list saved (applies from the next start).";
     case "other_skills":
       config.other_skills = (x as string[]).map((path) => ({ path, skills: config.other_skills.find((o) => o.path === path)?.skills ?? 0 }));
-      return "Other tools' skill folders saved.";
+      // the core's words (internal/tui/desktop_config.go)
+      return config.other_skills.length ? `Other apps' skill folders: ${config.other_skills.length} folder${config.other_skills.length === 1 ? "" : "s"}.` : "Other apps' skill folders: none.";
     case "hook_add": {
       const h = x as { event: string; match?: string; command: string };
       config.hooks = [...config.hooks, { ...h, index: config.hooks.filter((k) => k.event === h.event).length }];

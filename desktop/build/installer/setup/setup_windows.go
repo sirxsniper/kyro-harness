@@ -237,8 +237,10 @@ func runUninstall(t Target, silent, purge bool, from string) error {
 		if !purge && len(t.Data) > 0 {
 			// The data folders hold the Kyro account sign-ins (signin\); keys
 			// and MCP sign-ins are in Credential Manager (but one it refused,
-			// in keys.json), which this never touches.
-			purge = box("Also delete your sessions, settings and Kyro account sign-ins?\n\n"+strings.Join(t.Data, "\n")+"\n\nThey are kept unless you say yes. Keys and MCP sign-ins kept in Windows Credential Manager stay there either way: remove them there.",AppName+" Uninstall", windows.MB_YESNO|windows.MB_ICONWARNING|windows.MB_DEFBUTTON2) == idYes
+			// in keys.json), which this never touches. Memory and imports
+			// shared with Kyro Code are in Kyro Code's folder, which this
+			// never deletes either (kyro uninstall says so from its side).
+			purge = box("Also delete your sessions, settings and Kyro account sign-ins?\n\n"+strings.Join(t.Data, "\n")+"\n\nThey are kept unless you say yes. Keys and MCP sign-ins kept in Windows Credential Manager stay there either way: remove them there. Memory and skills added from links that Kyro Desktop shares with Kyro Code are in Kyro Code's folder and stay with Kyro Code.", AppName+" Uninstall", windows.MB_YESNO|windows.MB_ICONWARNING|windows.MB_DEFBUTTON2) == idYes
 		}
 	}
 	err := Uninstall(t, purge)

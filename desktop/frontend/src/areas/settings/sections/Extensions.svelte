@@ -41,7 +41,7 @@
   const x = $derived(engine.ext);
   const cfg = $derived(engine.cfg);
   const from = (src: string) =>
-    src === "user" ? "yours" : src === "project" ? "this project" : src === "built-in" ? "built in" : src.startsWith("other") ? "other tools'" : src.replace(/^plugin /, "plugin: ");
+    src === "user" ? "yours" : src === "project" ? "this project" : src === "built-in" ? "built in" : src.startsWith("other") ? "other apps'" : src.replace(/^plugin /, "plugin: ");
   /** The source chip's colour (SettingsExtensions board): built in, yours, this project, a plugin, another tool's. */
   const srcKind = (src: string) => (src === "built-in" ? "built" : src === "user" ? "yours" : src === "project" ? "project" : src.startsWith("plugin") ? "plugin" : "other");
 
@@ -507,7 +507,7 @@
       {/each}
       <div class="foot">
         <button type="button" class="btn primary small" aria-expanded={plAdding} onclick={() => (plAdding = !plAdding)}><Icon name="plus" size={14} />Add a plugin</button>
-        <span class="hint">A git address or a folder. Kyro shows everything it runs and adds before you install it.</span>
+        <span class="hint">A Kyro plugin's git address or folder. Kyro shows everything it runs and adds before you install it. A Claude Code plugin, a marketplace or skills go in Skills (Add from a link).</span>
         {#if engine.said.plugins}<span class={["saved", engine.said.plugins.level]} role="status">{engine.said.plugins.text}</span>{/if}
       </div>
       {#if out.plugins}<SetupLines {...out.plugins} />{/if}
