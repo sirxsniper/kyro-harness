@@ -35,6 +35,7 @@ import {
   finishTurn,
   leaks,
   live,
+  liveKeyEnv,
   LiveProxy,
   log,
   note,
@@ -104,7 +105,7 @@ function textOf(v: unknown): string {
 // ---------------------------------------------------------------------------
 
 test("L1: first run, your own server by address with its key in an environment variable, the loaded model listed, a session in a trusted project", async ({ launch }, info) => {
-  const app = await launch({ noServer: true, folder: false, trust: false, waitReady: false, prefs: darkPrefs, settings: { reserved_ports: reservedPorts } });
+  const app = await launch({ noServer: true, folder: false, trust: false, waitReady: false, prefs: darkPrefs, settings: { reserved_ports: reservedPorts }, env: liveKeyEnv() });
   const page = app.page;
   await app.waitForText("Welcome to Kyro Desktop.");
   const ways = page.getByRole("radiogroup", { name: "Where your models run" });

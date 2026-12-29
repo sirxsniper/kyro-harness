@@ -346,10 +346,21 @@ export function liveSettings(proxy: LiveProxy, more: Record<string, unknown> = {
 /** The window's prefs for the report's screens: dark, full motion, thinking folded. */
 export const darkPrefs = { theme: "dark", motion: "full", thinking: "collapsed" };
 
+/**
+ * The live server's key variable, for the app's environment: the e2e library
+ * leaves every variable that may hold a key out of the app's (appEnv drops
+ * names like *_KEY), so a live launch passes this one on itself, and the
+ * server saved with key_env finds it. Empty when the variable is not set.
+ */
+export function liveKeyEnv(): Record<string, string> {
+  const v = process.env[live.keyEnv];
+  return v ? { [live.keyEnv]: v } : {};
+}
+
 /** Launch options for an app on the live server through the proxy. */
 export function onLive(proxy: LiveProxy, o: LaunchOptions & { more?: Record<string, unknown> } = {}): LaunchOptions {
   const { more, ...rest } = o;
-  return { noServer: true, prefs: darkPrefs, ...rest, settings: liveSettings(proxy, { ...(more ?? {}), ...(rest.settings ?? {}) }) };
+  return { noServer: true, prefs: darkPrefs, ...rest, env: { ...liveKeyEnv(), ...(rest.env ?? {}) }, settings: liveSettings(proxy, { ...(more ?? {}), ...(rest.settings ?? {}) }) };
 }
 
 /** The session's status state (ready, idle, working, waiting …). */
