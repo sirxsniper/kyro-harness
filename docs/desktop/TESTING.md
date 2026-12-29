@@ -104,8 +104,10 @@ cut at the cap, a big context).
 The engine's tool names: `read_file`, `write_file`, `edit`, `glob`,
 `grep_search`, `repo_map`, `run_shell_command`, `todo_write`, `workflow`,
 `approve_plan`, `ask_user`, `web_search`, `web_fetch`, `screenshot`,
-`browser`, `verify`, `try_checks`, `save_memory`, `agent`, `jobs`, `lsp`,
-`session_search`, `skill`.
+`browser`, `verify`, `try_checks`, `memory` (a script's `save_memory`, its
+old name, is still taken as `memory`), `agent`, `jobs`, `lsp`,
+`session_search`, `skill`, and with a signed-in Kyro account (Kyro Cloud)
+`make_picture`, `retouch_picture` and `make_song`.
 
 ### Running it
 

@@ -15,3 +15,14 @@ describe("skills in the palette", () => {
     expect(own.tag).toBeUndefined();
   });
 });
+
+describe("the palette's own commands", () => {
+  it("say what Kyro Code's menu says: /host alone offers the machines, /skills and /memory what they hold", () => {
+    const list = mergeCommands([]);
+    const host = list.find((c) => c.name === "host")!;
+    expect(host.usage).toContain("alone: the machines Kyro worked on");
+    expect(host.usage).not.toContain("where the tools work now");
+    expect(list.find((c) => c.name === "skills")!.description).toBe("Skills: turn on or off, add from a link");
+    expect(list.find((c) => c.name === "memory")!.description).toBe("What Kyro remembers between conversations: notes, machines");
+  });
+});
