@@ -163,7 +163,11 @@ error and the last lines of its log) and `code`; the window offers "Open it
 again" (the conversation is saved: `openSession({folder, conversation:
 info.conversation})`). A session nobody looked at that stayed idle for
 `prefs.idleSessionMinutes` ends with `why: "idle"` (open it again the same
-way). `command(id, cmd, files)` refuses a `files` entry that is not a
+way). A session closed with `closeSession` ends with `why: "closed"`: every
+window takes it off its list. Its core stops in the background, so its last
+frames, its `bye` and its end come after `closeSession` returned; the store
+drops them (`Sessions.forget`), and an end or a `bye` of a session a window
+does not have makes no session. `command(id, cmd, files)` refuses a `files` entry that is not a
 SHA-256 with an absolute path of a file that exists.
 
 ## 4b. The engine's setup outside a session

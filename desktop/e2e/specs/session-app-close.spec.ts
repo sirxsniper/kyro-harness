@@ -1,0 +1,129 @@
+// kd-014, the owner's bug 2 in the real window: a session closed in a
+// project came back as "New session · ended" (its core's last frames and
+// its end came after the window had taken it off the list), its saved
+// conversation was not in the rail, a click showed it with the message box
+// off, and Settings could not add a server while it was on screen. Each
+// test does what the owner did: a project, a chat, the session closed, a
+// new session in the project, a message and its reply.
+
+import { test, expect, type App } from "../lib/fixtures.ts";
+import type { Script } from "../lib/fake.ts";
+import { until } from "../lib/env.ts";
+import { card, pick } from "./session-lib.ts";
+
+const script: Script = {
+  models: [{ id: "fake-model", context: 131072, loaded: true }],
+  turns: [
+    // the owner's chat left a server running (python -m http.server): a
+    // background job the core stops as it closes, which makes it slow to end
+    { name: "serve", match: { user: "(?i)^serve" }, reply: [{ tool: "run_shell_command", args: { command: "ping -n 120 127.0.0.1 > NUL", background: true } }] },
+    { name: "after-serve", match: { tool: "run_shell_command" }, reply: [{ text: "Started it." }] },
+    { name: "slow", match: { user: "(?i)^slow" }, reply: [{ text: "Slow start." }, { wait_ms: 20000 }, { text: " Slow done." }] },
+  ],
+  default: { reply: [{ text: "Fake reply to: {{user}}" }] },
+};
+
+/** The rail's rows, as the user reads them: "serve it · 2m", "New session · ended". */
+async function rows(app: App): Promise<string[]> {
+  return await app.page.locator(".srow").evaluateAll((els) =>
+    els.map((e) => `${e.querySelector(".stitle")?.textContent?.trim()} · ${e.querySelector(".smark")?.textContent?.trim()}`),
+  );
+}
+
+/** A row by its title. */
+function row(app: App, title: string) {
+  return app.page.locator(".srow").filter({ has: app.page.locator(".stitle", { hasText: new RegExp(`^${title}$`) }) }).first();
+}
+
+/** Sends a message whose reply starts a background job: its card (a job
+ * is asked for in every mode) is answered with its first option. */
+async function serve(app: App, words: string): Promise<void> {
+  await app.sendMessage(words);
+  await until("the job card", async () => (await card(app.page).isVisible().catch(() => false)) || (await app.screenText()).includes("Started it."), 30_000, 150);
+  if (await card(app.page).isVisible().catch(() => false)) await pick(app.page, 1);
+  await app.waitForText("Started it.");
+}
+
+/** The number of kd:session events of a kind so far. */
+async function count(app: App, what: string): Promise<number> {
+  return (await app.events("kd:session")).filter((e) => e.data?.what === what).length;
+}
+
+/** "New session here" from the project's ⋯ menu; returns the new session once it is ready. */
+async function newSessionHere(app: App): Promise<string> {
+  const before = new Set((await app.sessions()).map((s) => s.id));
+  await app.page.getByRole("button", { name: /^More for project$/ }).first().click();
+  await app.page.getByRole("menuitem", { name: /New session here/ }).click();
+  const s = await until("the new session ready", async () => (await app.sessions()).find((x) => !before.has(x.id) && x.state === "ready"), 30_000, 150);
+  return s.id;
+}
+
+/** Closes the session on screen from its row's ⋯ menu ("Close it" when it works), and waits for its end and its last frames. */
+async function closeShown(app: App, working = false): Promise<void> {
+  const page = app.page;
+  const ended = await count(app, "ended");
+  const id = await page.evaluate(() => document.querySelector(".srow.sel .stitle")?.textContent ?? "");
+  await page.locator(".srow.sel").getByRole("button", { name: /^More for / }).click();
+  await page.getByRole("menuitem", { name: "Close the session" }).click();
+  if (working) await page.getByRole("button", { name: "Close it" }).click();
+  await until(`"${id}" ended`, async () => (await count(app, "ended")) > ended, 30_000, 100);
+  // its bye and its end came; give the rail a moment to draw what follows them
+  await page.waitForTimeout(1200);
+}
+
+test("a session closed in a project does not come back as New session · ended, and a new session there chats", async ({ launch }) => {
+  test.setTimeout(240_000);
+  const app = await launch({ script, settings: { mode: "bypass" } });
+  const page = app.page;
+  page.setDefaultTimeout(15_000);
+  const consoleErrors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") consoleErrors.push(m.text());
+  });
+  await app.waitReady();
+
+  // A chat that leaves a background job running, closed from its row, three times over.
+  const titles: string[] = [];
+  for (let i = 1; i <= 3; i++) {
+    if (i > 1) await newSessionHere(app);
+    const words = i === 1 ? "serve it" : `serve it ${i}`;
+    titles.push(words);
+    await serve(app, words);
+    await closeShown(app);
+    const now = await rows(app);
+    expect(now.filter((r) => r.endsWith(" · ended")), now.join(" | ")).toEqual([]);
+    expect(now.some((r) => r.startsWith("New session ·")), now.join(" | ")).toBe(false);
+  }
+  // And one closed while it works ("Close it").
+  await newSessionHere(app);
+  await app.sendMessage("slow one");
+  await app.waitForText("Slow start.");
+  await closeShown(app, true);
+  const after = await rows(app);
+  expect(after.filter((r) => r.endsWith(" · ended")), after.join(" | ")).toEqual([]);
+  // Every closed chat is in the rail as its saved conversation.
+  await until("the saved conversations listed", async () => {
+    const r = await rows(app);
+    return [...titles, "slow one"].every((t) => r.some((x) => x.startsWith(t + " · ")));
+  }, 15_000);
+  // Each ended as closed, and the window never called the closed one (the 422 on every Close).
+  expect((await app.events("kd:session")).filter((e) => e.data?.what === "ended").map((e) => e.data?.info?.why)).toEqual(["closed", "closed", "closed", "closed"]);
+  expect(consoleErrors.filter((e) => /422|no session s\d+ is running/.test(e)), consoleErrors.join("\n")).toEqual([]);
+  await app.screenshot("close-01-rail-after-closing");
+
+  // The owner's step: New session in the project, a message, its reply.
+  await newSessionHere(app);
+  await expect(app.composer()).toBeEnabled();
+  await app.sendMessage("hello after closing");
+  await app.waitForText("Fake reply to: hello after closing");
+
+  // A closed chat's saved row opens it again with what was said, and it chats.
+  await row(app, "serve it").locator("button.session").click();
+  await app.waitForText("Started it.");
+  await expect(app.composer()).toBeEnabled();
+  await app.sendMessage("and once more");
+  await app.waitForText("Fake reply to: and once more");
+  const end = await rows(app);
+  expect(end.filter((r) => r.endsWith(" · ended")), end.join(" | ")).toEqual([]);
+  await app.screenshot("close-02-reopened-and-chatting");
+});

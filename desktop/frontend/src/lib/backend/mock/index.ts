@@ -234,6 +234,7 @@ export function mockBackend(opts: MockOptions = {}): Backend & { cores: Map<stri
       if (core.state.status.state === "working" && !force) return { closed: false, working: true };
       core.stop();
       info.state = "ended";
+      info.why = "closed"; // as the backend: every window takes it off its list
       emit("kd:frame", { session: id, frame: { t: "bye", why: "ended" } });
       emit("kd:session", { session: id, what: "ended", info });
       cores.delete(id);

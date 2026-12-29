@@ -161,7 +161,9 @@ export class App {
         if (crash && e.session !== this.sessions.activeId) {
           this.toast({ level: "error", title: "The session ended", body: crash, session: e.session, action: { label: "Open", run: () => this.show(e.session) } });
         }
-        if (e.what === "ended" || e.what === "changed") void this.loadProjects();
+        // closed (here or in another window): it leaves the list
+        if (e.what === "ended" && e.info.why === "closed") this.forget(e.session);
+        else if (e.what === "ended" || e.what === "changed") void this.loadProjects();
       }),
     );
     this.listenWindow();
@@ -380,8 +382,11 @@ export class App {
     if (id === this.looked) return;
     const before = this.looked;
     this.looked = id;
-    if (before && this.sessions.get(before)?.info.state !== "ended") void this.backend.focus(before, false).catch(() => {});
-    if (id && this.sessions.get(id)?.info.state !== "ended") void this.backend.focus(id, true).catch(() => {});
+    // never a session closed meanwhile (the backend has no such session)
+    const was = before ? this.sessions.get(before) : undefined;
+    const now = id ? this.sessions.get(id) : undefined;
+    if (was && was.info.state !== "ended") void this.backend.focus(before, false).catch(() => {});
+    if (now && now.info.state !== "ended") void this.backend.focus(id, true).catch(() => {});
   }
 
   // ---------------------------------------------------------------- views
@@ -512,10 +517,10 @@ export class App {
     this.forget(id);
   }
 
+  /** Takes a closed session off the list for good (Sessions.forget: its
+   * core's last frames and its end, which come later, are dropped). */
   private forget(id: string): void {
-    const i = this.sessions.list.findIndex((x) => x.id === id);
-    if (i >= 0) this.sessions.list.splice(i, 1);
-    if (this.sessions.activeId === id) this.sessions.activeId = this.sessions.list[0]?.id;
+    this.sessions.forget(id);
     this.lookAt();
     void this.loadProjects();
   }

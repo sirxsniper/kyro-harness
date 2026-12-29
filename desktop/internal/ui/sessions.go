@@ -377,7 +377,11 @@ func (d *Desktop) ended(s *session, err error) {
 	s.info.State = "ended"
 	asked := s.asked || d.quitting
 	if err != nil {
-		s.info.Why = err.Error()
+		// An end the window asked for keeps its reason (closed, idle): a
+		// core stopped by force after the wait is still that end.
+		if !asked || s.info.Why == "" {
+			s.info.Why = err.Error()
+		}
 		var ee interface{ ExitCode() int }
 		if errors.As(err, &ee) {
 			s.info.Code = ee.ExitCode()
@@ -481,7 +485,11 @@ func (d *Desktop) CloseSession(id string, force bool) (api.CloseResult, error) {
 	d.mu.Lock()
 	b := busy(s.state)
 	if !b || force {
+		// Its end says it was closed (kd:session ended, why "closed"): every
+		// window drops it, and its last frames, which come after this
+		// returns, are no session to show again.
 		s.asked = true
+		s.info.Why = "closed"
 	}
 	d.mu.Unlock()
 	if b && !force {

@@ -80,6 +80,9 @@ export class Sessions {
   readonly active = $derived(this.list.find((s) => s.id === this.activeId));
   private backend: Backend;
   private stop: (() => void)[] = [];
+  /** The sessions taken off the list (closed): what their cores still
+   * send (their last frames, bye, their end) is no session again. */
+  private closed = new Set<string>();
 
   constructor(backend: Backend) {
     this.backend = backend;
@@ -89,12 +92,27 @@ export class Sessions {
     return this.list.find((s) => s.id === id);
   }
 
+  /** Takes a session off the list for good (it was closed): the next one
+   * is shown in its place, and what its core sends after this is dropped
+   * (a core stops in the background: its last frames and its end come
+   * after the close returned). */
+  forget(id: string): void {
+    this.closed.add(id);
+    const i = this.list.findIndex((s) => s.id === id);
+    if (i >= 0) this.list.splice(i, 1);
+    if (this.activeId === id) this.activeId = this.list[0]?.id;
+  }
+
   /** Listens to the backend's session events; call once. */
   listen(): void {
     this.stop.push(
       this.backend.on("kd:session", (e) => {
+        if (this.closed.has(e.session)) return;
         let s = this.get(e.session);
         if (!s) {
+          // The end of a session this window does not have is no session
+          // to show: its conversation is saved (the rail lists it).
+          if (e.what === "ended") return;
           s = new Session(this.backend, e.info);
           this.list.push(s);
         } else {
@@ -102,8 +120,12 @@ export class Sessions {
         }
       }),
       this.backend.on("kd:frame", (e) => {
+        if (this.closed.has(e.session)) return;
         let s = this.get(e.session);
         if (!s) {
+          // A session's first frame makes it (a reloaded page, CONTRACT 9);
+          // its bye alone does not.
+          if (e.frame.t === "bye") return;
           s = new Session(this.backend, { id: e.session, folder: "", pid: 0, conversation: "", state: "ready", started: Date.now() });
           this.list.push(s);
         }
