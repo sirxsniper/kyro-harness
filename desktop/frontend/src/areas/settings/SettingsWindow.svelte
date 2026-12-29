@@ -575,5 +575,9 @@
       border-right: 0;
       border-bottom: 1px solid var(--k-line-soft);
     }
+    /* the nav is on top now: its search box stops short of the Close button over its right end */
+    .body:has(> .close) .find {
+      margin-right: 112px;
+    }
   }
 </style>
