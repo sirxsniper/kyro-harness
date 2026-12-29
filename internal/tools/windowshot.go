@@ -216,6 +216,18 @@ func ownShot(env *Env, p string, fi os.FileInfo, b []byte) string {
 	if blankPicture(b) {
 		why = append(why, "it shows nothing but one colour")
 	}
+	// It is shown at most picture.MaxEdge pixels on its long side: one
+	// taller than a full-page picture holds (fullMost pixels of the page)
+	// is shown too small to see the page (kd-014: 1280×16876 shown at
+	// 152×2000 and 780×52764 at 30×2000 counted as the wide and the narrow
+	// picture, and the model described details it could not see).
+	if pageH := h * width / w; pageH > fullMost {
+		sw, sh := w, h
+		if long := max(w, h); long > picture.MaxEdge {
+			sw, sh = max(1, w*picture.MaxEdge/long), max(1, h*picture.MaxEdge/long)
+		}
+		why = append(why, fmt.Sprintf("it holds %d px of the page, so it is shown to you shrunk to %d×%d, too small to see the page; picture at most %d px of it at a time", pageH, sw, sh, fullMost))
+	}
 	pic, look := addPicture(env, Pic{Place: filepath.ToSlash(Rel(env.Root, p)), W: width, H: h, Own: true, Owner: env.Owner}, why)
 	if len(why) > 0 {
 		return " " + look
