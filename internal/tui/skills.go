@@ -447,7 +447,7 @@ func (m *model) importerOut(e *skillimport.Engine) {
 	e.SetOut(func(kind, text string) {
 		b.send(funcMsg(func(m *model) tea.Cmd {
 			if strings.Contains(strings.TrimSpace(text), "\n") {
-				return m.emit(func(w int) string { return renderShown("Skills", text, w) })
+				return m.emit(func(w int) string { return renderShown("Skills", text, w, true) }) // a preview: drawn as written
 			}
 			level := map[string]string{"ok": "ok", "warn": "warn"}[kind]
 			if level == "" {
@@ -537,7 +537,7 @@ func (a *tuiAsker) Choose(title, detail string, options []string) (int, error) {
 	if a.b == nil {
 		return -1, skillimport.ErrNoOneToAsk
 	}
-	q := tools.Question{Header: firstNonEmpty(a.header, "Skills"), Text: title, Show: detail, Options: options, Recommended: -1,
+	q := tools.Question{Header: firstNonEmpty(a.header, "Skills"), Text: title, Show: detail, Plain: true, Options: options, Recommended: -1,
 		Other: "Something else", OtherDetail: "type one of the choices, or its number"}
 	pick := len(options) == 3 && options[1] == "Choose"
 	if pick {

@@ -730,6 +730,13 @@ export type Block =
   | { t: "quote"; text: Inline[] }
   | { t: "rule" };
 
+/** The text of a document that is one code block and nothing else, else undefined: an import's preview (what its hooks
+ * and servers run), which the engine sends so to be drawn as written, a * or a [x](y) in a command as it runs. */
+export function verbatimDoc(md: string): string | undefined {
+  const b = mdBlocks(md.trim());
+  return b.length === 1 && b[0].t === "code" ? b[0].text : undefined;
+}
+
 /** Markdown blocks: headings, paragraphs, lists, code, quotes, rules. Never
  * raw HTML: every piece is text the components draw as text. */
 export function mdBlocks(md: string): Block[] {
@@ -742,10 +749,14 @@ export function mdBlocks(md: string): Block[] {
   };
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    if (/^```/.test(l)) {
+    // A fence (``` or ~~~, or longer) ends only at a line of the same mark, at least as long, with nothing after it,
+    // as CommonMark and the console read it: inside a longer fence a line starting with ``` is text.
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    if (fence && !(fence[1][0] === "`" && fence[2].includes("`"))) {
       flush();
+      const end = new RegExp(`^ {0,3}${fence[1][0]}{${fence[1].length},}\\s*$`);
       const code: string[] = [];
-      for (i++; i < lines.length && !/^```/.test(lines[i]); i++) code.push(lines[i]);
+      for (i++; i < lines.length && !end.test(lines[i]); i++) code.push(lines[i]);
       out.push({ t: "code", text: code.join("\n") });
       continue;
     }

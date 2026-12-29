@@ -111,6 +111,9 @@ type Question struct {
 	// Show is a document printed into the conversation before the question,
 	// such as a plan to approve.
 	Show string
+	// Plain: Show is drawn as written, never read as Markdown (an import's
+	// preview, where a hook's * or [x](y) is part of what it runs).
+	Plain bool
 	// Other names the last choice, which opens a text field (default
 	// "Something else", "type your own answer").
 	Other, OtherDetail string

@@ -70,6 +70,24 @@ func TextBlob(text, name string) *Blob {
 	return &Blob{Data: []byte(text), Name: name, MIME: "text/plain; charset=utf-8", Preview: preview, Lines: strings.Count(text, "\n") + 1}
 }
 
+// Verbatim is s as Markdown that shows it as written: one code block,
+// its fence longer than any run of backticks in s, so no line of s ends
+// it, and a page that reads Markdown (Kyro Desktop's window, the console)
+// draws a * or a [x](y) in s as it is.
+func Verbatim(s string) string {
+	run, n := 0, 0
+	for _, r := range s {
+		if r != '`' {
+			n = 0
+			continue
+		}
+		n++
+		run = max(run, n)
+	}
+	fence := strings.Repeat("`", max(3, run+1))
+	return fence + "\n" + strings.TrimRight(s, "\n") + "\n" + fence
+}
+
 // Text is s as a field takes it: the text itself while it is at most
 // TextMax bytes, else a text file named name.
 func Text(s, name string) any {

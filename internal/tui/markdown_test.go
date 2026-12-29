@@ -44,7 +44,7 @@ func TestOneMarkdownRenderer(t *testing.T) {
 	if !strings.Contains(hist, reply) {
 		t.Fatalf("history:\n%s", ansi.Strip(hist))
 	}
-	box := ansi.Strip(renderShown("Plan", planText, w+4))
+	box := ansi.Strip(renderShown("Plan", planText, w+4, false))
 	for _, l := range strings.Split(ansi.Strip(doc), "\n") {
 		if !strings.Contains(box, l) {
 			t.Fatalf("the plan box lacks %q:\n%s", l, box)

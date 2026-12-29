@@ -115,7 +115,7 @@ func TestRenderConversationScreens(t *testing.T) {
 			PhaseEnd:   map[string]time.Time{}}
 		m.emit(func(w int) string { return renderUser("Use a workflow: add tags to notes.", w) })
 		m.emit(func(w int) string {
-			return renderShown("Plan", "Revised plan in .kyro/plans/notes-tags.md, addressing all review findings: the commit-before order, a literal \"\" tag, numbering by the real list numbers, and the smoke script's scratch folder and trap.", w)
+			return renderShown("Plan", "Revised plan in .kyro/plans/notes-tags.md, addressing all review findings: the commit-before order, a literal \"\" tag, numbering by the real list numbers, and the smoke script's scratch folder and trap.", w, false)
 		})
 		m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "workflow", Summary: "start", Display: "build · .kyro/plans/notes-tags.md"})
 		m.onEvent(agent.Event{Kind: agent.EvToolEnd, Tool: "agent", Summary: "builder · Build step", Display: "agent 2 · background"})

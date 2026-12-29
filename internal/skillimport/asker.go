@@ -67,7 +67,7 @@ func (a *envAsker) Confirm(title, detail, yes, no string) (bool, error) {
 }
 
 func (a *envAsker) Choose(title, detail string, options []string) (int, error) {
-	q := tools.Question{Header: "Install", Text: title, Show: detail, Options: options, Recommended: -1,
+	q := tools.Question{Header: "Install", Text: title, Show: detail, Plain: true, Options: options, Recommended: -1,
 		Other: "Something else", OtherDetail: "type one of the choices, or its number"}
 	pick := len(options) == 3 && options[1] == "Choose"
 	if pick {
@@ -118,7 +118,7 @@ func (a *envAsker) ChooseMany(title, detail string, items []Item) ([]int, error)
 		for _, it := range items {
 			list = append(list, it.Label)
 		}
-		ans, err := a.ask(tools.Question{Header: "Install", Text: title + " Type their names, separated by commas.", Show: strings.Join(list, "\n"), Recommended: -1})
+		ans, err := a.ask(tools.Question{Header: "Install", Text: title + " Type their names, separated by commas.", Plain: true, Show: strings.Join(list, "\n"), Recommended: -1})
 		if err != nil {
 			return nil, err
 		}

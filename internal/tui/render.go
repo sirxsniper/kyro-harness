@@ -1583,9 +1583,16 @@ func stackedTable(head []string, rows [][]string, width int) string {
 }
 
 // renderShown is a document printed before a question, such as a plan.
-func renderShown(title, text string, w int) string {
+// A plain one (an import's preview) is drawn as written: its lines and
+// their indents kept, a long one wrapped, nothing in it read as Markdown,
+// so a hook's * or [x](y) shows as the command runs it.
+func renderShown(title, text string, w int, plain bool) string {
 	if title == "" {
 		title = "Plan"
 	}
-	return leftBar(sAccent.Bold(true).Render(strings.ToUpper(title))+"\n"+renderDoc(text, max(w-4, 30)), cAccent)
+	body := renderDoc(text, max(w-4, 30))
+	if plain {
+		body = wrap(strings.TrimRight(text, "\n"), max(w-4, 30))
+	}
+	return leftBar(sAccent.Bold(true).Render(strings.ToUpper(title))+"\n"+body, cAccent)
 }

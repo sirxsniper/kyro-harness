@@ -326,7 +326,7 @@ func convertHooks(list []ClaudeHook) (config.Hooks, []string, []Skipped) {
 		} else if event == ext.EventPreTool || event == ext.EventPostTool || event == ext.EventToolFailed {
 			where += " every tool"
 		}
-		lines = append(lines, fmt.Sprintf("%s (Claude's %s): %s", where, label, strings.TrimSpace(ch.Command)))
+		lines = append(lines, fmt.Sprintf("%s (Claude's %s): %s", where, label, commandLine(ch.Command)))
 	}
 	return h, lines, skipped
 }
@@ -344,7 +344,7 @@ func HookLines(h config.Hooks) []string {
 				}
 				line += " " + match
 			}
-			out = append(out, line+": "+strings.TrimSpace(hk.Command))
+			out = append(out, line+": "+commandLine(hk.Command))
 		}
 	}
 	return out
@@ -358,9 +358,9 @@ func serverLines(servers map[string]config.MCPServer) []string {
 		s := servers[name]
 		line := name + ": "
 		if strings.TrimSpace(s.Command) != "" {
-			line += strings.TrimSpace(s.Command + " " + strings.Join(s.Args, " "))
+			line += commandLine(s.Command + " " + strings.Join(s.Args, " "))
 		} else {
-			line += s.URL
+			line += commandLine(s.URL)
 		}
 		if len(s.Env) > 0 {
 			line += " (env " + strings.Join(sortedKeys(s.Env), ", ") + ")"
@@ -371,6 +371,15 @@ func serverLines(servers map[string]config.MCPServer) []string {
 		out = append(out, line)
 	}
 	return out
+}
+
+// commandLine is a command as one line of a preview, each line break in
+// it shown as ⏎: a command of several lines can never pass for lines of
+// the preview of their own ("It adds instructions only…"). The command
+// itself is kept as written.
+func commandLine(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+	return strings.NewReplacer("\n", " ⏎ ", "\r", " ⏎ ").Replace(s)
 }
 
 // ensureDir makes the folder a file goes in.

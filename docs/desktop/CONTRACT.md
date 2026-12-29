@@ -273,7 +273,7 @@ Fields per kind (TS: `ItemFields` in `protocol.ts`; the engine's makers in
 | `notice` | text, level (info/warn/error/ok/limit), tag (queued, stopped, taken_back, carry_on, weekly_limit, hook, bypass, mode, no_model, secrets, goal, background), sub, hint, code, action, item (the work item it is about), event | A line from Kyro |
 | `guide` | label, guide, note, sub | "✦ guidance · …" |
 | `command_output` | text (text or blob) | What a command printed (/help, /context, /jobs …) |
-| `document` | text, header | A document shown before a question (a plan, the checks, a goal's criteria) |
+| `document` | text, header | A document shown before a question (a plan, the checks, a goal's criteria), as Markdown. An import's preview (header Install, Skills or Programs) is one code block whose fence is longer than any run of backticks in it: the window draws it as written, long lines wrapped, so a hook's `*` or `[x](y)` shows as the command runs it |
 | `turn_end` | outcome (done/stopped), checks (checked/failing/unchecked/no_checks/none), tool_calls, duration_ms, evidence[], changed[{path, added, removed, binary}], still_working[], suggestion, write_tps, think_ms, ttft_ms, tokens_in, tokens_out, context_used | The turn's footer: proof, changed files, figures |
 | `todo` | items[{text, status, started_at}] | The task list (one item per turn that wrote it) |
 | `workflow` | state (running/finished/failed/stopped), phases[{name, state, started_at, ended_at, took_ms}] … | The workflow card / work view |

@@ -962,13 +962,20 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		msg.q = drawableQuestion(msg.q)
 		var show tea.Cmd
 		if msg.q.Show != "" {
-			f := remote.Fields{"text": remote.Text(msg.q.Show, "document.md")}
+			// The window and the console read a document as Markdown: a
+			// plain one (an import's preview, its hooks' commands) goes as
+			// one code block, so a * or a [x](y) in it shows as written.
+			text := msg.q.Show
+			if msg.q.Plain {
+				text = remote.Verbatim(text)
+			}
+			f := remote.Fields{"text": remote.Text(text, "document.md")}
 			if msg.q.Header != "" {
 				f["header"] = msg.q.Header
 			}
 			m.rc.ask.doc = m.mirror().Add("d", "document", "", f)
 			m.rc.cover++
-			show = m.emit(func(w int) string { return renderShown(msg.q.Header, msg.q.Show, w) })
+			show = m.emit(func(w int) string { return renderShown(msg.q.Header, msg.q.Show, w, msg.q.Plain) })
 			m.rc.cover--
 		}
 		if m.perm != nil || m.ask != nil {
