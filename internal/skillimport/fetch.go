@@ -206,27 +206,11 @@ func (st *stage) fetchLocal(dir string) error {
 
 // folderCommit is the commit a folder that is a git repository is at (its
 // own .git, never a repository above it), and that commit's date: what its
-// row and an update show as its version. "" when it is not one, or git
-// cannot say; nothing is fetched and nothing in it runs (no hooks).
+// row and an update show as its version. "" when it is not one, or its
+// files do not say. It reads the files: git never runs in a folder Kyro
+// does not own (headOf).
 func (st *stage) folderCommit(dir string) (string, time.Time) {
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil || st.e.o.Git == "" {
-		return "", time.Time{}
-	}
-	out, err := st.run("", "-C", dir, "log", "-1", "--format=%H %ct", "HEAD")
-	if err != nil {
-		return "", time.Time{}
-	}
-	f := strings.Fields(out)
-	if len(f) < 1 || !isFullSHA(f[0]) {
-		return "", time.Time{}
-	}
-	var when time.Time
-	if len(f) > 1 {
-		if n, err := strconv.ParseInt(f[1], 10, 64); err == nil {
-			when = time.Unix(n, 0)
-		}
-	}
-	return f[0], when
+	return headOf(dir)
 }
 
 // ---- git --------------------------------------------------------------------

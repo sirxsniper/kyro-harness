@@ -145,6 +145,74 @@ func TestNothingRunsAtImport(t *testing.T) {
 	}
 }
 
+// A pasted folder that is a git repository: git never runs in it (§5.1).
+// Its .git/config could start a program (gpg.program with
+// log.showSignature, on a signed HEAD); its commit is read from the files.
+// A .git that is a file (gitdir: …, maybe a share) is not followed.
+func TestNothingRunsInAFoldersGit(t *testing.T) {
+	env := newEnv(t)
+	marker := filepath.Join(t.TempDir(), "gpg-ran")
+	gpg := filepath.Join(t.TempDir(), "gpg.sh")
+	write(t, gpg, "#!/bin/sh\necho ran > '"+filepath.ToSlash(marker)+"'\nexit 1\n")
+	os.Chmod(gpg, 0o755)
+	repo := gitRepo(t, map[string]string{"signed/SKILL.md": skillMD("signed", "Signed.", "Body.")})
+	tree := run(t, repo, "write-tree")
+	body := "tree " + tree + "\nauthor T <t@example.com> 1700000000 +0000\ncommitter T <t@example.com> 1700000000 +0000\n" +
+		"gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n\nsigned\n"
+	commitFile := filepath.Join(t.TempDir(), "commit.txt")
+	write(t, commitFile, body)
+	signed := run(t, repo, "hash-object", "-t", "commit", "-w", commitFile)
+	run(t, repo, "update-ref", "refs/heads/main", signed)
+	run(t, repo, "config", "log.showSignature", "true")
+	run(t, repo, "config", "gpg.program", filepath.ToSlash(gpg))
+	res, err := env.add(Request{Source: repo, Yes: true}, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, env.said())
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the folder's gpg.program ran at import")
+	}
+	if rec, _ := ReadRecord(res.Dir); rec.Commit != signed {
+		t.Fatalf("commit %q, want %q", rec.Commit, signed)
+	}
+	if !strings.Contains(env.said(), "14 Nov 2023") {
+		t.Fatalf("the commit's date is read from its object:\n%s", env.said())
+	}
+	// A .git file pointing elsewhere is not followed: no commit, nothing run.
+	pointed := filepath.Join(t.TempDir(), "pointed")
+	write(t, filepath.Join(pointed, "SKILL.md"), skillMD("pointed", "Pointed.", "Body."))
+	write(t, filepath.Join(pointed, ".git"), "gitdir: "+filepath.ToSlash(filepath.Join(repo, ".git"))+"\n")
+	res, err = env.add(Request{Source: pointed, Yes: true}, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, env.said())
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a .git file was followed and git ran")
+	}
+	if rec, _ := ReadRecord(res.Dir); rec.Commit != "" {
+		t.Fatalf("a .git file gave a commit: %q", rec.Commit)
+	}
+	// A packed repository: the commit and its date from the pack.
+	t.Setenv("GIT_COMMITTER_DATE", "1700000000 +0000")
+	packed := gitRepo(t, map[string]string{"packed/SKILL.md": skillMD("packed", "Packed.", "Body.")})
+	head := run(t, packed, "rev-parse", "HEAD")
+	run(t, packed, "gc", "-q", "--prune=now")
+	if loose, _ := filepath.Glob(filepath.Join(packed, ".git", "objects", head[:2], "*")); len(loose) != 0 {
+		t.Skip("git gc left the commit loose")
+	}
+	env.out = nil
+	res, err = env.add(Request{Source: packed, Yes: true}, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, env.said())
+	}
+	if rec, _ := ReadRecord(res.Dir); rec.Commit != head {
+		t.Fatalf("packed commit %q, want %q", rec.Commit, head)
+	}
+	if !strings.Contains(env.said(), head[:7]+", 14 Nov 2023") {
+		t.Fatalf("said:\n%s", env.said())
+	}
+}
+
 // The same source again: nothing new, no question; more picked: added to
 // the bundle, one question.
 func TestAddMoreToBundle(t *testing.T) {
