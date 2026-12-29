@@ -1916,7 +1916,7 @@ func (e *Engine) Install(ctx context.Context, env *tools.Env, req ext.InstallReq
 		}
 	}
 	if !r.UserGave && e.saidNoNow(req.Source, turn) {
-		return tools.Result{Content: "The user already said no to looking at this link in this turn, so Kyro did not ask again and nothing was installed (nor fetched). Go on without it; if it is needed, say so in your reply.", Display: "not installed"}
+		return tools.Result{Content: "The user already said no to this link in this turn, so Kyro did not ask again and nothing was installed (nor fetched). " + noOtherWay, Display: "not installed"}
 	}
 	res, err := e.Add(ctx, r, a)
 	switch {
@@ -1924,14 +1924,21 @@ func (e *Engine) Install(ctx context.Context, env *tools.Env, req ext.InstallReq
 		return tools.Result{Content: "The user answered “" + cutLine(ea.unmatched, 200) + "”, which is none of the choices, so nothing was installed. Read their answer and ask them what they want.", Display: "not installed"}
 	case errors.Is(err, errLookDeclined):
 		e.noteSaidNo(req.Source, turn)
-		return tools.Result{Content: "The user said no to looking at this link, so nothing was installed (nor fetched). Do not try it again (in any scope) unless the user asks for it.", Display: "not installed"}
+		return tools.Result{Content: "The user said no to this link, so nothing was installed (nor fetched). " + noOtherWay, Display: "not installed"}
 	case errors.Is(err, ErrDeclined):
-		return tools.Result{Content: "The user said no: nothing was installed.", Display: "not installed"}
+		return tools.Result{Content: "The user said no: nothing was installed. " + noOtherWay, Display: "not installed"}
 	case err != nil:
 		return tools.Result{Content: err.Error(), IsError: true}
 	}
 	return tools.Result{Content: ResultText(res, true), Display: "installed " + res.Bundle}
 }
+
+// noOtherWay follows a no: the user's no is to the skills, not to the skill
+// tool. The RC fix round's live runs had the model, told only "nothing was
+// installed", clone the link with git into the project's .pi/skills or
+// .kyro/skills (or copy a clone it had made before asking) right after
+// the user said no.
+const noOtherWay = "That no covers every other way too: do not clone, download, copy or set up these skills yourself (git, a script, files), in any folder, unless the user asks. Go on without them and say in your reply that they were not installed."
 
 // linkKey is a link as the user's no to looking at it is kept: any case,
 // a trailing / or .git and the scheme aside.

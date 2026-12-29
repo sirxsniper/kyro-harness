@@ -857,12 +857,12 @@ func TestModelFoundLinkNoHoldsForTheTurn(t *testing.T) {
 		return e
 	}
 	res := env.e.Install(context.Background(), inTurn("No"), ext.InstallRequest{Source: src})
-	if asked != 1 || res.IsError || !strings.Contains(res.Content, "The user said no to looking at this link") || !strings.Contains(res.Content, "Do not try it again (in any scope)") {
+	if asked != 1 || res.IsError || !strings.Contains(res.Content, "The user said no to this link") || !strings.Contains(res.Content, noOtherWay) {
 		t.Fatalf("asked=%d %+v", asked, res)
 	}
 	for _, again := range []ext.InstallRequest{{Source: src, Project: true}, {Source: strings.ToUpper(src) + "/"}} {
 		res = env.e.Install(context.Background(), inTurn("Look at it"), again)
-		if asked != 1 || res.IsError || !strings.Contains(res.Content, "already said no to looking at this link in this turn") {
+		if asked != 1 || res.IsError || !strings.Contains(res.Content, "already said no to this link in this turn") || !strings.Contains(res.Content, noOtherWay) {
 			t.Fatalf("%+v: asked=%d %+v", again, asked, res)
 		}
 	}
@@ -872,7 +872,7 @@ func TestModelFoundLinkNoHoldsForTheTurn(t *testing.T) {
 	// The user writes again: a new turn, asked again.
 	words = []string{"ok, have a look at that link"}
 	res = env.e.Install(context.Background(), inTurn("No"), ext.InstallRequest{Source: src})
-	if asked != 2 || !strings.Contains(res.Content, "The user said no to looking at this link") {
+	if asked != 2 || !strings.Contains(res.Content, "The user said no to this link") {
 		t.Fatalf("a new turn: asked=%d %+v", asked, res)
 	}
 	// No turn known (no UserWords): every try is asked.
@@ -881,5 +881,25 @@ func TestModelFoundLinkNoHoldsForTheTurn(t *testing.T) {
 	}
 	if asked != 4 {
 		t.Fatalf("with no turn known: asked=%d", asked)
+	}
+}
+
+// A no says it covers every other way: the RC fix round's live runs had
+// the model, told only "nothing was installed", clone the link with git
+// into the project's .pi/skills or .kyro/skills right after the user's no
+// (to looking at a link it found, or to installing one).
+func TestANoCoversEveryOtherWay(t *testing.T) {
+	env := newEnv(t)
+	src := filepath.Join(t.TempDir(), "pdf")
+	writeAll(t, src, map[string]string{"SKILL.md": skillMD("pdf", "PDFs.", "x")})
+	no := func(context.Context, tools.Question) (string, error) { return "No", nil }
+	for _, said := range []bool{false, true} { // found by the model; given by the user
+		res := env.e.Install(context.Background(), modelEnv(env, said, false, no), ext.InstallRequest{Source: src})
+		if res.IsError || !strings.Contains(res.Content, "nothing was installed") || !strings.Contains(res.Content, "do not clone, download, copy or set up these skills yourself") || !strings.Contains(res.Content, "say in your reply that they were not installed") {
+			t.Errorf("user gave it %v: %+v", said, res)
+		}
+	}
+	if exists(filepath.Join(env.plugins(), "pdf")) {
+		t.Fatal("installed after a no")
 	}
 }
