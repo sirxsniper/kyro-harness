@@ -65,9 +65,14 @@ hosts/<name>.json       the machines, written by Kyro
 ```
 
 A note is a text file with a few lines of front matter (kind, subject, hosts, tags, where it came from, when it was
-changed, what it said before). Notes saved by Kyro v0.1.80 and older are plain text and are read as they are. Kyro
-Desktop uses Kyro Code's memory (Settings, Memory; the installed app, not the portable one), and on its first start
-copies in the notes it kept on its own.
+changed, what it said before). Notes saved by Kyro v0.1.80 and older are plain text and are read as they are: like
+every note, only when a message names what they are about or the model searches, no longer in every conversation, so
+a rule among them ("use pnpm") belongs in KYRO.md; the first start after the update says how many there are, and
+`/memory` moves one there. Kyro Desktop uses Kyro Code's memory when Kyro Code is on this computer (Settings, Memory;
+the installed app, not the portable one), and on its first start that shares it copies in the notes it kept on its
+own: a note Kyro Code has under the same id stays Kyro Code's (no second copy of an old text), and a note Kyro Desktop
+0.1.2 had copied from Kyro Code and Kyro Code forgot since is not brought back. Without Kyro Code, Kyro Desktop keeps
+its own memory, and starts sharing at its first start after Kyro Code is installed.
 
 ## Seeing and changing it
 
@@ -124,9 +129,13 @@ copies in the notes it kept on its own.
 - `kyro memory auto off` (`"memory_auto": "off"`): no machines recorded and no reminders; memory is saved only when
   you ask, and found as before.
 
-Either way the start of the prompt does not change: the first message of a conversation says so instead. A Kyro
-takes these switches as settings.json has them at each new conversation: a change made with `kyro memory` in another
-terminal or in Kyro Desktop reaches a session already running at its next `/new` (or a reopened conversation), with no
-change to the start of the prompt, also when a skill changes meanwhile; `/reload` takes them at once. A switch turned
-in the session's own `/memory` or `/settings` applies there at once. Kyro Desktop's Share with Kyro Code applies to
-the sessions opened after it: a session keeps the memory it started with until it ends.
+Either way the start of the prompt does not change: the first message of a conversation says so instead. Each app
+keeps its own switches, also when Kyro Desktop shares Kyro Code's memory: Kyro Code's are in `~/.kyro/settings.json`
+(`kyro memory`, `/memory`, `/settings`), Kyro Desktop's in its own settings (Settings › Memory), and a change in one
+app never turns memory on or off in the other. A session takes its app's switches as its settings.json has them at
+each new conversation: a change made with `kyro memory` in another terminal reaches a Kyro Code session already
+running at its next `/new` (or a reopened conversation), and one made in Kyro Desktop's Settings › Memory reaches
+Kyro Desktop's open sessions the same way, with no change to the start of the prompt, also when a skill changes
+meanwhile; `/reload` takes them at once. A switch turned in the session's own `/memory` or `/settings` applies there
+at once. Kyro Desktop's Share with Kyro Code applies to the sessions opened after it: a session keeps the memory it
+started with until it ends.
