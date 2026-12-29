@@ -109,7 +109,7 @@ func (c *memCLI) state() string {
 
 // noteLine is a note as a list shows it.
 func (c *memCLI) noteLine(n memory.Note) string {
-	head := n.Kind
+	head := memory.KindWord(n.Kind)
 	if n.Subject != "" {
 		head += " · " + n.Subject
 	}
@@ -186,7 +186,7 @@ func (c *memCLI) show(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "[%s] %s", memory.Ref(n, c.project), n.Kind)
+	fmt.Fprintf(c.out, "[%s] %s", memory.Ref(n, c.project), memory.KindWord(n.Kind))
 	if n.Subject != "" {
 		fmt.Fprintf(c.out, " · %s", n.Subject)
 	}
@@ -234,7 +234,11 @@ func (c *memCLI) search(q string) error {
 		return nil
 	}
 	for _, h := range hits {
-		fmt.Fprintln(c.out, memory.SearchLine(h))
+		line := memory.SearchLine(h)
+		if h.Note != nil { // the kind as a person reads it, as the list says it
+			line = strings.Replace(line, "] "+h.Note.Kind, "] "+memory.KindWord(h.Note.Kind), 1)
+		}
+		fmt.Fprintln(c.out, line)
 	}
 	return nil
 }

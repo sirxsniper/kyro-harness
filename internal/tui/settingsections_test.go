@@ -47,7 +47,7 @@ func TestSettingsInSections(t *testing.T) {
 	if got := strings.Join(order, ", "); got != "Model, Vision model, Subagent model, Subagents at once, Reasoning effort, Context window, "+
 		"Default mode, Thinking, Alerts, Compact when idle, Format after edits, Review plans before approval, Open bench results in the browser, Wait for a silent server, Updates, "+
 		"Screen layout, Theme, Colours, Status line, Pictures in the conversation, Motion, "+
-		"Servers and keys, Web search key (Exa), MCP servers, Skills, Other tools' skill folders, Hooks, Plugins, "+
+		"Servers and keys, Web search key (Exa), MCP servers, Skills, Other apps' skill folders, Hooks, Plugins, "+
 		"Memory, Automatic saving, Notes, "+
 		"Permission rules, Trusted folders, Disaster block in Bypass mode, Sandbox" {
 		t.Fatalf("rows: %s", got)

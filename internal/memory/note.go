@@ -195,3 +195,19 @@ func counts(text string) map[string]int {
 	}
 	return out
 }
+
+// kindWords are the note kinds in words, as both apps show them (Kyro
+// Desktop's Settings › Memory has the same).
+var kindWords = map[string]string{"user": "About you", "host": "Machine", "project": "Project", "decision": "Decision",
+	"command": "Command", "reference": "Reference", "note": "Note"}
+
+// KindWord is a note's kind as a person reads it ("host" is "Machine").
+func KindWord(kind string) string {
+	if w, ok := kindWords[kind]; ok {
+		return w
+	}
+	if kind == "" {
+		return "Note"
+	}
+	return strings.ToUpper(kind[:1]) + kind[1:]
+}

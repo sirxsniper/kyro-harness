@@ -376,7 +376,7 @@ func (m *model) settingsSections() []settingsSection {
 			{"Web search key (Exa)", exa, "exa"},
 			{"MCP servers", fmt.Sprintf("%d connected · turn on or off, reconnect, sign in", m.mcpCount()), "mcp"},
 			{"Skills", m.skillsRowLine(), "skills"},
-			{"Other tools' skill folders", fmt.Sprintf("%d · add or remove, or use another app's", len(s.OtherSkills)), "otherskills"},
+			{"Other apps' skill folders", fmt.Sprintf("%d · add or remove, or use another app's", len(s.OtherSkills)), "otherskills"},
 			{"Hooks", fmt.Sprintf("%d · view only", m.hookCount()), "hooks"},
 			{"Plugins", fmt.Sprintf("%d · turn on or off, their programs too", len(m.pluginList())), "plugins"},
 		}},

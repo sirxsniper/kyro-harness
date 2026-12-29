@@ -25,7 +25,7 @@ kyro skill remove pdf
 | `~/.kyro/plugins/<bundle>/skills/<name>/` | Imports and plugins (`kyro skill add`, `kyro plugin add`). |
 | `<project>/.agents/skills/<name>/` | The shared `.agents` folder of a trusted project. |
 | Built in | `create-skill`, `create-command`, `create-guide`, `create-plugin`, `create-agent`, `git`. |
-| `other_skills` folders | Other tools' folders used in place (`kyro skill link`); a skill of the same name anywhere else wins. |
+| `other_skills` folders | Other apps' skill folders used in place (`kyro skill link`); a skill of the same name anywhere else wins. |
 
 ## Adding skills from a link
 
@@ -109,16 +109,16 @@ rows add more:
   folder, or `claude:`/`pi:`/`dsh:` and a name. Kyro shows what it adds above one question; a collection first asks
   which: all of them, a list where space or enter ticks a row, or Only some with their names typed. A choice can be
   typed too (its words or its number); anything else is asked again.
-- **Import from this PC**: the skills of Claude Code, pi, DeepSeek Harness, `~/.agents`, Codex and the other Kyro app
+- **Found on this computer**: the skills of Claude Code, pi, DeepSeek Harness, `~/.agents`, Codex and the other Kyro app
   here (Kyro Desktop's in Kyro Code, Kyro Code's in Kyro Desktop, but not the plugins Kyro Desktop shares and loads
   already); enter copies one in, or uses that app's folders in place.
-- **Other tools' folders**: the folders used in place (`other_skills`); add one by its path, or stop using one.
+- **Other apps' skill folders**: the folders used in place (`other_skills`); add one by its path, or stop using one.
 
 Or say it in the chat: "add this skill https://github.com/anthropics/skills/tree/main/skills/pdf". The model installs
 it with the skill tool, the same preview and question come up, and it can load the new skill at once; a link the model
 found itself (a web search, a page) is always asked about, in Bypass too: first whether Kyro may look at it, then the
 install, and the question says so. A change made in the session is loaded again at once when Kyro is idle, else when
-it finishes. `/settings` → Connections has the same list (Skills) and the folders (Other tools' skill folders);
+it finishes. `/settings` → Connections has the same list (Skills) and the folders (Other apps' skill folders);
 `/settings` → Plugins turns a whole import on or off, and `p` its programs.
 
 ## On and off

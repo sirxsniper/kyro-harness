@@ -175,7 +175,7 @@ func (m *model) deskConfig(c rcCmdMsg, res *rcResult) tea.Cmd {
 	case "other_skills":
 		var l []string
 		if err := json.Unmarshal(c.Value, &l); err != nil {
-			return res.refuse("Other tools' skill folders are a list of folders.")
+			return res.refuse("Other apps' skill folders are a list of folders.")
 		}
 		var keep []string
 		for _, d := range l {
@@ -184,9 +184,9 @@ func (m *model) deskConfig(c rcCmdMsg, res *rcResult) tea.Cmd {
 			}
 		}
 		s.OtherSkills = keep
-		said = fmt.Sprintf("Other tools' skill folders: %s.", plural(len(keep), "folder"))
+		said = fmt.Sprintf("Other apps' skill folders: %s.", plural(len(keep), "folder"))
 		if len(keep) == 0 {
-			said = "Other tools' skill folders: none."
+			said = "Other apps' skill folders: none."
 		}
 	case "skills_disabled":
 		var l []string

@@ -71,7 +71,7 @@ func TestMemoryScreenAddChangeDelete(t *testing.T) {
 		t.Fatalf("saved: %+v (count %d)", notes, m.o.MemoryCount)
 	}
 	m.slash("/memory")
-	pickRow(t, m, "project: Deploys")
+	pickRow(t, m, "Project: Deploys")
 	pickRow(t, m, "Change it")
 	if m.input == nil || m.input.text != "Deploys go through make release." {
 		t.Fatal("changing starts from its text")
@@ -82,13 +82,13 @@ func TestMemoryScreenAddChangeDelete(t *testing.T) {
 		t.Fatalf("changed: %+v", got)
 	}
 	m.slash("/memory")
-	pickRow(t, m, "project: Deploys")
+	pickRow(t, m, "Project: Deploys")
 	pickRow(t, m, "Undo the last change")
 	if got := m.o.Memory.Notes(memstore.Project, testSlug)[0].Text; got != "Deploys go through make release." {
 		t.Fatalf("undone: %q", got)
 	}
 	m.slash("/memory")
-	pickRow(t, m, "project: Deploys")
+	pickRow(t, m, "Project: Deploys")
 	pickRow(t, m, "Delete it")
 	if m.pick == nil || !strings.Contains(m.pick.title, "Delete this memory?") {
 		t.Fatal("deleting asks first")
@@ -132,7 +132,7 @@ func TestMemoryScreenGroups(t *testing.T) {
 	if p.groups[4] != "Yours (every project)" || p.groups[5] != "This project" || p.groups[6] != "Machines" {
 		t.Fatalf("groups %v", p.groups)
 	}
-	if !strings.HasPrefix(got[4], "host · ct132 charades: The charades page") || !strings.HasPrefix(got[5], "project: Releases") || !strings.HasPrefix(got[6], "192.0.2.4 (root)") {
+	if !strings.HasPrefix(got[4], "Machine · ct132 charades: The charades page") || !strings.HasPrefix(got[5], "Project: Releases") || !strings.HasPrefix(got[6], "192.0.2.4 (root)") {
 		t.Fatalf("rows %q", got)
 	}
 	view := ansi.Strip(m.View())
@@ -166,20 +166,20 @@ func TestMemoryMoveScopeAndToKyroMD(t *testing.T) {
 	st := m.o.Memory
 	st.Save(memstore.Note{Text: "The NAS is at 192.0.2.9.", Kind: "project", Project: testSlug})
 	m.slash("/memory")
-	pickRow(t, m, "project: The NAS")
+	pickRow(t, m, "Project: The NAS")
 	pickRow(t, m, "Move to yours")
 	if u := st.Notes(memstore.User, ""); len(u) != 1 || len(st.Notes(memstore.Project, testSlug)) != 0 {
 		t.Fatalf("moved to yours: %+v", u)
 	}
 	m.slash("/memory")
-	pickRow(t, m, "project: The NAS")
+	pickRow(t, m, "Project: The NAS")
 	pickRow(t, m, "Move to this project")
 	if len(st.Notes(memstore.Project, testSlug)) != 1 {
 		t.Fatal("moved back")
 	}
 	st.Save(memstore.Note{Text: "Always use pnpm, never npm.", Kind: "user"})
 	m.slash("/memory")
-	pickRow(t, m, "user: Always use pnpm")
+	pickRow(t, m, "About you: Always use pnpm")
 	pickRow(t, m, "Move to KYRO.md")
 	if m.pick == nil || !strings.Contains(m.pick.title, "Move this to your KYRO.md (every project)?") {
 		t.Fatalf("asks first: %v", m.pick)
@@ -250,7 +250,7 @@ func TestMemoryEditNoReload(t *testing.T) {
 		t.Fatal("not saved")
 	}
 	m.slash("/memory")
-	pickRow(t, m, "user: The build")
+	pickRow(t, m, "About you: The build")
 	pickRow(t, m, "Delete it")
 	pickRow(t, m, "Delete it")
 	if reloads != 0 || len(m.o.Memory.Notes(memstore.User, "")) != 0 {

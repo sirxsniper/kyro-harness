@@ -25,7 +25,7 @@ func TestMemoryMoveToKyroMDKeepsClaudeMD(t *testing.T) {
 	st := m.o.Memory
 	st.Save(memstore.Note{Text: "Always use pnpm, never npm.", Kind: "project", Project: testSlug, Source: "user"})
 	m.slash("/memory")
-	pickRow(t, m, "project: Always use pnpm")
+	pickRow(t, m, "Project: Always use pnpm")
 	pickRow(t, m, "Move to KYRO.md")
 	pickRow(t, m, "Add it to CLAUDE.md")
 	name, text, _ := agent.ProjectNotes(root, "")
@@ -34,7 +34,7 @@ func TestMemoryMoveToKyroMDKeepsClaudeMD(t *testing.T) {
 	}
 	st.Save(memstore.Note{Text: "Deploy with make ship.", Kind: "project", Project: testSlug, Source: "user"})
 	m.slash("/memory")
-	pickRow(t, m, "project: Deploy with")
+	pickRow(t, m, "Project: Deploy with")
 	pickRow(t, m, "Move to KYRO.md")
 	pickRow(t, m, "Move it to a new KYRO.md")
 	name, text, _ = agent.ProjectNotes(root, "")
@@ -59,7 +59,7 @@ func TestMemoryMoveToKyroMDShowsWholeNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.slash("/memory")
-	pickRow(t, m, "project: Use pnpm")
+	pickRow(t, m, "Project: Use pnpm")
 	pickRow(t, m, "Move to KYRO.md")
 	shown := strings.Join(strings.Fields(strings.ReplaceAll(strings.Join(printedText(m), "\n"), "┃", " ")), " ")
 	if !strings.Contains(shown, tail) || !strings.Contains(shown, strings.Join(strings.Fields(text), " ")) {
@@ -81,7 +81,7 @@ func TestMemoryMoveToKyroMDUntrusted(t *testing.T) {
 	m := memoryModel(t)
 	m.o.Memory.Save(memstore.Note{Text: "Always use pnpm, never npm.", Kind: "project", Project: testSlug, Source: "user"})
 	m.slash("/memory")
-	pickRow(t, m, "project: Always use pnpm")
+	pickRow(t, m, "Project: Always use pnpm")
 	m.o.Untrusted = true
 	pickRow(t, m, "Move to KYRO.md")
 	if _, err := os.Stat(filepath.Join(m.o.Root, "KYRO.md")); err == nil {

@@ -25,7 +25,7 @@ import (
 // question box, and a pick list as a list where space or enter ticks a row.
 
 // skillGroups are the /skills list's groups, in order.
-var skillGroups = []string{"Installed (from links)", "Yours", "This project", "Plugins", "Other tools' folders", "Built into Kyro"}
+var skillGroups = []string{"Installed (from links)", "Yours", "This project", "Plugins", "Other apps' skill folders", "Built into Kyro"}
 
 // skillRow is one skill of the /skills list.
 type skillRow struct {
@@ -201,8 +201,8 @@ func (m *model) skillState(r skillRow) (mark, state string, pending bool) {
 func (m *model) skillsPicker(sel int) tea.Cmd {
 	items := []pickItem{
 		{Label: "+ Add from a link", Detail: "a GitHub or GitLab link, owner/repo, a .zip or .skill, npm:<package>, a folder", Value: skillActAdd},
-		{Label: "Import from this PC", Detail: "skills of Claude Code, pi, DeepSeek Harness, ~/.agents or Codex here", Value: skillActLocal},
-		{Label: "Other tools' folders", Detail: m.otherFoldersLine(), Value: skillActFolders},
+		{Label: "Found on this computer", Detail: "skills of Claude Code, pi, DeepSeek Harness, ~/.agents or Codex here", Value: skillActLocal},
+		{Label: "Other apps' skill folders", Detail: m.otherFoldersLine(), Value: skillActFolders},
 	}
 	groups := map[int]string{}
 	rows := m.skillRows()
@@ -793,7 +793,7 @@ func (m *model) skillsLink(target string) tea.Cmd {
 	}
 }
 
-// skillsFolders is "Other tools' skill folders": the folders used in
+// skillsFolders is "Other apps' skill folders": the folders used in
 // place, one to stop using, a typed one to add, or a found app's.
 func (m *model) skillsFolders() tea.Cmd {
 	s := m.o.Settings
@@ -809,7 +809,7 @@ func (m *model) skillsFolders() tea.Cmd {
 		}
 		items = append(items, pickItem{Label: tildify(d), Detail: detail, Value: d})
 	}
-	m.pick = &picker{title: "Other tools' skill folders · read in place, below your own skills", items: items, labelMax: 50,
+	m.pick = &picker{title: "Other apps' skill folders · read in place, below your own skills", items: items, labelMax: 50,
 		onPick: func(it pickItem) tea.Cmd {
 			d := it.Value.(string)
 			switch d {

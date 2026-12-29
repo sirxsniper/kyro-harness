@@ -139,7 +139,7 @@ func TestSkillsPickerToggles(t *testing.T) {
 		t.Fatalf("no list: %v", m.pick)
 	}
 	got := labels(m.pick)
-	if strings.Join(got[:3], "|") != "+ Add from a link|Import from this PC|Other tools' folders" {
+	if strings.Join(got[:3], "|") != "+ Add from a link|Found on this computer|Other apps' skill folders" {
 		t.Fatalf("first rows %q", got)
 	}
 	groups := map[string]bool{}
@@ -278,7 +278,7 @@ func TestSettingsSkillsRow(t *testing.T) {
 	if row != strings.Join([]string{itoa(on) + " on", "1 off", "turn on or off, add from a link"}, " · ") {
 		t.Fatalf("Skills row %q", row)
 	}
-	if folders != "Other tools' skill folders · 0 · add or remove, or use another app's" {
+	if folders != "Other apps' skill folders · 0 · add or remove, or use another app's" {
 		t.Fatalf("folders row %q", folders)
 	}
 	m.configItem("skills")
@@ -289,7 +289,7 @@ func TestSettingsSkillsRow(t *testing.T) {
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
-// Other tools' skill folders: one added by its path after the engine's
+// Other apps' skill folders: one added by its path after the engine's
 // question, listed with its skills, then no longer used.
 func TestOtherSkillFoldersRow(t *testing.T) {
 	ss := newSkillScreen(t)

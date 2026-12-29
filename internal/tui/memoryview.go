@@ -128,7 +128,7 @@ func (m *model) memoryPicker(sel int) tea.Cmd {
 
 // memNoteLabel is a note's row: its kind and subject, then its text.
 func memNoteLabel(n memstore.Note) string {
-	head := n.Kind
+	head := memstore.KindWord(n.Kind)
 	if n.Subject != "" {
 		head += " · " + n.Subject
 	}

@@ -9,7 +9,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/product"
 )
 
-// Import from this PC (and Kyro Desktop's Found on this computer) lists the
+// Found on this computer (and Kyro Desktop's Found on this computer) lists the
 // other Kyro app once, under its own name, never this app under the
 // other's; and Kyro Desktop sharing with Kyro Code never offers the shared
 // plugins it loads already as imports (Kyro Code's own skills folder is

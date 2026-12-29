@@ -51,7 +51,7 @@ func TestMemoryCLI(t *testing.T) {
 		return out.String()
 	}
 	got := step("list")
-	for _, want := range []string{"Memory · 1 yours · 1 this project · 1 machines · Memory: on · Automatic saving: on", "YOURS (EVERY PROJECT)\n  [" + uref + "] host · ct132 charades: The charades page", "THIS PROJECT\n  [" + pref + "] project: deploy.sh", "MACHINES", "192.0.2.4 CT 132 (root) · last used 28 Dec 12:05"} {
+	for _, want := range []string{"Memory · 1 yours · 1 this project · 1 machines · Memory: on · Automatic saving: on", "YOURS (EVERY PROJECT)\n  [" + uref + "] Machine · ct132 charades: The charades page", "THIS PROJECT\n  [" + pref + "] Project: deploy.sh", "MACHINES", "192.0.2.4 CT 132 (root) · last used 28 Dec 12:05"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("list lacks %q:\n%s", want, got)
 		}
@@ -59,7 +59,7 @@ func TestMemoryCLI(t *testing.T) {
 	if strings.Contains(got, "Blockwood") || !strings.Contains(step("list", "--all"), "Blockwood builds") {
 		t.Fatal("--all shows every project's")
 	}
-	if got := step("search", "LXC", "132"); !strings.Contains(got, "["+uref+"] host · ct132 charades") || !strings.Contains(got, "machine 192.0.2.4 CT 132") {
+	if got := step("search", "LXC", "132"); !strings.Contains(got, "["+uref+"] Machine · ct132 charades") || !strings.Contains(got, "machine 192.0.2.4 CT 132") {
 		t.Fatalf("search:\n%s", got)
 	}
 	if got := step("hosts"); !strings.Contains(got, "192.0.2.4 CT 132 (root) · first 28 Dec, last 28 Dec 12:05 · used in charades\n    28 Dec 12:05 charades: systemctl reload nginx") || !strings.Contains(got, "kyro memory forget 192.0.2.4#ct132") {
