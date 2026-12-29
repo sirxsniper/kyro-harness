@@ -19,8 +19,10 @@ type Pinner interface{ Fetched(identity string) }
 
 // Identity is what the plan's fetches hold: each one's kind, source and
 // folder with its full commit (an archive's or a file's sha256, an npm
-// package's integrity), or, for a folder copied here, the sha256 of every
-// file copied. Two plans with the same identity install the same files.
+// package's integrity), and, for a folder copied here, the sha256 of every
+// file copied: a folder that is a git repository is copied as it is now,
+// its working tree, so its HEAD commit alone does not say what is copied.
+// Two plans with the same identity install the same files.
 func (p *Plan) Identity() string {
 	if p == nil {
 		return ""
@@ -28,7 +30,7 @@ func (p *Plan) Identity() string {
 	h := sha256.New()
 	for _, st := range p.stages {
 		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", st.kind, st.source, st.path, st.commit)
-		if st.commit == "" {
+		if st.commit == "" || st.kind == "folder" {
 			if st.digest == "" {
 				st.digest = hashesDigest(TreeHashes(st.src))
 			}
