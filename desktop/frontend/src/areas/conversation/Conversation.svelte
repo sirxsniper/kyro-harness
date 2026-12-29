@@ -4,7 +4,8 @@
   // below" when you scrolled up. Only the newest turns are in the page
   // (older ones come as the view nears the top, or all at once for the
   // top), and each turn off screen skips its layout and paint
-  // (content-visibility), so a long session stays light. A long chat has its ways through: the jump buttons (top, your
+  // (content-visibility, at about its own height), so a long session stays
+  // light. A long chat has its ways through: the jump buttons (top, your
   // previous and next message, the latest), and the keys from the chat or
   // the message box (Page Up and Down, Ctrl Home and End, Ctrl ↑ and ↓).
   import { tick } from "svelte";
@@ -13,7 +14,7 @@
   import type { Session } from "../../lib/session/store.svelte";
   import { getApp } from "../shell/app.svelte";
   import { drawnElsewhere } from "../prompts";
-  import { layout } from "./blocks";
+  import { layout, turnLines } from "./blocks";
   import { chatMove, pickMessage } from "./nav";
   import Line from "./Line.svelte";
   import ReplyBlock from "./ReplyBlock.svelte";
@@ -323,7 +324,7 @@
     {/if}
     {#each shown as t, ti (t.key)}
       {const live = $derived(ti === shown.length - 1)}
-      <section class={["turn", { live }]}>
+      <section class={["turn", { live }]} style:contain-intrinsic-size={live ? undefined : `auto calc(var(--conv-line, 22px) * ${turnLines(t)})`}>
         {#each t.blocks as b (b.key)}
           {#if b.type === "user"}
             <div data-item={b.key}><UserMessage item={itemOf(b.entries[0]) as Item<"user_message">} session={session.id} /></div>
