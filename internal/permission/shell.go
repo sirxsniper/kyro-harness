@@ -190,6 +190,11 @@ type classifier struct {
 	// other files (see classifier.add).
 	skillHits []skillHit
 	ownHits   int
+	// moving is set while what a move takes away is judged (moved out of
+	// a skill folder it is gone from there, as a delete is, not written),
+	// or a write that leaves the files as they are (git fetch): neither
+	// puts anything in a skill folder.
+	moving bool
 	// inAside is set while aside walks, whose steps asideSteps counts.
 	inAside    bool
 	asideSteps int
@@ -2500,11 +2505,10 @@ func (cl *classifier) writeCat(a arg, sc *scope) Category {
 	case devSink(abs):
 		return CatShell
 	}
-	if h, ok := cl.pe.skillWrite(abs, a.val); ok {
-		cl.skillHits = append(cl.skillHits, h)
+	if !cl.moving && cl.skillAt(abs, a.val) {
 		return CatKyro
 	}
-	if cl.pe.kyroFile(abs) {
+	if cl.ownAt(abs) {
 		cl.ownHits++
 		return CatKyro
 	}

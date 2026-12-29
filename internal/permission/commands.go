@@ -653,7 +653,7 @@ func (cl *classifier) command(av []arg, cx *cmdCtx) result {
 		case "kyro":
 			// They put another version of Kyro in place, an older one too,
 			// remove it with its keys and sessions, or change its sign-ins.
-			if verbIn(args, "", "update", "uninstall", "login", "logout") || changesOwn(args) {
+			if verbIn(args, "", "update", "uninstall", "login", "logout") || changesOwn(args) || skillYes(args) {
 				r.cat = CatKyro
 			} else if first(args) == "worktree" {
 				r.cat = worktreeVerb(args[1:])
@@ -853,6 +853,33 @@ func changesOwn(args []arg) bool {
 		return !a.known || !contains([]string{"list", "ls", "doctor", "test", "help"}, a.val)
 	}
 	return false
+}
+
+// skillYes reports a kyro skill (or skills) command that installs,
+// updates, removes, rolls back, links or turns on programs with -y or
+// --yes: kyro skill then asks nothing (and takes the link as the user's),
+// so it is asked every time, as kyro plugin add is. Without -y it asks on
+// its own terminal, and where none is (a tool call) it stops, installing
+// nothing; listing, finding and turning a skill on or off ask nothing.
+func skillYes(args []arg) bool {
+	if len(args) == 0 || !contains([]string{"skill", "skills"}, args[0].val) {
+		return false
+	}
+	verb, yes := "", false
+	for _, a := range args[1:] {
+		switch {
+		case !a.known:
+			if verb == "" {
+				verb = "?"
+			}
+		case a.val == "-y" || a.val == "--yes" || strings.HasPrefix(a.val, "--yes="):
+			yes = true
+		case strings.HasPrefix(a.val, "-"):
+		case verb == "":
+			verb = a.val
+		}
+	}
+	return yes && !contains([]string{"list", "ls", "find", "help", "on", "off", "enable", "disable", "unlink"}, verb)
 }
 
 // worktreeVerb judges kyro worktree as the git commands it stands for:
@@ -3760,12 +3787,12 @@ func (cl *classifier) mv(args []arg, sc *scope) result {
 			r.meet(cl.writeCat(d, sc))
 		}
 	})
-	r.meet(cl.skillInto(srcs, dest, sc, false))
+	r.meet(cl.skillInto(srcs, dest, sc, false, len(optVals(opts, "-t", "--target-directory")) > 0))
 	for _, s := range srcs {
 		if abs, ok := cl.resolve(s, sc); ok && cl.pe.critical(abs, true) {
 			return result{cat: CatDisaster}
 		}
-		r.meet(cl.writeCat(s, sc))
+		cl.leaving(func() { r.meet(cl.writeCat(s, sc)) }) // out of a skill folder: gone from there, as rm is (see below)
 	}
 	// Moving a project file out of the project takes it away from the
 	// project, the way rm does, wherever it lands (even /tmp).
@@ -3802,7 +3829,7 @@ func (cl *classifier) cp(args []arg, sc *scope) result {
 		r.meet(cl.copyWrites(parents, srcs, dest, sc))
 	})
 	if parents == nil {
-		r.meet(cl.skillInto(srcs, dest, sc, false))
+		r.meet(cl.skillInto(srcs, dest, sc, false, len(optVals(opts, "-t", "--target-directory")) > 0))
 	}
 	if optHas(opts, "-s", "--symbolic-link", "-l", "--link") {
 		// Links, not copies: what is written through them later lands where
@@ -3831,43 +3858,6 @@ func (cl *classifier) copyWrites(parents func(arg) string, srcs, dests []arg, sc
 		for _, s := range srcs {
 			if ok && parents != nil && s.known {
 				cat = stricter(cat, cl.writeCat(arg{val: path.Join(abs, parents(s)), known: true}, sc))
-			}
-		}
-	}
-	return cat
-}
-
-// skillInto judges where a copy or move into a folder puts each source:
-// under its own name there (cp -r skills .claude/ writes .claude/skills),
-// which may be a skill folder (see skillWrite); the destination itself is
-// judged as a write. With contents, a source ending in / puts what it
-// holds there instead (rsync).
-func (cl *classifier) skillInto(srcs, dests []arg, sc *scope, contents bool) Category {
-	cat := CatShell
-	for _, d := range dests {
-		abs, ok := cl.resolve(d, sc)
-		if !ok {
-			continue
-		}
-		dir := len(srcs) > 1 || strings.HasSuffix(d.val, "/") || strings.HasSuffix(d.val, `\`)
-		if !dir && !cl.pe.remote {
-			fi, err := statPath(abs)
-			dir = err == nil && fi.IsDir()
-		}
-		if !dir {
-			continue
-		}
-		for _, s := range srcs {
-			if !s.known || hasGlob(s.val) || contents && strings.HasSuffix(s.val, "/") {
-				continue
-			}
-			name := path.Base(strings.TrimRight(cl.pe.canon(s.val), "/"))
-			if name == "." || name == ".." || name == "/" || name == "" {
-				continue
-			}
-			if h, ok := cl.pe.skillWrite(path.Join(abs, name), s.val); ok {
-				cl.skillHits = append(cl.skillHits, h)
-				cat = CatKyro
 			}
 		}
 	}
@@ -4508,12 +4498,22 @@ func (cl *classifier) git(args []arg, cx *cmdCtx) result {
 	}
 	if !r.ro && gitWrites(sub) {
 		// It writes the repository it runs in (-C, --git-dir, --work-tree):
-		// one outside the project is someone else's.
-		r.meet(cl.writeCat(arg{val: ".", known: true}, &sc))
-		for _, e := range elsewhere {
-			r.meet(cl.writeCat(e, &sc))
+		// one outside the project is someone else's. One that leaves its
+		// files as they are (git -C .pi/skills/x fetch) puts nothing in a
+		// skill folder.
+		keeps := gitKeepsTree(sub, rest)
+		writes := func() {
+			r.meet(cl.writeCat(arg{val: ".", known: true}, &sc))
+			for _, e := range elsewhere {
+				r.meet(cl.writeCat(e, &sc))
+			}
 		}
-		if gitKeepsTree(sub, rest) {
+		if keeps {
+			cl.leaving(writes)
+		} else {
+			writes()
+		}
+		if keeps {
 			cl.projWrites = pw // judged as a write, but the files stay as they are
 		}
 	}
@@ -4896,6 +4896,7 @@ func (cl *classifier) curl(args []arg, cx *cmdCtx) result {
 				if outDir != "" {
 					p = path.Join(outDir, b)
 				}
+				r.meet(cl.namedWrite(arg{val: p, known: true}, sc))
 				cl.recordDownload(arg{val: p, known: true}, sc)
 			}
 		}
@@ -5077,6 +5078,7 @@ func (cl *classifier) wget(args []arg, cx *cmdCtx) result {
 				if dir != "" {
 					p = path.Join(dir, b)
 				}
+				r.meet(cl.namedWrite(arg{val: p, known: true}, sc))
 				cl.recordDownload(arg{val: p, known: true}, sc)
 			}
 		}
@@ -5135,7 +5137,7 @@ func (cl *classifier) rsync(args []arg, sc *scope) result {
 				r.meet(cl.copyWrites(parents, srcs, pos[len(pos)-1:], sc))
 			})
 			if parents == nil {
-				r.meet(cl.skillInto(srcs, pos[len(pos)-1:], sc, true))
+				r.meet(cl.skillInto(srcs, pos[len(pos)-1:], sc, true, true)) // a folder's copy lands in it, made or not
 			}
 			if abs, ok := cl.resolve(dest, sc); ok && deletes && cl.pe.critical(abs, true) {
 				r.cat = CatDisaster

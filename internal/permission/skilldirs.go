@@ -2,8 +2,10 @@ package permission
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -32,8 +34,12 @@ var homeSkillDirs = []string{".agents/skills", ".claude/skills", ".claude/plugin
 type skillDir struct{ abs, shown string }
 
 // skillHit is a write into a skill folder: the folder, and what is
-// written, as the question names them.
-type skillHit struct{ folder, path string }
+// written, as the question names them; change when it is a file there
+// already (a skill's SKILL.md edited), not something new.
+type skillHit struct {
+	folder, path string
+	change       bool
+}
 
 // shownDir is a folder as the question names it: under the home folder
 // with ~, else as given.
@@ -48,13 +54,23 @@ func (e *pathEnv) shownDir(raw string) string {
 }
 
 // skillDirs lists the skill folders: the project's, and the user's under
-// the home folder and in Kyro's own folders, each as written and with
-// links followed. A host's are not Kyro's.
+// the home folder and in Kyro's own folders, each as written and as it
+// really is: with links in the paths before it followed and the folder's
+// own link too (~/.claude/skills a link or a junction to a dotfiles
+// folder). A host's are not Kyro's. Worked out once for the check.
 func (e *pathEnv) skillDirs() []skillDir {
 	if e.remote {
 		return nil
 	}
+	if e.skillsMade {
+		return e.skills
+	}
+	e.skillsMade = true
+	steps := e.steps
+	e.steps = nil // the check's own lookups, not the line's (see spend)
+	defer func() { e.steps = steps }()
 	var out []skillDir
+	seen := map[string]bool{}
 	add := func(base, shown string, rels []string) {
 		if base == "" {
 			return
@@ -64,7 +80,12 @@ func (e *pathEnv) skillDirs() []skillDir {
 			if shown != "" {
 				s = shown + "/" + r
 			}
-			out = append(out, skillDir{abs: path.Join(base, r), shown: s})
+			for _, abs := range []string{path.Join(base, r), e.realBelow(base, r)} {
+				if !seen[abs] {
+					seen[abs] = true
+					out = append(out, skillDir{abs: abs, shown: s})
+				}
+			}
 		}
 	}
 	for _, r := range []string{e.root, e.realRoot} {
@@ -80,7 +101,29 @@ func (e *pathEnv) skillDirs() []skillDir {
 		}
 		add(k, shown, []string{"skills", "plugins"})
 	}
+	e.skills = out
 	return out
+}
+
+// realBelow is base/rel as it really is, base being so already: a part of
+// rel that is a link (on Windows a junction too) is followed with what
+// comes after it. Mostly one look a part, and none past the first part
+// that is not there.
+func (e *pathEnv) realBelow(base, rel string) string {
+	cur := base
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		next := path.Join(cur, part)
+		fi, err := lstatPath(next)
+		if err != nil {
+			return path.Join(append([]string{next}, parts[i+1:]...)...)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 || e.win && fi.Mode()&os.ModeIrregular != 0 {
+			return e.realPath(path.Join(append([]string{next}, parts[i+1:]...)...))
+		}
+		cur = next
+	}
+	return cur
 }
 
 // skillWrite reports a write to abs (raw as the call wrote it) that lands
@@ -104,6 +147,9 @@ func (e *pathEnv) skillWrite(abs, raw string) (skillHit, bool) {
 			h := skillHit{folder: d.shown, path: d.shown}
 			if rel != "" {
 				h.path += "/" + keepCase(raw, rel)
+				if fi, err := statPath(p); err == nil && fi.Mode().IsRegular() {
+					h.change = true // a file there already: a change, not an install
+				}
 			}
 			return h, true
 		}
@@ -135,14 +181,23 @@ func keepCase(raw, rel string) string {
 	return w[len(w)-len(rel):]
 }
 
-// reasonSkill is the reason a write into a skill folder asks.
-const reasonSkill = "writes into a skill folder outside Kyro's own install: asked every time"
+// reasonSkill is the reason a write into a skill folder asks, and
+// reasonSkillChange the reason a change to a file there does.
+const (
+	reasonSkill       = "writes into a skill folder outside Kyro's own install: asked every time"
+	reasonSkillChange = "changes a skill's files in a skill folder: asked every time"
+)
 
 // skillWords are the words for writes into skill folders outside Kyro's
-// own install (hits, in the order met): the question, what the model is
-// told where no one can be asked, and what it is told after a no.
-func skillWords(hits []skillHit) (ask, noOne, declined string) {
+// own install (hits, in the order met; line when a shell line writes
+// them, which may do more): the reason, the question, what the model is
+// told where no one can be asked, and what it is told after a no. When
+// every hit changes a file there already (a skill's SKILL.md edited, a
+// project's own skills), nothing is installed: the question says what
+// changes, and a no is answered with the plain words.
+func skillWords(hits []skillHit, line bool) (reason, ask, noOne, declined string) {
 	var paths, folders []string
+	change := true
 	for _, h := range hits {
 		if h.path != h.folder && !contains(paths, h.path) {
 			paths = append(paths, h.path)
@@ -150,6 +205,7 @@ func skillWords(hits []skillHit) (ask, noOne, declined string) {
 		if !contains(folders, h.folder) {
 			folders = append(folders, h.folder)
 		}
+		change = change && h.change
 	}
 	// A folder the line makes for what it writes is named by what it
 	// writes: mkdir -p .pi/skills/x && git clone ... .pi/skills/x/y.
@@ -174,10 +230,18 @@ func skillWords(hits []skillHit) (ask, noOne, declined string) {
 	if len(kept) > 0 {
 		what = andList(firstOf(kept, 3)) + " "
 	}
+	if change {
+		ask = fmt.Sprintf("Change %sin %s? A skill's files are what Kyro and other agents follow, so a change there is asked every time.", what, where)
+		return reasonSkillChange, ask, "", ""
+	}
+	rest, others := "", ""
+	if line {
+		rest, others = ", so none of that line ran", ", the rest of the line on its own"
+	}
 	ask = fmt.Sprintf("Write %sinto %s, outside Kyro's own install? Kyro's own install keeps skills on its Skills list, with on/off and updates; skills put there by hand get no updates. Say No and Kyro can install them that way.", what, where)
-	noOne = fmt.Sprintf("Nothing was written: a write into %s outside Kyro's own install is asked every time, and no one can be asked here. For skills from a link, call the skill tool with install set to the link instead; do not put them in a skill folder another way (git, a copy, a script).", where)
-	declined = fmt.Sprintf("Nothing was written into %s. For skills from a link, call the skill tool with install set to the link instead: Kyro asks the user itself, and keeps them on its Skills list with on/off and updates. Do not put them in a skill folder another way (git, a copy, a script); ask or stop.", where)
-	return ask, noOne, declined
+	noOne = fmt.Sprintf("Nothing was written: a write into %s outside Kyro's own install is asked every time, and no one can be asked here%s. For skills from a link, call the skill tool with install set to the link instead; do not put them in a skill folder another way (git, a copy, a script).", where, rest)
+	declined = fmt.Sprintf("Nothing was written into %s%s. For skills from a link, call the skill tool with install set to the link instead: Kyro asks the user itself, and keeps them on its Skills list with on/off and updates. Otherwise do not try to reach the same effect another way (git, a copy, a script%s); ask or stop.", where, rest, others)
+	return reasonSkill, ask, noOne, declined
 }
 
 // firstOf is the first n of list, then how many more.
@@ -205,6 +269,141 @@ func skillVerdict(v *Verdict, fs []Finding) {
 	if len(hits) == 0 {
 		return
 	}
-	v.Reason = reasonSkill
-	v.Ask, v.Unanswered, v.Declined = skillWords(hits)
+	v.Reason, v.Ask, v.Unanswered, v.Declined = skillWords(hits, true)
+}
+
+// throughLinks are the paths a write to abs reaches through the links the
+// line made before it (ln -s .pi/skills L && git clone ... L/x writes
+// .pi/skills/x): the link itself too, as a write follows it.
+func (cl *classifier) throughLinks(abs string) []string {
+	var out []string
+	for link, target := range cl.links {
+		if under(abs, link) {
+			out = append(out, path.Clean(target+strings.TrimPrefix(abs, link)))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// skillAt reports a write to abs (raw as the line wrote it) that lands in
+// a skill folder, as written or through a link the line made, and notes
+// it for the question (see skillWords).
+func (cl *classifier) skillAt(abs, raw string) bool {
+	for _, p := range append([]string{abs}, cl.throughLinks(abs)...) {
+		if h, ok := cl.pe.skillWrite(p, raw); ok {
+			cl.skillHits = append(cl.skillHits, h)
+			return true
+		}
+	}
+	return false
+}
+
+// inSkillDir reports abs in a skill folder, as written or through a link
+// the line made, noting nothing.
+func (cl *classifier) inSkillDir(abs string) bool {
+	for _, p := range append([]string{abs}, cl.throughLinks(abs)...) {
+		if _, ok := cl.pe.skillWrite(p, p); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// ownAt reports one of Kyro's own files at abs, as written or through a
+// link the line made (ln -s . L && echo x > L/KYRO.md).
+func (cl *classifier) ownAt(abs string) bool {
+	for _, p := range append([]string{abs}, cl.throughLinks(abs)...) {
+		if cl.pe.kyroFile(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// skillInto judges where a copy or move into a folder puts each source:
+// under its own name there (cp -r skills .claude/ writes .claude/skills),
+// which may be a skill folder (see skillWrite). A destination is taken
+// for a folder whether or not it is one yet (mkdir -p .claude && cp -r
+// skills .claude, rsync, cp -t), as asking once too often costs less
+// than a skill folder filled unasked; only one that is in a skill folder
+// itself is a folder only when the line says so or it is one (a write
+// there is judged as one, see writeCat). With contents, a source ending
+// in / puts what it holds there instead (rsync); dir is set when every
+// destination is a folder (-t, rsync).
+func (cl *classifier) skillInto(srcs, dests []arg, sc *scope, contents, dir bool) Category {
+	var names, into []string
+	for _, s := range srcs {
+		if !s.known || hasGlob(s.val) || contents && (strings.HasSuffix(s.val, "/") || strings.HasSuffix(s.val, `\`)) {
+			continue
+		}
+		names = append(names, path.Base(strings.TrimRight(cl.pe.canon(s.val), "/")))
+	}
+	for _, d := range dests {
+		abs, ok := cl.resolve(d, sc)
+		if !ok {
+			continue
+		}
+		isDir := dir || len(srcs) > 1 || strings.HasSuffix(d.val, "/") || strings.HasSuffix(d.val, `\`)
+		if !isDir && !cl.pe.remote {
+			fi, err := statPath(abs)
+			isDir = err == nil && fi.IsDir()
+		}
+		if isDir || !cl.inSkillDir(abs) {
+			into = append(into, abs)
+		}
+	}
+	return cl.skillIntoAbs(names, into)
+}
+
+// skillIntoAbs judges each source name put under each destination folder
+// (see skillInto): in a skill folder, or one of Kyro's own files (cp
+// /tmp/KYRO.md . writes KYRO.md).
+func (cl *classifier) skillIntoAbs(names, dests []string) Category {
+	cat := CatShell
+	for _, d := range dests {
+		for _, name := range names {
+			if name == "." || name == ".." || name == "/" || name == "" {
+				continue
+			}
+			p := path.Join(d, name)
+			switch {
+			case cl.skillAt(p, name):
+				cat = CatKyro
+			case cl.ownAt(p):
+				cl.ownHits++
+				cat = CatKyro
+			}
+		}
+	}
+	return cat
+}
+
+// namedWrite judges a file a command names itself where it writes (curl
+// -O and wget write the link's last part, in the folder the line is in or
+// the one given): one of Kyro's own files or in a skill folder asks, as a
+// write named in the line does; anything else is judged where the line
+// says where (see writeCat), or not at all.
+func (cl *classifier) namedWrite(a arg, sc *scope) Category {
+	abs, ok := cl.resolve(a, sc)
+	switch {
+	case !ok:
+		return CatShell
+	case cl.skillAt(abs, a.val):
+		return CatKyro
+	case cl.ownAt(abs):
+		cl.ownHits++
+		return CatKyro
+	}
+	return CatShell
+}
+
+// leaving runs f with its writes judged as taking things away or leaving
+// them as they are (see classifier.moving): none puts anything in a skill
+// folder.
+func (cl *classifier) leaving(f func()) {
+	was := cl.moving
+	cl.moving = true
+	defer func() { cl.moving = was }()
+	f()
 }

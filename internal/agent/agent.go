@@ -3384,8 +3384,11 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 			"category": string(v.Category), "detail": v.Detail, "sub": a.sub, "wait_ms": time.Since(asked).Milliseconds()})
 		if !ans.Allow {
 			msg := "The user declined this action."
-			if ans.Reason != "" {
-				msg += " They said: " + ans.Reason
+			if r := strings.TrimSpace(ans.Reason); r != "" {
+				msg += " They said: " + r
+				if !strings.ContainsAny(r[len(r)-1:], ".!?") {
+					msg += "." // what follows is a sentence of its own
+				}
 			}
 			after := tools.NoWayAround
 			if v.Declined != "" {

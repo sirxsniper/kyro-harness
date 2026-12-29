@@ -103,11 +103,16 @@ func TestSkillFolderQuestionWords(t *testing.T) {
 	if v.Ask != "Write .pi/skills/pi-skills into the skill folder .pi/skills"+after {
 		t.Errorf("clone: %q", v.Ask)
 	}
-	if v.Declined != "Nothing was written into the skill folder .pi/skills. For skills from a link, call the skill tool with install set to the link instead: Kyro asks the user itself, and keeps them on its Skills list with on/off and updates. Do not put them in a skill folder another way (git, a copy, a script); ask or stop." {
+	if v.Declined != "Nothing was written into the skill folder .pi/skills, so none of that line ran. For skills from a link, call the skill tool with install set to the link instead: Kyro asks the user itself, and keeps them on its Skills list with on/off and updates. Otherwise do not try to reach the same effect another way (git, a copy, a script, the rest of the line on its own); ask or stop." {
 		t.Errorf("after a no: %q", v.Declined)
 	}
-	if v.Unanswered != "Nothing was written: a write into the skill folder .pi/skills outside Kyro's own install is asked every time, and no one can be asked here. For skills from a link, call the skill tool with install set to the link instead; do not put them in a skill folder another way (git, a copy, a script)." {
+	if v.Unanswered != "Nothing was written: a write into the skill folder .pi/skills outside Kyro's own install is asked every time, and no one can be asked here, so none of that line ran. For skills from a link, call the skill tool with install set to the link instead; do not put them in a skill folder another way (git, a copy, a script)." {
 		t.Errorf("no one to ask: %q", v.Unanswered)
+	}
+	// A tool's write is the one write.
+	v = c.Tool("write_file", map[string]any{"file_path": ".pi/skills/x/SKILL.md", "content": "x"})
+	if v.Declined != "Nothing was written into the skill folder .pi/skills. For skills from a link, call the skill tool with install set to the link instead: Kyro asks the user itself, and keeps them on its Skills list with on/off and updates. Otherwise do not try to reach the same effect another way (git, a copy, a script); ask or stop." {
+		t.Errorf("write_file, after a no: %q", v.Declined)
 	}
 	v = c.Shell("mkdir -p .claude/skills .agents/skills; cp -r .pi/skills/pi-skills/brave-search .claude/skills/ && cp -r .pi/skills/pi-skills/brave-search .agents/skills/brave-search")
 	if v.Ask != "Write .claude/skills/brave-search and .agents/skills/brave-search into the skill folders .claude/skills and .agents/skills"+after {

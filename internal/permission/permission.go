@@ -652,8 +652,8 @@ func (c *Checker) judgeTool(name string, args map[string]any) toolCall {
 		if h, ok := pe.skillWrite(abs, raw); ok {
 			// Into a skill folder, outside Kyro's own install: asked every
 			// time, with what Kyro's install does instead.
-			tc.cat, tc.reason = CatKyro, reasonSkill
-			tc.ask, tc.noOne, tc.declined = skillWords([]skillHit{h})
+			tc.cat = CatKyro
+			tc.reason, tc.ask, tc.noOne, tc.declined = skillWords([]skillHit{h}, false)
 			return tc
 		}
 		switch {

@@ -24,11 +24,14 @@ type pathEnv struct {
 	// homeShown names Kyro's own folder and the other app's in the skill
 	// question, as given (see shownDir), by their form here.
 	homeShown map[string]string
-	tmp       []string
-	fold      bool // file names ignore case (macOS, Windows)
-	win       bool // Windows: paths are compared in Kyro's one form (see winCanon)
-	remote    bool // a host's paths, which are never looked up here
-	ps        bool // the commands run in PowerShell (see Checker.PowerShell)
+	// skills are the skill folders (see skillDirs), once skillsMade.
+	skills     []skillDir
+	skillsMade bool
+	tmp        []string
+	fold       bool // file names ignore case (macOS, Windows)
+	win        bool // Windows: paths are compared in Kyro's one form (see winCanon)
+	remote     bool // a host's paths, which are never looked up here
+	ps         bool // the commands run in PowerShell (see Checker.PowerShell)
 	// steps counts the lookups on disk realPath makes while a line is
 	// judged (see classifier.spend), and reals keeps what it found.
 	steps func(int)
@@ -172,7 +175,7 @@ func (e *pathEnv) inScratch(abs string) bool {
 // is resolved the way the kernel does it (symlinks first, then ".."), so
 // "link/../x" lands next to the link's target; other paths are only cleaned.
 func (e *pathEnv) abs(p, cwd string) string {
-	p = e.canon(p)
+	p = e.driveRelative(e.canon(p), cwd)
 	switch {
 	case p == "~":
 		p = e.home
@@ -202,7 +205,7 @@ func (e *pathEnv) lexicalAbs(p, cwd string) string {
 // joined is p with ~ expanded, joined to cwd when relative, and not
 // cleaned: "link/.." is still there for the kernel to resolve.
 func (e *pathEnv) joined(p, cwd string) string {
-	p = e.canon(p)
+	p = e.driveRelative(e.canon(p), cwd)
 	switch {
 	case p == "~":
 		p = e.home
@@ -216,6 +219,21 @@ func (e *pathEnv) joined(p, cwd string) string {
 		p = cwd + "/" + p
 	}
 	return p
+}
+
+// driveRelative is p (in the form compared here) with a drive and no
+// folder after it (D:.pi\skills\x) made absolute as Windows does: on
+// cwd's drive from cwd, on another from that drive's top (its own
+// current folder there is not known here).
+func (e *pathEnv) driveRelative(p, cwd string) string {
+	if !e.win || len(p) < 2 || p[1] != ':' || !isDriveLetter(p[0]) {
+		return p
+	}
+	d := "/" + p[:1]
+	if cwd == d || strings.HasPrefix(cwd, d+"/") {
+		return cwd + "/" + p[2:]
+	}
+	return d + "/" + p[2:]
 }
 
 // maxLinks is the most links realPath follows for one path, as many as
@@ -265,7 +283,17 @@ func (e *pathEnv) realPath(p string) string {
 			cur = path.Join(append([]string{next}, todo...)...)
 			break
 		}
-		if fi.Mode()&os.ModeSymlink == 0 {
+		if e.win && strings.Contains(part, "~") {
+			// A short name (CLAUDE~1 for .claude) is the folder's long one.
+			step()
+			if long := longName(next); long != "" {
+				next = path.Join(cur, long)
+			}
+		}
+		if fi.Mode()&os.ModeSymlink == 0 && !(e.win && fi.Mode()&os.ModeIrregular != 0) {
+			// Not a link; on Windows a junction (mklink /J, New-Item
+			// -ItemType Junction) is not one to Go, but it leads elsewhere
+			// as a link does, and Readlink reads it.
 			cur = next
 			continue
 		}

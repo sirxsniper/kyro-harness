@@ -43,9 +43,13 @@ func TestSkillFolderWriteAsksInBypass(t *testing.T) {
 			t.Fatalf("Bypass asks: %+v", ui.asked)
 		}
 		for _, got := range []string{ran, wrote} {
-			if !strings.HasPrefix(got, "The user declined this action.") || !strings.Contains(got, use) || strings.Contains(got, tools.NoWayAround) {
+			if !strings.HasPrefix(got, "The user declined this action.") || !strings.Contains(got, use) || strings.Contains(got, tools.NoWayAround) ||
+				!strings.Contains(got, "Otherwise do not try to reach the same effect another way (git, a copy, a script") {
 				t.Fatalf("after a no: %q", got)
 			}
+		}
+		if !strings.Contains(ran, "so none of that line ran") || strings.Contains(wrote, "that line") {
+			t.Fatalf("the line and the file: %q, %q", ran, wrote)
 		}
 		if a.UnaskedCalls() != 0 {
 			t.Fatalf("unasked %d", a.UnaskedCalls())
@@ -56,5 +60,30 @@ func TestSkillFolderWriteAsksInBypass(t *testing.T) {
 	callTool(t, a, ui, "run_shell_command", map[string]any{"command": line})
 	if b, err := os.ReadFile(filepath.Join(root, ".pi", "skills", "x", "SKILL.md")); err != nil || strings.TrimSpace(string(b)) != "ran" || len(ui.asked) != 1 {
 		t.Fatalf("a yes writes: %q %v, asked %d", b, err, len(ui.asked))
+	}
+}
+
+// The reason a no comes with is a sentence of its own: Kyro's --rpc mode
+// gives "the user declined" with no full stop, and the line read "They
+// said: the user declined Nothing was written ...". A change to a file a
+// skill folder holds already is answered with the plain words after a no.
+func TestDeclinedReasonEndsItsSentence(t *testing.T) {
+	ui := &recUI{answers: []PermissionAnswer{{Allow: false, Reason: "the user declined"}, {Allow: false, Reason: "not now!"}, {Allow: false}}}
+	a, root := newTestAgent(t, "http://127.0.0.1:1", permission.Full, ui, false)
+	got, _ := callTool(t, a, ui, "run_shell_command", map[string]any{"command": "mkdir -p .pi/skills/x && echo ran > .pi/skills/x/SKILL.md"})
+	if !strings.HasPrefix(got, "The user declined this action. They said: the user declined. Nothing was written into the skill folder .pi/skills") {
+		t.Fatalf("no full stop: %q", got)
+	}
+	got, _ = callTool(t, a, ui, "write_file", map[string]any{"file_path": ".claude/skills/y/SKILL.md", "content": "y"})
+	if !strings.HasPrefix(got, "The user declined this action. They said: not now! Nothing was written") {
+		t.Fatalf("its own stop: %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".claude", "skills", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(root, ".claude", "skills", "x", "SKILL.md"), []byte("---\nname: x\n---\nold\n"), 0o644)
+	got, _ = callTool(t, a, ui, "edit", map[string]any{"file_path": ".claude/skills/x/SKILL.md", "old_string": "old", "new_string": "new"})
+	if got != "The user declined this action. "+tools.NoWayAround || len(ui.asked) != 3 || !strings.HasPrefix(ui.asked[2].Verdict.Ask, "Change .claude/skills/x/SKILL.md in the skill folder .claude/skills?") {
+		t.Fatalf("a change: %q, asked %+v", got, ui.asked)
 	}
 }
