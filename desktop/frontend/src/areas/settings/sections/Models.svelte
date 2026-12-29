@@ -4,6 +4,7 @@
   // Kyro account), the model for each job, the Kyro console's switches,
   // the connection. Everything here is the engine's: /settings' rows and
   // the pickers and fields they open.
+  import { untrack } from "svelte";
   import type { PromptOption } from "../../../lib/contract";
   import { settings } from "../ctx.svelte";
   import type { Step } from "../engine.svelte";
@@ -156,6 +157,19 @@
         return [id + ": chat", ...more].join(", ");
       })
       .join("; ");
+  });
+  // The console's sign-in changes after the flow that started it has ended
+  // (a device sign-in is approved later; a sign-out): the Kyro Cloud card
+  // follows the session's state, and the servers' rows, which say the same
+  // sign-in ("Signed in as …", "no key"), are read again with it, not a
+  // step behind.
+  let cloudSeen: string | undefined;
+  $effect(() => {
+    const now = `${cloud?.state ?? ""}|${cloud?.console ?? ""}|${cloud?.line ?? ""}`;
+    untrack(() => {
+      if (cloudSeen !== undefined && now !== cloudSeen && engine.lists.servers) engine.stale.servers = true;
+      cloudSeen = now;
+    });
   });
   const cloudHas = $derived([cloudChat, cloud?.pictures ? "pictures" : "", cloud?.songs ? "songs" : ""].filter(Boolean).join(" · "));
   /** Show folder: the engine makes Kyro Cloud's folder when nothing was saved in it yet (desktop.cloud_folder), then
