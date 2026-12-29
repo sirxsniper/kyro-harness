@@ -247,7 +247,7 @@ func TestWindowsPathFormsAsk(t *testing.T) {
 			t.Errorf("%s: %+v", p, v)
 		}
 	}
-	for _, line := range []string{`git clone https://x/y .pi/skills./x`, `git clone https://x/y '\\?\D:\work\proj\.pi\skills\x'`, `git clone https://x/y 'D:.pi\skills\x'`, `git clone https://x/y .kyro./x`} {
+	for _, line := range []string{`git clone https://x/y .pi/skills./x`, `git clone https://x/y '\\?\D:\work\proj\.pi\skills\x'`, `git clone https://x/y 'D:.pi\skills\x'`, `git clone https://x/y .kyro./skills`, `git clone https://x/y .kyro.`} {
 		if v := c.Shell(line); v.Decision != AskUser || v.Category != CatKyro {
 			t.Errorf("%q: %+v", line, v)
 		}

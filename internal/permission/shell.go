@@ -2508,6 +2508,12 @@ func (cl *classifier) writeCat(a arg, sc *scope) Category {
 	if !cl.moving && cl.skillAt(abs, a.val) {
 		return CatKyro
 	}
+	if cl.planWrite == planDir && cl.pe.projectKyroDir(abs) && !cl.linked {
+		// mkdir -p .kyro makes an empty folder (or nothing, when it is
+		// there): no file Kyro reads (kd-014: asked every time in Bypass).
+		cl.countProjWrite(abs)
+		return CatShell
+	}
 	if cl.ownAt(abs) {
 		cl.ownHits++
 		return CatKyro
