@@ -343,11 +343,15 @@ func reservedName(name string) bool {
 		base = base[:i]
 	}
 	switch base {
-	case "CON", "PRN", "AUX", "NUL":
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
 		return true
 	}
-	if len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '1' && base[3] <= '9' {
-		return true
+	if strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT") {
+		// COM1…COM9, and the superscript ¹ ² ³ Windows reads as digits too.
+		switch strings.TrimSpace(base[3:]) {
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³":
+			return true
+		}
 	}
 	return false
 }

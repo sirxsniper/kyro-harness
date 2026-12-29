@@ -777,27 +777,46 @@ func detectClaudePlugin(root string, names []string, have map[string]bool, lay L
 			lay.Agents = append(lay.Agents, readDoc(root, n, "agents/"))
 		}
 	}
-	// MCP servers.
-	if b, err := os.ReadFile(filepath.Join(root, ".mcp.json")); err == nil {
-		readClaudeServers(b, &lay)
-	} else if len(m.MCPServers) > 0 {
+	// MCP servers: plugin.json's own and .mcp.json's, merged as Claude
+	// Code does (.mcp.json's win a name both have); what cannot be read is
+	// said, never dropped unsaid.
+	unread := func(what string) {
+		lay.Skipped = append(lay.Skipped, Skipped{what, "it could not be read as JSON Kyro knows"})
+	}
+	if len(m.MCPServers) > 0 {
 		if s := string(m.MCPServers); strings.HasPrefix(strings.TrimSpace(s), "{") {
-			readClaudeServers(m.MCPServers, &lay)
+			if !readClaudeServers(m.MCPServers, &lay) {
+				unread("MCP servers in plugin.json")
+			}
 		} else {
 			for _, p := range rawPaths(m.MCPServers) {
 				if strings.HasSuffix(p, ".mcpb") || strings.HasSuffix(p, ".dxt") || strings.HasPrefix(p, "https://") {
 					lay.Skipped = append(lay.Skipped, Skipped{"MCP bundle " + p, "Kyro cannot fetch or run this kind of source"})
-				} else if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cleanPath(p)))); err == nil {
-					readClaudeServers(b, &lay)
+				} else if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cleanPath(p)))); err != nil || !readClaudeServers(b, &lay) {
+					unread("MCP servers in " + p)
 				}
 			}
 		}
 	}
-	// Hooks.
+	if b, err := os.ReadFile(filepath.Join(root, ".mcp.json")); err == nil && !readClaudeServers(b, &lay) {
+		unread("MCP servers in .mcp.json")
+	}
+	// Hooks: hooks/hooks.json, and plugin.json's own (inline, or the files
+	// it names).
 	if b, err := os.ReadFile(filepath.Join(root, "hooks", "hooks.json")); err == nil {
-		readClaudeHooks(b, &lay)
+		if !readClaudeHooks(b, &lay) {
+			unread("hooks in hooks/hooks.json")
+		}
 	} else if s := strings.TrimSpace(string(m.Hooks)); strings.HasPrefix(s, "{") {
-		readClaudeHooks(m.Hooks, &lay)
+		if !readClaudeHooks(m.Hooks, &lay) {
+			unread("hooks in plugin.json")
+		}
+	} else {
+		for _, p := range rawPaths(m.Hooks) {
+			if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cleanPath(p)))); err != nil || !readClaudeHooks(b, &lay) {
+				unread("hooks in " + p)
+			}
+		}
 	}
 	// What Kyro leaves out.
 	if have[".lsp.json"] || len(m.LSPServers) > 0 {
@@ -868,10 +887,10 @@ func readDoc(root, n, prefix string) Found {
 }
 
 // readClaudeServers reads .mcp.json (the mcpServers wrapper optional).
-func readClaudeServers(b []byte, lay *Layout) {
+func readClaudeServers(b []byte, lay *Layout) bool {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(b, &top) != nil {
-		return
+		return false
 	}
 	if inner, ok := top["mcpServers"]; ok {
 		top = nil
@@ -888,6 +907,7 @@ func readClaudeServers(b []byte, lay *Layout) {
 			HeadersHelper string            `json:"headersHelper"`
 		}
 		if json.Unmarshal(raw, &s) != nil {
+			lay.Skipped = append(lay.Skipped, Skipped{"MCP server " + name, "its settings could not be read"})
 			continue
 		}
 		switch {
@@ -898,18 +918,20 @@ func readClaudeServers(b []byte, lay *Layout) {
 			lay.Skipped = append(lay.Skipped, Skipped{"MCP server " + name + " (headersHelper)", "Kyro cannot fetch or run this kind of source"})
 			continue
 		case s.Command == "" && s.URL == "":
+			lay.Skipped = append(lay.Skipped, Skipped{"MCP server " + name, "it has no command or url"})
 			continue
 		}
 		lay.Servers[name] = config.MCPServer{Command: s.Command, Args: s.Args, Env: s.Env, URL: s.URL, Headers: s.Headers}
 	}
+	return true
 }
 
 // readClaudeHooks reads hooks/hooks.json: {"hooks": {Event: [{matcher,
 // hooks: [{type, command, timeout}]}]}} (the wrapper optional).
-func readClaudeHooks(b []byte, lay *Layout) {
+func readClaudeHooks(b []byte, lay *Layout) bool {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(b, &top) != nil {
-		return
+		return false
 	}
 	if inner, ok := top["hooks"]; ok {
 		top = nil
@@ -932,6 +954,7 @@ func readClaudeHooks(b []byte, lay *Layout) {
 			} `json:"hooks"`
 		}
 		if json.Unmarshal(top[event], &groups) != nil {
+			lay.Skipped = append(lay.Skipped, Skipped{"hooks for " + event, "they could not be read"})
 			continue
 		}
 		for _, g := range groups {
@@ -944,6 +967,7 @@ func readClaudeHooks(b []byte, lay *Layout) {
 			}
 		}
 	}
+	return true
 }
 
 func joinCommand(args []string) string {

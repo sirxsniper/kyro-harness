@@ -337,3 +337,42 @@ func TestClaudeArgsHeuristic(t *testing.T) {
 		}
 	}
 }
+
+// A Claude plugin's servers in plugin.json and in .mcp.json are both
+// imported, as Claude Code merges them; servers or hooks that cannot be
+// read are said under "Not imported", never dropped unsaid.
+func TestClaudePluginServersMergedAndUnreadSaid(t *testing.T) {
+	env := newEnv(t)
+	src := filepath.Join(t.TempDir(), "both")
+	writeAll(t, src, map[string]string{
+		".claude-plugin/plugin.json": `{"name":"both","mcpServers":{"inline":{"command":"node","args":["i.js"]}}}`,
+		".mcp.json":                  `{"mcpServers":{"file":{"command":"node","args":["f.js"]},"empty":{}}}`,
+		"skills/both/SKILL.md":       skillMD("both", "Both.", "x"),
+	})
+	res, err := env.add(Request{Source: src, Yes: true}, nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, env.said())
+	}
+	if strings.Join(res.Servers, ",") != "file,inline" || !strings.Contains(env.said(), "Not imported: MCP server empty: it has no command or url") {
+		t.Fatalf("servers %v\n%s", res.Servers, env.said())
+	}
+	bad := filepath.Join(t.TempDir(), "bad")
+	writeAll(t, bad, map[string]string{
+		".claude-plugin/plugin.json": `{"name":"bad"}`,
+		".mcp.json":                  `{"mcpServers":{"x":{"command":"a\q"}}}`,
+		"hooks/hooks.json":           `{"hooks":{"SessionStart":`,
+		"skills/bad/SKILL.md":        skillMD("bad", "Bad.", "x"),
+	})
+	env.out = nil
+	if _, err := env.add(Request{Source: bad, Yes: true}, nil); err != nil {
+		t.Fatalf("%v\n%s", err, env.said())
+	}
+	for _, want := range []string{"Not imported: MCP servers in .mcp.json: it could not be read", "Not imported: hooks in hooks/hooks.json: it could not be read"} {
+		if !strings.Contains(env.said(), want) {
+			t.Errorf("lacks %q:\n%s", want, env.said())
+		}
+	}
+	if strings.Contains(env.said(), "Not imported: nothing") {
+		t.Fatalf("said nothing was left out:\n%s", env.said())
+	}
+}

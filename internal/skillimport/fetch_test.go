@@ -352,3 +352,28 @@ func TestArchiveCaps(t *testing.T) {
 		t.Fatalf("left: %v", n)
 	}
 }
+
+// An archive with two names that differ only in case (one file on Windows
+// and macOS), or a name Windows keeps for a device (CONIN$, COM¹), is not
+// unpacked; nothing is installed.
+func TestArchiveCaseAndDeviceNames(t *testing.T) {
+	env := newEnv(t)
+	for want, entries := range map[string]map[string]string{
+		"differ only in case": {"skills/demo/SKILL.md": skillMD("demo", "D.", "x"), "skills/Demo/notes.md": "x"},
+		"cannot hold":         {"skills/demo/SKILL.md": skillMD("demo", "D.", "x"), "skills/demo/CONIN$": "x"},
+		"cannot hold ":        {"skills/demo/SKILL.md": skillMD("demo", "D.", "x"), "skills/demo/COM¹.md": "x"},
+	} {
+		z := zipFile(t, entries, nil)
+		_, err := env.add(Request{Source: z, Yes: true}, nil)
+		if err == nil || !strings.Contains(err.Error(), strings.TrimSpace(want)) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+	if entries, _ := os.ReadDir(env.plugins()); len(entries) != 0 {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("installed: %v", names)
+	}
+}

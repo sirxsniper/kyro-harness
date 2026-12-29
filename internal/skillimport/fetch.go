@@ -931,6 +931,7 @@ func (st *stage) unpack(file string) error {
 	f.Seek(0, io.SeekStart)
 	lim := st.e.o.Limits
 	count, total := 0, int64(0)
+	cased := map[string]string{} // a name in lower case, as the archive spells it
 	add := func(name string, size int64) (string, error) {
 		name = strings.ReplaceAll(name, `\`, "/")
 		if !inside(name) {
@@ -944,10 +945,18 @@ func (st *stage) unpack(file string) error {
 		if packed > 0 && total > 100*packed && total > 1<<20 {
 			return "", fmt.Errorf("the archive unpacks to more than 100 times its size, so Kyro does not unpack it")
 		}
-		for _, part := range strings.Split(strings.TrimSuffix(name, "/"), "/") {
+		parts := strings.Split(strings.TrimSuffix(name, "/"), "/")
+		for i, part := range parts {
 			if reservedName(part) || !plainPart(part) {
 				return "", fmt.Errorf("the archive has a file Windows cannot hold (%s), so Kyro does not unpack it", cutLine(name, 160))
 			}
+			// Two names that differ only in case are one file on Windows
+			// and macOS: the later would replace the earlier unsaid.
+			p := strings.Join(parts[:i+1], "/")
+			if was, ok := cased[strings.ToLower(p)]; ok && was != p {
+				return "", fmt.Errorf("the archive has two files whose names differ only in case (%s and %s), so Kyro does not unpack it", cutLine(was, 80), cutLine(p, 80))
+			}
+			cased[strings.ToLower(p)] = p
 		}
 		to := filepath.Join(st.src, filepath.FromSlash(name))
 		if rel, err := filepath.Rel(st.src, to); err != nil || !inside(rel) {
