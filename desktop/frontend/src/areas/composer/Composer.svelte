@@ -259,7 +259,25 @@
     if (!want || want === "machine") return;
     const which: Popover = want === "model" ? "options" : (want as Popover);
     if (open === which && !(want === "model" && flyout !== "model")) return;
-    queueMicrotask(() => show(which, want === "model" ? "model" : undefined, true));
+    // (still asked by then: a closed model flyout's ask ends below)
+    queueMicrotask(() => host.popover === want && show(which, want === "model" ? "model" : undefined, true));
+  });
+
+  // The model flyout the window asked for (the status bar's model, /model):
+  // once it closes (a model picked, Esc), that ask is done and Options goes
+  // with it. The ask stayed, so the flyout opened again at once and Options
+  // stayed over the conversation whatever was pressed.
+  let askedModel = false;
+  $effect(() => {
+    const f = flyout;
+    untrack(() => {
+      if (f && host.popover === "model") askedModel = true;
+      else if (!f && askedModel) {
+        askedModel = false;
+        if (host.popover === "model") host.popover = "";
+        if (pops.options?.matches(":popover-open")) pops.options.hidePopover();
+      }
+    });
   });
 
   // ---- a card docks in the box's place: the popovers close; keys typed
