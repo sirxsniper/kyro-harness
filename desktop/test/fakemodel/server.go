@@ -331,7 +331,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, rec Request, api s
 		return
 	}
 	rec.Model, rec.Stream, rec.Tools, rec.System, rec.Messages = p.model, p.stream, p.tools, p.system, p.messages
-	rec.LastRole, rec.User, rec.ToolResult, rec.ToolName, rec.ToolResults = p.lastRole, p.user, p.toolResult, p.toolName, p.results
+	rec.LastRole, rec.User, rec.Notes, rec.ToolResult, rec.ToolName, rec.ToolResults = p.lastRole, p.user, p.notes, p.toolResult, p.toolName, p.results
 	rec.Images, rec.ImagesLast, rec.Effort, rec.MaxTokens = p.images, p.imagesLast, p.effort, p.maxTokens
 	t, m, sc := s.pick(api, p)
 	rec.Turn = t.Name

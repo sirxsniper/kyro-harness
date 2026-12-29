@@ -65,7 +65,9 @@ type Model struct {
 // Match says which requests a turn answers. Every field set must hold.
 type Match struct {
 	// User is a regular expression on the newest user message's text, for
-	// a request whose last message is the user's.
+	// a request whose last message is the user's: the user's words, without
+	// the notes Kyro adds after them (today's date on a conversation's first
+	// message, what memory knows); Any sees those.
 	User string `json:"user,omitempty"`
 	// ToolResult is a regular expression on the newest tool result's text,
 	// for a request whose last message is a tool result.
@@ -132,8 +134,9 @@ type Step struct {
 	Reasoning string `json:"reasoning,omitempty"`
 	// LongReasoning is that many tokens of generated thinking.
 	LongReasoning int `json:"long_reasoning,omitempty"`
-	// Text is streamed as the reply. {{user}}, {{tool_result}}, {{tool}},
-	// {{model}} and {{n}} (the request's number) are filled in.
+	// Text is streamed as the reply. {{user}} (the user's words, as User
+	// matches them), {{tool_result}}, {{tool}}, {{model}} and {{n}} (the
+	// request's number) are filled in.
 	Text string `json:"text,omitempty"`
 	// Long is that many tokens of generated reply ("w1 w2 …", one token a
 	// word), for long outputs and the streaming measurement.

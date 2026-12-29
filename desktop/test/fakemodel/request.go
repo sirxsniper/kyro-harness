@@ -23,8 +23,13 @@ type Request struct {
 	Messages int `json:"messages,omitempty"`
 	// LastRole is the role of the last message: user, tool or assistant.
 	LastRole string `json:"last_role,omitempty"`
-	// User is the newest user message's text.
+	// User is the newest user message's text: what the user wrote, without
+	// the notes Kyro adds after it (Notes).
 	User string `json:"user,omitempty"`
+	// Notes are the notes Kyro added at the end of the newest user message
+	// (today's date, what memory knows, guidance), each in its
+	// <system-reminder> block as sent.
+	Notes string `json:"notes,omitempty"`
 	// ToolResult and ToolName are the newest tool result's text and tool,
 	// when the last message is a tool result (or results: the last one).
 	ToolResult string `json:"tool_result,omitempty"`
@@ -64,6 +69,7 @@ type parsed struct {
 	messages   int
 	lastRole   string
 	user       string
+	notes      string
 	toolResult string
 	toolName   string
 	results    map[string]string
@@ -120,7 +126,8 @@ func openAIRequest(b []byte) (parsed, error) {
 			}
 			p.system += text
 		case "user":
-			p.user, p.imagesLast = text, imgs
+			p.imagesLast = imgs
+			p.user, p.notes = splitNotes(text)
 		case "assistant":
 			lastAssistant = i
 			for _, c := range m.ToolCalls {
@@ -171,9 +178,7 @@ func openAIContent(raw json.RawMessage) (string, int) {
 	for _, pt := range parts {
 		switch pt.Type {
 		case "text", "input_text":
-			if b.Len() > 0 {
-				b.WriteString("\n")
-			}
+			b.WriteString(partSep(b.Len(), pt.Text))
 			b.WriteString(pt.Text)
 		case "image_url", "input_image", "image":
 			imgs++
@@ -229,13 +234,14 @@ func anthropicRequest(b []byte) (parsed, error) {
 					p.results[tr.id] = tr.text
 					p.toolResult, p.toolName = tr.text, callName[tr.id]
 				}
-				if strings.TrimSpace(text) != "" {
+				if words, notes := splitNotes(text); strings.TrimSpace(words) != "" {
 					// Text beside the results: a message the user added.
-					p.user = text
+					p.user, p.notes = words, notes
 				}
 				continue
 			}
-			p.user, p.imagesLast, p.lastRole = text, imgs, "user"
+			p.imagesLast, p.lastRole = imgs, "user"
+			p.user, p.notes = splitNotes(text)
 		case "assistant":
 			p.lastRole = "assistant"
 		}
@@ -276,9 +282,7 @@ func anthropicContent(raw json.RawMessage, results *[]toolResult) (string, int, 
 	for _, bl := range blocks {
 		switch bl.Type {
 		case "text":
-			if b.Len() > 0 {
-				b.WriteString("\n")
-			}
+			b.WriteString(partSep(b.Len(), bl.Text))
 			b.WriteString(bl.Text)
 		case "image":
 			imgs++
@@ -293,4 +297,38 @@ func anthropicContent(raw json.RawMessage, results *[]toolResult) (string, int, 
 		}
 	}
 	return b.String(), imgs, uses
+}
+
+// noteOpen starts a note Kyro adds at the end of a message for the model
+// (provider.NoteOpen): "\n\n<system-reminder>" in its text, or a text block
+// of its own that starts with it. What the user typed never starts one:
+// Kyro moves such a marker in by a space.
+const noteOpen = "<system-reminder>"
+
+// partSep goes between a message's text parts: a new line, or a paragraph
+// before a note in a block of its own, so the text reads as it would in one
+// string.
+func partSep(written int, next string) string {
+	switch {
+	case written == 0:
+		return ""
+	case strings.HasPrefix(next, noteOpen):
+		return "\n\n"
+	}
+	return "\n"
+}
+
+// splitNotes is a user message's text as the user wrote it and the notes
+// Kyro added after it, so a turn's user pattern and {{user}} see the user's
+// words alone: the first message of a conversation carries today's date, a
+// message naming something memory knows what it knows.
+func splitNotes(s string) (words, notes string) {
+	if strings.HasPrefix(s, noteOpen) {
+		return "", s
+	}
+	i := strings.Index(s, "\n\n"+noteOpen)
+	if i < 0 {
+		return s, ""
+	}
+	return s[:i], s[i+2:]
 }

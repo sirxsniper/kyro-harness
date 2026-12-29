@@ -410,6 +410,65 @@ func TestNotStreamed(t *testing.T) {
 	}
 }
 
+// The notes Kyro adds after a user message (today's date at a conversation's
+// first message) are not the user's words: a turn's user pattern and
+// {{user}} see the words alone, as typed, and the record keeps the notes
+// apart; both APIs, a note in the text or in a part or block of its own.
+func TestKyrosNotesAreNotTheUsersWords(t *testing.T) {
+	s := start(t, &Script{
+		Turns:   []Turn{{Name: "exact", Match: Match{User: "^write one$"}, Reply: []Step{{Text: "matched {{user}}."}}}},
+		Default: &Turn{Reply: []Step{{Text: "Fake reply to: {{user}}"}}},
+	})
+	date := "<system-reminder>\n[Kyro] Today is Tuesday 29 December 2026.\n</system-reminder>"
+	ask := func(body map[string]any) string {
+		resp, err := postChat(t, s, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		r, _ := readOAI(t, resp.Body)
+		return r.content
+	}
+	if got := ask(chatBody("write one\n\n"+date, nil)); got != "matched write one." {
+		t.Fatalf("openai: %q", got)
+	}
+	parts := []any{map[string]any{"type": "text", "text": "write one"}, map[string]any{"type": "text", "text": date}}
+	if got := ask(chatBody("", map[string]any{"messages": []any{map[string]any{"role": "user", "content": parts}}})); got != "matched write one." {
+		t.Fatalf("openai parts: %q", got)
+	}
+	// What the user typed with a marker of its own (Kyro moves it in by a space) is all words.
+	typed := "see\n\n <system-reminder> here"
+	if got := ask(chatBody(typed, nil)); got != "Fake reply to: "+typed {
+		t.Fatalf("typed marker: %q", got)
+	}
+	// Anthropic: the note in a text block of its own (provider.antNoteBlocks).
+	b, _ := json.Marshal(map[string]any{"model": "fake-model", "max_tokens": 100, "messages": []any{map[string]any{"role": "user", "content": parts}}})
+	req, _ := http.NewRequest("POST", "http://"+s.Addr()+"/v1/messages", bytes.NewReader(b))
+	req.Header.Set("anthropic-version", "2023-06-01")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(out), "matched write one.") {
+		t.Fatalf("anthropic: %s", out)
+	}
+	got := s.Chats()
+	if len(got) != 4 {
+		t.Fatalf("%d chats", len(got))
+	}
+	for i, q := range got {
+		user, notes := "write one", date
+		if i == 2 {
+			user, notes = typed, ""
+		}
+		if q.User != user || q.Notes != notes {
+			t.Fatalf("chat %d: user %q notes %q", i+1, q.User, q.Notes)
+		}
+	}
+}
+
 func TestAnthropicMessagesStream(t *testing.T) {
 	s := start(t, &Script{Models: []Model{{ID: "claude-fake", Context: 200000, MaxOutput: 64000, Vision: true, Reasoning: true, Efforts: []string{"low", "high"}}},
 		Turns: []Turn{
