@@ -116,6 +116,12 @@
     menuOpen = true;
   }
 
+  /** A right-click on a row: its ⋯ menu, under the row (the window has no menu of its own there). */
+  function context(e: MouseEvent, label: string, items: MenuItem[]) {
+    e.preventDefault();
+    showMenu(e, label, items);
+  }
+
   function rowMenu(r: Row, g: Group): MenuItem[] {
     const s = r.session;
     const items: MenuItem[] = [];
@@ -297,7 +303,8 @@
 {#snippet project(g: Group)}
   {const isOpen = $derived(expanded(g))}
   <div class="prow">
-    <button type="button" class="project" aria-expanded={isOpen} onclick={() => (open[g.project.folder] = !isOpen)}>
+    <!-- a right-click opens the row's ⋯ menu where the row is -->
+    <button type="button" class="project" aria-expanded={isOpen} onclick={() => (open[g.project.folder] = !isOpen)} oncontextmenu={(e) => context(e, g.project.name, projectMenu(g))}>
       <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={12} />
       <Icon name="folder" size={14} />
       <span class="pname" title={g.project.folder}>{g.project.name}</span>
@@ -311,7 +318,7 @@
       {const m = $derived(mark(r.session))}
       {const sel = $derived(!!r.session && r.session.id === app.sessions.activeId)}
       <div class={["srow", { sel }]}>
-        <button type="button" class="session" aria-current={sel ? "page" : undefined} onclick={() => pick(r, g)} ondblclick={() => r.session && (app.ui.rename = r.session.id)}>
+        <button type="button" class="session" aria-current={sel ? "page" : undefined} onclick={() => pick(r, g)} ondblclick={() => r.session && (app.ui.rename = r.session.id)} oncontextmenu={(e) => context(e, r.title, rowMenu(r, g))}>
           {#if sel}<span class="pill" aria-hidden="true"></span>{/if}
           <span class="stitle">{r.title}</span>
           <span class="smark">

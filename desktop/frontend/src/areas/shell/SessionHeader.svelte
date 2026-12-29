@@ -118,7 +118,8 @@
           onblur={rename} />
       </label>
     {:else}
-      <h1 ondblclick={startRename} title={title}>{title}</h1>
+      <!-- a right-click: the session's ⋯ menu -->
+      <h1 ondblclick={startRename} oncontextmenu={(e) => { e.preventDefault(); more = true; }} title={title}>{title}</h1>
     {/if}
     <div class="meta">
       {#if branch}<span class="branch"><Icon name="branch" size={12} />{branch}</span>{/if}
