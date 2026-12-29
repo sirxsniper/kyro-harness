@@ -13,6 +13,8 @@ Settings has a new **Skills** section, after Extensions. It works with no projec
 - A change applies to new conversations. An open session that is not working loads it at once; one that is working loads it once its turn is over.
 - Each app's yes to an import's hooks and MCP servers is its own, for what they run then: Kyro Desktop's switch never changes Kyro Code's, and an update in either app that changes what runs needs a new yes in both.
 - In a conversation, "add this skill <link>" works too: the same one question shows in the window, what the import would run shown exactly as written, and the conversation says to turn its programs on with **Turn on…** in its row in Settings › Skills. A link the model found by itself is always shown to you first, in every mode: Kyro asks whether to look at it before anything is fetched, then asks about the install.
+- A no holds: a no to looking at a link holds for the rest of the turn, and the model is told that a no to an install covers every other way too (git, a download, a copy).
+- **Skill folders are asked about.** A write into a skill folder by anything but Kyro's own install (the model cloning a repository into `.pi\skills`, copying into `.claude\skills`, a download there) is asked every time, in every mode, Bypass included, as a change to your instructions is: "Write .pi/skills/pi-skills into the skill folder .pi/skills, outside Kyro's own install? Kyro's own install keeps skills on its Skills list, with on/off and updates; skills put there by hand get no updates. Say No and Kyro can install them that way." After a no, the model is told to install through Kyro instead, which asks its own question. The skill folders are a project's `.kyro\skills`, `.kyro\plugins`, `.agents\skills`, `.claude\skills` and `.pi\skills`, your `~\.agents\skills`, `~\.claude\skills`, `~\.claude\plugins` and `~\.pi\agent\skills`, and Kyro's own, also where a link or a junction leads them. A change to a file a skill folder already holds is asked too; reading one asks nothing.
 - Skills are guidance: the model reads one when a task needs it, and nothing in a skill runs by itself.
 - **Other apps' skill folders** (read in place) moved here from Extensions. Extensions keeps MCP servers, plugins, hooks, your agents and your commands, with a row that leads to Skills.
 
@@ -27,6 +29,8 @@ Settings has a new **Memory** section, after Skills. It works with no project op
 - Notes saved before this version are no longer read in every conversation either. A rule for how Kyro should work ("always use pnpm", "answer in British English") belongs in your instructions (Settings › Instructions), which Kyro reads every time; in a conversation, Kyro asks before it puts one there.
 - Saving the same subject again updates the note instead of saving it twice; the old text can be brought back with Undo. Passwords, keys and tokens are never kept, also when written loosely ("root pw: …", "Wi-Fi key: …").
 - **Shared with Kyro Code.** The installed Kyro Desktop and Kyro Code on the same computer keep one memory and the same skills added from links (in `~\.kyro`). Each app keeps its own switches: a shared skill that Kyro Code has turned off says "off in Kyro Code". Turning sharing off asks first and says what stays with Kyro Code (its notes and its skills added from links, nothing deleted); Settings › Skills says so while it is off. The portable app keeps its own memory.
+- A note about a machine or about you is kept for every project, whatever scope the model gives it, also when it updates one.
+- A password typed in the conversation ("my root password on the Proxmox host … is …") is held for that session only, and the model is told memory never keeps it.
 - The memory tool is called Memory in the conversation, also in conversations saved before.
 - The section that was "Instructions and memory" is now **Instructions**, with a row that leads to Memory.
 
@@ -42,6 +46,11 @@ Kyro Cloud is for a Kyro account signed in on the Kyro console (kyro.skynest.uk)
 - Files are saved in Kyro Desktop's own folder, under `media\<project>` (`%APPDATA%\Kyro Desktop\media\<project>`; the portable app's `Kyro Desktop Data\media\<project>`), and the model is told each file's path. Kyro never deletes anything there.
 - Making a picture or a song sends your words, and maybe pictures, to the console: it is asked in Ask and allowed in Auto. A picture from outside the project is asked about in Auto too, and one on another computer's share is never sent.
 - Signed out, or with only other servers or a console set up with an API key, there is no Sparky and Kyro cannot make pictures or songs.
+
+## Fixed
+
+- The status bar's own command (Settings › Appearance) shows its line when Kyro Desktop is started from the Start menu or PowerShell, where Git's `sh` is not on PATH: it runs with Git Bash, or PowerShell where there is no Git.
+- A background or tracked agent shows as one work item, never two with one left running for good.
 
 ## Updating from 0.1.2
 
@@ -77,7 +86,7 @@ To remove it, use Settings › Apps › Installed apps › Kyro Desktop › Unin
 - A song file changed on disk to one of the same size says "no longer at …" only once its card comes into view, not as the conversation opens.
 - Songs and animations play only in Kyro Desktop's window. With remote control on, the console's page (also on a phone) shows the pictures Kyro Cloud made, an animation as its still, but never gets the songs or the animations themselves. Playing them on an iPhone is not part of Kyro Desktop.
 - With Share with Kyro Code on, **Check for updates** looks at the shared imports first; Kyro Desktop's own imports (a Kyro Code skill imported into it) are looked at on the next press when the shared ones had updates.
-- Memory and CPU use: see the 0.1.1 notes. This release was not measured again in the window.
+- Memory and CPU use as the 0.1.1 notes say. Measured again for this release in the window with a local model writing 536 tokens a second: about 357 MB with one idle session, 0.1 % of one core idle, and about a third of one core (34 %) while the reply streams.
 - When several cards wait at once, the one shown does not yet say "1 more waiting".
 - A model server that refuses every request that offers tools gets an error on each turn; Kyro does not yet try again without tools.
 - The Anthropic API is used directly only at api.anthropic.com; any other address is spoken to as an OpenAI-compatible server.
