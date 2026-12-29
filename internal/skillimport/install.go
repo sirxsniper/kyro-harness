@@ -257,6 +257,7 @@ func (e *Engine) Add(ctx context.Context, r Request, a Asker) (Result, error) {
 	res.ProgramsOn = withPrograms && programs
 	res.Bytes, res.Took = plan.bytes(), time.Since(begun)
 	res.Report = detail
+	res.Unasked = !ask && !plan.Picked
 	return res, nil
 }
 
@@ -2022,6 +2023,11 @@ func ResultText(res Result, model bool) string {
 	}
 	if model {
 		text += " New conversations list it; load it now with the skill tool if the task needs it."
+		if res.Unasked {
+			// The tool says Kyro asks first; in Bypass it did not (the
+			// RC live run's model told the user it had asked).
+			text += " The user was not asked (in Bypass one bundle that runs nothing installs without a question): do not say they were."
+		}
 	} else {
 		text += " New conversations list it; a running one can load it now."
 	}

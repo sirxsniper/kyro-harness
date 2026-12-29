@@ -130,6 +130,9 @@ type Result struct {
 	Took  time.Duration
 	// Report is what the preview said.
 	Report string
+	// Unasked: it was installed with no question to the user (Bypass, one
+	// bundle that runs nothing; or -y).
+	Unasked bool
 }
 
 // UpdateOptions say how to update.

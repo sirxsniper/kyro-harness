@@ -302,6 +302,11 @@ func TestBypassSingleSkillNoQuestion(t *testing.T) {
 	if res.IsError || asked != 0 || !strings.Contains(res.Content, "Installed pdf") || !strings.Contains(res.Content, "load it now with the skill tool") {
 		t.Fatalf("asked=%d %+v", asked, res)
 	}
+	// The model hears that no one was asked, so it does not say the user
+	// was (the RC live run's S1 model said "Kyro asked first").
+	if !strings.Contains(res.Content, "The user was not asked (in Bypass one bundle that runs nothing installs without a question): do not say they were.") {
+		t.Fatalf("not told the user was not asked: %s", res.Content)
+	}
 	// Not in Bypass: asked once.
 	src2 := filepath.Join(t.TempDir(), "docx")
 	writeAll(t, src2, map[string]string{"SKILL.md": skillMD("docx", "Word.", "x")})
@@ -312,7 +317,7 @@ func TestBypassSingleSkillNoQuestion(t *testing.T) {
 		}
 		return "Install", nil
 	}), ext.InstallRequest{Source: src2})
-	if res.IsError || asked != 1 {
+	if res.IsError || asked != 1 || strings.Contains(res.Content, "not asked") {
 		t.Fatalf("asked=%d %+v", asked, res)
 	}
 }
