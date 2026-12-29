@@ -148,6 +148,7 @@ type Store struct {
 
 	mu      sync.Mutex
 	dirs    map[string]map[string]*entry // folder -> file name -> what it holds
+	dirAt   map[string]dirSeen           // folder -> when it was last listed, and its time then
 	folders map[string]string            // project slug -> its folder, for .project
 
 	sshMu  sync.Mutex
@@ -156,13 +157,25 @@ type Store struct {
 	sshMod time.Time
 }
 
+// dirSeen is a folder as it was when it was last listed.
+type dirSeen struct {
+	mod, listed time.Time
+}
+
+// relistEvery is how long a folder whose time did not change is taken as
+// it was: every write of Kyro's renames a file into place, which changes
+// the folder's time, so only a file edited in place by hand waits this
+// long to be seen.
+const relistEvery = 30 * time.Second
+
 // entry is one file of the store as it was read.
 type entry struct {
-	size int64
-	mod  time.Time
-	note *Note
-	host *Host
-	meta noteMeta
+	size      int64
+	mod       time.Time
+	note      *Note
+	host      *Host
+	meta      noteMeta
+	wordsMade *noteWords // words(): made for a search
 }
 
 // Open is the memory kept in root.
@@ -173,7 +186,7 @@ func Open(root string, o Options) *Store {
 	if o.MaxNotes <= 0 {
 		o.MaxNotes = 1000
 	}
-	return &Store{root: root, o: o, dirs: map[string]map[string]*entry{}, folders: map[string]string{}}
+	return &Store{root: root, o: o, dirs: map[string]map[string]*entry{}, dirAt: map[string]dirSeen{}, folders: map[string]string{}}
 }
 
 // Root is the folder the store keeps its files in.
@@ -245,14 +258,28 @@ func scopeOf(dir string) (Scope, string) {
 }
 
 // refresh reads a folder's files again where they changed and returns
-// what it holds. Call with s.mu held.
+// what it holds. A folder whose time is as it was when it was listed is
+// not listed again (one stat, not one per file: on Linux and macOS each
+// file's time is a call of its own), but at most every relistEvery. Call
+// with s.mu held.
 func (s *Store) refresh(dir string) map[string]*entry {
 	old := s.dirs[dir]
+	fi, err := os.Stat(filepath.Join(s.root, dir))
+	if err != nil {
+		delete(s.dirs, dir)
+		delete(s.dirAt, dir)
+		return nil
+	}
+	if seen, ok := s.dirAt[dir]; ok && old != nil && seen.mod.Equal(fi.ModTime()) && time.Since(seen.listed) < relistEvery {
+		return old
+	}
 	list, err := os.ReadDir(filepath.Join(s.root, dir))
 	if err != nil {
 		delete(s.dirs, dir)
+		delete(s.dirAt, dir)
 		return nil
 	}
+	s.dirAt[dir] = dirSeen{mod: fi.ModTime(), listed: time.Now()}
 	now := make(map[string]*entry, len(list))
 	for _, e := range list {
 		name := e.Name()
@@ -374,6 +401,46 @@ func (s *Store) Count(project string) (user, proj, hosts int) {
 		}
 	}
 	return user, proj, hosts
+}
+
+// CountFiles is how many notes are yours and how many this project's, by
+// their files' names alone: nothing is read or parsed, so a start can show
+// it at once (Count reads every note).
+func (s *Store) CountFiles(project string) (user, proj int) {
+	if s == nil {
+		return 0, 0
+	}
+	count := func(dir string) int {
+		list, _ := os.ReadDir(filepath.Join(s.root, dir))
+		n := 0
+		for _, e := range list {
+			if name := e.Name(); !e.IsDir() && strings.HasSuffix(name, ".md") && reID.MatchString(strings.TrimSuffix(name, ".md")) {
+				n++
+			}
+		}
+		return n
+	}
+	user = count(userDir)
+	if validSlug(project) {
+		proj = count(project)
+	}
+	return user, proj
+}
+
+// Warm reads yours, the project's and the machines' files ahead of the
+// first message, so that message's recall does not wait for it (a start
+// runs it beside connecting the model).
+func (s *Store) Warm(project string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refresh(userDir)
+	if validSlug(project) {
+		s.refresh(project)
+	}
+	s.refresh(hostsDir)
 }
 
 // lock takes the root's write lock, waiting for another Kyro that holds

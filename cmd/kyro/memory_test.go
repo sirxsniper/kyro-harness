@@ -11,6 +11,7 @@ import (
 
 	"github.com/sirxsniper/kyro-harness/internal/config"
 	"github.com/sirxsniper/kyro-harness/internal/memory"
+	"github.com/sirxsniper/kyro-harness/internal/product"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
@@ -139,5 +140,22 @@ func TestMemoryCLISwitches(t *testing.T) {
 	}
 	if err := runMemory([]string{"list"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The start's one line for notes saved before v0.1.81: what changed, where a
+// rule goes, and where each app lists them.
+func TestPlainNotesLine(t *testing.T) {
+	if plainNotesLine(0) != "" {
+		t.Fatal("a line for none")
+	}
+	if got := plainNotesLine(3); !strings.HasPrefix(got, "3 memory notes saved before Kyro 0.1.81 are no longer read in every conversation") || !strings.Contains(got, "KYRO.md, and /memory moves a note there.") {
+		t.Fatalf("Kyro Code: %q", got)
+	}
+	was := product.Get()
+	product.Set(product.KyroDesktop)
+	defer product.Set(was)
+	if got := plainNotesLine(1); !strings.HasPrefix(got, "1 memory note saved before Kyro 0.1.81 is") || !strings.Contains(got, "Settings › Memory lists them.") {
+		t.Fatalf("Kyro Desktop: %q", got)
 	}
 }

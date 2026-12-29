@@ -718,9 +718,14 @@ func start(f *startFlags) (err error) {
 			s.TakeMemorySettings(fresh)
 		}
 	}
-	memCount := func() int { // yours and this project's, for the screen (the store reads older plain notes too)
-		u, p, _ := memStore.Count(memProject)
+	memCount := func() int { // yours and this project's, for the screen, by the files' names (nothing read)
+		u, p := memStore.CountFiles(memProject)
 		return u + p
+	}
+	oldNotes := ""
+	if on, _ := memoryMode(); on {
+		go memStore.Warm(memProject) // read beside the model's connect, not before the screen
+		oldNotes = plainNotesLine(memory.PlainNotesOnce(memRoot))
 	}
 	shell := tools.DefaultShell()
 	tools.ProbePlatform(shell) // found while the rest loads; the first prompt waits for it
@@ -1024,6 +1029,12 @@ func start(f *startFlags) (err error) {
 			return fmt.Errorf("cannot work on %s: %v", f.host, err)
 		}
 		cfg.Host = h
+	}
+	if oldNotes != "" {
+		if headless {
+			fmt.Fprintln(os.Stderr, "  · "+oldNotes)
+		}
+		startNotice = joinNotes(startNotice, oldNotes)
 	}
 	var sandboxNotes []string
 	cfg.Sandbox, sandboxNotes = sandboxFor(s, f, root, cfg.TmpDir)
@@ -1777,6 +1788,23 @@ func connectOrNil(needsModel bool, f func() (agent.Model, error)) func() (agent.
 		return nil
 	}
 	return f
+}
+
+// plainNotesLine tells, once, that the notes saved before v0.1.81 are no
+// longer read in every conversation ("" for none).
+func plainNotesLine(n int) string {
+	if n == 0 {
+		return ""
+	}
+	what := "1 memory note saved before Kyro 0.1.81 is"
+	if n > 1 {
+		what = fmt.Sprintf("%d memory notes saved before Kyro 0.1.81 are", n)
+	}
+	where := "/memory moves a note there"
+	if product.Get().ID == product.KyroDesktop.ID {
+		where = "Settings › Memory lists them"
+	}
+	return what + " no longer read in every conversation, only when a message names what one is about: a rule among them (\"use pnpm\") belongs in KYRO.md, and " + where + "."
 }
 
 // mergeDesktopMemory copies Kyro Desktop's own memory notes into the memory

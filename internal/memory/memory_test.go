@@ -753,7 +753,14 @@ func BenchmarkRecall(b *testing.B) {
 
 func benchStore(tb testing.TB) *Store {
 	root := tb.TempDir()
-	s := Open(root, Options{SSHConfig: "-", MaxNotes: 5000})
+	// A real ~/.ssh/config of 60 hosts, as a Proxmox user's has.
+	var cfg strings.Builder
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&cfg, "Host ct%d box%d\n  HostName 192.0.3.%d\n  User root\n\n", 100+i, i, i)
+	}
+	sshCfg := filepath.Join(tb.TempDir(), "config")
+	os.WriteFile(sshCfg, []byte(cfg.String()), 0o600)
+	s := Open(root, Options{SSHConfig: sshCfg, MaxNotes: 5000})
 	for i := 0; i < 2000; i++ {
 		scope, kind := Project, "project"
 		if i%2 == 0 {
@@ -780,14 +787,74 @@ func TestRecallUnder5ms(t *testing.T) {
 		t.Skip("timing")
 	}
 	s := benchStore(t)
-	start := time.Now()
-	const n = 20
-	for i := 0; i < n; i++ {
-		s.Recall("can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move", proj, map[string]bool{})
+	// A pasted access log: 200 KB, thousands of addresses.
+	var log strings.Builder
+	for i := 0; log.Len() < 200<<10; i++ {
+		fmt.Fprintf(&log, "10.%d.%d.%d - - [28/Dec/2026:10:00:%02d] \"GET /api/items/%d HTTP/1.1\" 200 512\n", i%250, (i/250)%250, i%200, i%60, i)
 	}
-	per := time.Since(start) / n
-	t.Logf("recall with 2,000 notes and 200 machines: %v a message", per)
-	if per > 5*time.Millisecond*4 { // a busy CI runner gets four times the budget
-		t.Fatalf("recall takes %v", per)
+	for _, c := range []struct{ what, msg string }{
+		{"a message", "can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move"},
+		{"a message naming nothing", "please tidy the README intro and fix the typo in the second paragraph"},
+		{"a 200 KB pasted log", "why does this fail?\n" + log.String()},
+	} {
+		start := time.Now()
+		const n = 20
+		for i := 0; i < n; i++ {
+			s.Recall(c.msg, proj, map[string]bool{})
+		}
+		per := time.Since(start) / n
+		t.Logf("recall with 2,000 notes, 200 machines and 60 ssh hosts, %s: %v", c.what, per)
+		if per > 5*time.Millisecond*4 { // a busy CI runner gets four times the budget
+			t.Errorf("recall of %s takes %v", c.what, per)
+		}
+	}
+}
+
+// A start counts notes by their files' names (nothing read), the same as
+// Count; a recall makes no word counts (a search does, once); a long
+// paste is read by its start and its end, so a subject at its end is
+// still found.
+func TestRecallReadsLittle(t *testing.T) {
+	s := Open(t.TempDir(), Options{SSHConfig: "-"})
+	s.Add(Note{Text: "The charades page runs in CT 132.", Subject: "charades page", Project: proj})
+	s.Add(Note{Kind: "user", Text: "The user is Daniel."})
+	u, p := s.CountFiles(proj)
+	if cu, cp, _ := s.Count(proj); u != cu || p != cp || u+p != 2 {
+		t.Fatalf("CountFiles %d %d, Count %d %d", u, p, cu, cp)
+	}
+	long := strings.Repeat("filler words that name nothing at all\n", 2000) + "and the charades page is slow"
+	if hits := s.Recall(long, proj, map[string]bool{}); len(hits) != 1 {
+		t.Fatalf("the subject at the end of a long paste: %+v", hits)
+	}
+	s.mu.Lock()
+	for _, e := range s.dirs[proj] {
+		if e.wordsMade != nil {
+			t.Error("a recall made word counts")
+		}
+	}
+	s.mu.Unlock()
+	if r := recallText(long); len(r) > recallHead+recallTail+1 || !strings.HasSuffix(r, "charades page is slow") {
+		t.Fatalf("recallText: %d bytes", len(r))
+	}
+}
+
+// The notes Kyro Code 0.1.80 and Kyro Desktop 0.1.2 saved (plain text) are
+// counted once, for the start's one line that says they are no longer read
+// in every conversation; notes of this version are not counted.
+func TestPlainNotesCountedOnce(t *testing.T) {
+	root := t.TempDir()
+	s := Open(root, Options{SSHConfig: "-"})
+	s.Add(Note{Text: "The charades page runs in CT 132.", Subject: "charades page", Project: proj})
+	os.WriteFile(filepath.Join(root, proj, "20261120-101500.md"), []byte("The user wants pnpm, never npm, in this project.\n"), 0o600)
+	os.MkdirAll(filepath.Join(root, userDir), 0o700)
+	os.WriteFile(filepath.Join(root, userDir, "20261120-101600.md"), []byte("\ufeffThe user prefers British English.\n"), 0o600)
+	if n := PlainNotesOnce(root); n != 2 {
+		t.Fatalf("plain notes: %d", n)
+	}
+	if n := PlainNotesOnce(root); n != 0 {
+		t.Fatalf("told twice: %d", n)
+	}
+	if n := PlainNotesOnce(filepath.Join(t.TempDir(), "none")); n != 0 {
+		t.Fatalf("no memory: %d", n)
 	}
 }

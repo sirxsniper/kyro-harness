@@ -201,3 +201,56 @@ func mergeHosts(from, to string, copies []time.Time) error {
 	}
 	return nil
 }
+
+// plainTold marks a memory whose notes from before v0.1.81 were counted
+// and the user told.
+const plainTold = ".plain-told"
+
+// PlainNotesOnce counts, the first time it is asked for a memory, the
+// notes saved by Kyro Code v0.1.80 or Kyro Desktop 0.1.2 (plain text, no
+// front matter): those apps put every note in every conversation, this one
+// reads a note only when a message names what it is about, so a rule among
+// them ("use pnpm") is no longer followed by itself. Each file's first
+// bytes are read, nothing parsed; from then on it answers 0 at once.
+func PlainNotesOnce(root string) int {
+	mark := filepath.Join(root, plainTold)
+	if _, err := os.Stat(mark); err == nil {
+		return 0
+	}
+	list, err := os.ReadDir(root)
+	if err != nil {
+		return 0 // no memory yet: nothing from before
+	}
+	n := 0
+	for _, d := range list {
+		name := d.Name()
+		if !d.IsDir() || name != userDir && !validSlug(name) {
+			continue
+		}
+		files, _ := os.ReadDir(filepath.Join(root, name))
+		for _, e := range files {
+			id := strings.TrimSuffix(e.Name(), ".md")
+			if e.IsDir() || !reID.MatchString(id) || id+".md" != e.Name() {
+				continue
+			}
+			if plainFile(filepath.Join(root, name, e.Name())) {
+				n++
+			}
+		}
+	}
+	os.WriteFile(mark, []byte(fmt.Sprintf("%d plain notes counted on %s.\n", n, time.Now().Format(time.RFC3339))), 0o600)
+	return n
+}
+
+// plainFile reports a note file with no front matter.
+func plainFile(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 8)
+	k, _ := f.Read(b)
+	head := strings.TrimPrefix(string(b[:k]), string(rune(0xFEFF)))
+	return k > 0 && !strings.HasPrefix(head, "---")
+}

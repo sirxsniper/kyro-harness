@@ -106,7 +106,68 @@ func msgKeys(text string, known map[string]bool) []key {
 		}
 		add(text[words[i][0]:words[i][0]+len(w)], w, keyName)
 	}
+	if len(out) > maxKeys {
+		out = out[:maxKeys] // a pasted log naming thousands of addresses
+	}
 	return out
+}
+
+// maxKeys is the most keys a message is looked up by.
+const maxKeys = 32
+
+// The most of a message a recall reads: its start and its end, so a pasted
+// log or file costs what a typed message does (the spec's "the user's
+// typed message").
+const (
+	recallHead = 16 << 10
+	recallTail = 4 << 10
+)
+
+// recallText is what of a message a recall reads.
+func recallText(text string) string {
+	if len(text) <= recallHead+recallTail {
+		return text
+	}
+	head, tail := recallHead, len(text)-recallTail
+	for head > 0 && !utf8.RuneStart(text[head]) {
+		head--
+	}
+	for tail < len(text) && !utf8.RuneStart(text[tail]) {
+		tail++
+	}
+	return text[:head] + "\n" + text[tail:]
+}
+
+// phraseWords are a lower-cased text's words as phrase reads them (letters,
+// digits, _ and any non-ASCII byte), so a subject whose first word is not
+// in it cannot be in the text: one map look instead of a search of the
+// whole message per note.
+func phraseWords(low string) map[string]bool {
+	out := map[string]bool{}
+	start := -1
+	for i := 0; i <= len(low); i++ {
+		if i < len(low) && wordChar(low[i]) {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			out[low[start:i]] = true
+			start = -1
+		}
+	}
+	return out
+}
+
+// mayHold reports whether a message whose words are in words may hold the
+// subject sub as whole words: its first word is one of them.
+func mayHold(words map[string]bool, sub string) bool {
+	end := 0
+	for end < len(sub) && wordChar(sub[end]) {
+		end++
+	}
+	return end == 0 || words[sub[:end]]
 }
 
 // nearWord reports one of the near words within three words of list[i].
@@ -184,6 +245,7 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 	if s == nil || strings.TrimSpace(text) == "" {
 		return nil
 	}
+	text = recallText(text)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	notes := s.notesIn(userDir)
@@ -214,31 +276,41 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 			}
 		}
 	}
-	for _, a := range cfg.Aliases() { // an ssh alias of a machine memory knows
-		a = strings.ToLower(a)
-		addr := machineName(cfg.Resolve(a))
+	if aliases := cfg.Aliases(); len(aliases) > 0 { // an ssh alias of a machine memory knows
+		// Each machine's names and each note's machines once, then one map
+		// look per alias (not every alias against every machine and note).
+		names, addrs := map[string]bool{}, map[string]bool{}
 		for _, h := range hosts {
-			if h.Address == addr || h.Is(a) {
-				known[a] = true
+			addrs[h.Address] = true
+			for _, n := range h.names() {
+				names[n] = true
+			}
+			if h.Key != "" {
+				names[strings.ToLower(strings.TrimSpace(h.Key))] = true
 			}
 		}
 		for _, e := range notes {
 			for _, m := range e.meta.machines {
-				if m == addr {
-					known[a] = true
-				}
+				addrs[m] = true
+			}
+		}
+		for _, a := range aliases {
+			a = strings.ToLower(a)
+			if addrs[machineName(cfg.Resolve(a))] || names[machineName(a)] || names[a] {
+				known[a] = true
 			}
 		}
 	}
 	keys := msgKeys(text, known)
-	if len(keys) == 0 && !anySubject(notes, text) {
+	low := strings.ToLower(text)
+	words := phraseWords(low)
+	if len(keys) == 0 && !anySubject(notes, low, words) {
 		return nil
 	}
 	res := resolver(cfg)
 	for i := range keys {
 		keys[i].resolved = res(keys[i].name)
 	}
-	low := strings.ToLower(text)
 	var cands []candidate
 	for _, e := range notes {
 		n := e.note
@@ -248,7 +320,7 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 				why = append(why, k.said)
 			}
 		}
-		if sub := e.meta.subject; sub != "" {
+		if sub := e.meta.subject; sub != "" && mayHold(words, sub) {
 			if i := phrase(low, sub); i >= 0 && strongSubject(sub) {
 				said := n.Subject
 				if len(low) == len(text) {
@@ -342,10 +414,9 @@ func resolver(cfg *SSHConfig) func(string) string {
 
 // anySubject reports a note whose subject may be in the text: a cheap
 // look before a recall with no other key goes through every note.
-func anySubject(notes []*entry, text string) bool {
-	low := strings.ToLower(text)
+func anySubject(notes []*entry, low string, words map[string]bool) bool {
 	for _, e := range notes {
-		if e.meta.subject != "" && strings.Contains(low, e.meta.subject) {
+		if sub := e.meta.subject; sub != "" && mayHold(words, sub) && strings.Contains(low, sub) {
 			return true
 		}
 	}

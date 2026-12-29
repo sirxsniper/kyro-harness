@@ -140,28 +140,51 @@ type noteMeta struct {
 	subject  string          // its subject as subjects are compared
 	machines []string        // its hosts as machines are compared (SameMachine)
 	strong   map[string]bool // the addresses and containers its text names (ctN)
-	subjW    map[string]int  // the words of its subject
-	tagW     map[string]int  // the words of its tags
-	textW    map[string]int  // the words of its text, and how often
-	textLen  int
+}
+
+// noteWords are a note's words, for a search: made the first time one
+// looks (a recall never needs them), so a store of 2,000 notes holds no
+// word counts it never reads.
+type noteWords struct {
+	subjW   map[string]int // the words of its subject
+	tagW    map[string]int // the words of its tags
+	textW   map[string]int // the words of its text, and how often
+	textLen int
 }
 
 func metaOf(n Note) noteMeta {
-	m := noteMeta{subject: normSubject(n.Subject), strong: map[string]bool{}, subjW: counts(n.Subject), tagW: counts(strings.Join(n.Tags, " "))}
+	m := noteMeta{subject: normSubject(n.Subject)}
 	for _, h := range n.Hosts {
 		if k := machineName(h); k != "" {
 			m.machines = append(m.machines, k)
 		}
 	}
-	m.textW = map[string]int{}
 	for _, w := range tokens(n.Text) {
-		m.textW[w]++
-		m.textLen++
 		if isStrong(w) {
+			if m.strong == nil {
+				m.strong = map[string]bool{}
+			}
 			m.strong[w] = true
 		}
 	}
 	return m
+}
+
+func wordsOf(n Note) *noteWords {
+	w := &noteWords{subjW: counts(n.Subject), tagW: counts(strings.Join(n.Tags, " ")), textW: map[string]int{}}
+	for _, t := range tokens(n.Text) {
+		w.textW[t]++
+		w.textLen++
+	}
+	return w
+}
+
+// words are the entry's note's words, made once. Call with s.mu held.
+func (e *entry) words() *noteWords {
+	if e.wordsMade == nil {
+		e.wordsMade = wordsOf(*e.note)
+	}
+	return e.wordsMade
 }
 
 // counts are a text's words and how often each comes.

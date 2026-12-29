@@ -132,9 +132,9 @@ func scoreNotes(notes []*entry, terms []string, project string, cfg *SSHConfig) 
 	total := 0
 	df := map[string]int{}
 	for _, e := range notes {
-		total += e.meta.textLen
+		total += e.words().textLen
 		for _, t := range terms {
-			if hasTerm(e.meta.textW, t) > 0 || hasTerm(e.meta.subjW, t) > 0 {
+			if hasTerm(e.words().textW, t) > 0 || hasTerm(e.words().subjW, t) > 0 {
 				df[t]++
 			}
 		}
@@ -151,7 +151,7 @@ func scoreNotes(notes []*entry, terms []string, project string, cfg *SSHConfig) 
 		for _, t := range terms {
 			idf := math.Log(1 + (float64(len(notes))-float64(df[t])+0.5)/(float64(df[t])+0.5))
 			s := 0.0
-			if hasTerm(e.meta.subjW, t) > 0 {
+			if hasTerm(e.words().subjW, t) > 0 {
 				s += 3
 			}
 			for _, m := range e.meta.machines {
@@ -163,11 +163,11 @@ func scoreNotes(notes []*entry, terms []string, project string, cfg *SSHConfig) 
 					break
 				}
 			}
-			if hasTerm(e.meta.tagW, t) > 0 {
+			if hasTerm(e.words().tagW, t) > 0 {
 				s += 2
 			}
-			if tf := hasTerm(e.meta.textW, t); tf > 0 {
-				s += tf * (k1 + 1) / (tf + k1*(1-b+b*float64(e.meta.textLen)/avg))
+			if tf := hasTerm(e.words().textW, t); tf > 0 {
+				s += tf * (k1 + 1) / (tf + k1*(1-b+b*float64(e.words().textLen)/avg))
 				if isStrong(t) && e.meta.strong[t] && s < 5 {
 					s += 5
 				}
