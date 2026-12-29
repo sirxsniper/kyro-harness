@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sirxsniper/kyro-harness/internal/memory"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 )
 
@@ -127,6 +128,14 @@ func (SessionSearch) Run(ctx context.Context, env *Env, args map[string]any) Res
 		}
 		var lines []string
 		for _, line := range strings.Split(s.Text, "\n") {
+			// What a session said or ran can hold a password or a token
+			// (a command the model wrote, mysql -pX, a Bearer header):
+			// shown here, maybe in another project, with each hidden, as
+			// a machine's record keeps it.
+			if rest, ok := strings.CutPrefix(line, "$ "); ok {
+				line = "$ " + memory.HideCommand(rest)
+			}
+			line = Hide(line)
 			low := strings.ToLower(line)
 			every := true
 			for _, w := range q {

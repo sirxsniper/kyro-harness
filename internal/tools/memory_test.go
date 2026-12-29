@@ -287,6 +287,34 @@ func TestSessionSearchFindsCommands(t *testing.T) {
 	}
 }
 
+// The commands a session ran are shown with their passwords and tokens
+// hidden, as a machine's record keeps them: a search from another project
+// finds the command, never the value.
+func TestSessionSearchHidesSecrets(t *testing.T) {
+	root := t.TempDir()
+	nas, other := filepath.Join(root, "nas-1a2b3c4d"), filepath.Join(root, "web-5e6f7a8b")
+	old, _ := session.New(nas)
+	old.Message(provider.Message{Role: "user", Content: "set the database up"})
+	for i, cmd := range []string{
+		"mysql -uroot -pHunter2xyz -e 'create database app'",
+		"curl -H 'Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789' https://api.example.test/",
+		"ssh root@192.0.2.4 'echo admin:Hunter2xyz | chpasswd'",
+	} {
+		args, _ := json.Marshal(map[string]any{"command": cmd})
+		id := fmt.Sprint(i)
+		old.Message(provider.Message{Role: "assistant", Content: "Running.", ToolCalls: []provider.ToolCall{{ID: id, Type: "function", Function: provider.FuncCall{Name: "run_shell_command", Arguments: string(args)}}}})
+		old.Message(provider.Message{Role: "tool", ToolCallID: id, Content: "exit_code: 0"})
+	}
+	old.Close()
+	env := &Env{Root: t.TempDir(), State: NewState(), SessionsDir: other}
+	for q, want := range map[string]string{"mysql": "-p[hidden]", "authorization": "Bearer [hidden]", "chpasswd": "echo [hidden] | chpasswd"} {
+		r := SessionSearch{}.Run(context.Background(), env, map[string]any{"query": q, "scope": "all"})
+		if !strings.Contains(r.Content, want) || strings.Contains(r.Content, "Hunter2xyz") || strings.Contains(r.Content, "ghp_abcdef") {
+			t.Errorf("%s: %s", q, r.Content)
+		}
+	}
+}
+
 func TestSessionSearchAllProjects(t *testing.T) {
 	root := t.TempDir()
 	mine, theirs := filepath.Join(root, "charades-1a2b3c4d"), filepath.Join(root, "blockwood-5e6f7a8b")

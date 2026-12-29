@@ -39,11 +39,19 @@ var (
 	reSecretName = regexp.MustCompile(`\b` + SecretPrefix + `[0-9]+\b`)
 	rePrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	reToken      = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,})`)
-	reURLLogin   = regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:([^\s@/]+)@`)
-	reFlag       = regexp.MustCompile(`\bsshpass\s+-p\s*(\S+)|\bcurl\b[^\n]*?\s(?:-u|--user)\s+[^\s:]+:(\S+)`)
-	reEnvLike    = regexp.MustCompile(`\b[A-Za-z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_KEY|APIKEY)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
-	rePassword   = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pass|pwd|parola|parolă)(\s*[:=]\s*|\s+(?:is|was|=|:|-)\s+|[ \t]+)("[^"\n]+"|'[^'\n]+'|\S+)`)
-	reKeyWord    = regexp.MustCompile(`(?i)\b(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|token|secret)(\s*[:=]\s*|\s+is\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// More tokens that are one whatever is around them: a JWT, Stripe's
+	// secret keys, a Slack webhook, a Telegram or Discord bot's token, a
+	// Tailscale auth key.
+	reTokenShape = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|https://hooks\.slack\.com/services/[A-Za-z0-9_/-]{20,}|\b[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}|\b[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,40}\b|\btskey-[a-z]+-[A-Za-z0-9-]{10,}`)
+	// Authorization: Bearer X / Basic X / Token X.
+	reAuthValue = regexp.MustCompile(`(?i)\b(?:authorization\s*:\s*)?(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{16,})`)
+	reURLLogin  = regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:([^\s@/]+)@`)
+	reFlag      = regexp.MustCompile(`\bsshpass\s+-p\s*(\S+)|\bcurl\b[^\n]*?\s(?:-u|--user)\s+[^\s:]+:(\S+)|\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n|;&]*?\s-p([^\s"'$-][^\s"']*)`)
+	// aws_secret_access_key = X, db_password: X: a key's name in lower case.
+	reLowerKey = regexp.MustCompile(`(?i)\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:secret_access_key|secret_key|access_key|api_key|apikey|client_secret|auth_token|access_token|token|secret|password|passwd)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
+	reEnvLike  = regexp.MustCompile(`\b[A-Za-z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_KEY|APIKEY)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
+	rePassword = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pass|pwd|parola|parolă)(\s*[:=]\s*|\s+(?:is|was|=|:|-)\s+|[ \t]+)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	reKeyWord  = regexp.MustCompile(`(?i)\b(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|token|secret)(\s*[:=]\s*|\s+is\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
 	// "my root password there is X", "the password of CT 132 is X": a few
 	// words between the password word and "is". The value must look like a
 	// password (passwordLike), so "the password reset page is broken" is
@@ -114,6 +122,19 @@ func findSecrets(text string) []secretSpan {
 	}
 	for _, m := range reToken.FindAllStringIndex(text, -1) {
 		add(m[0], m[1], "token")
+	}
+	for _, m := range reTokenShape.FindAllStringIndex(text, -1) {
+		add(m[0], m[1], "token")
+	}
+	for _, m := range reAuthValue.FindAllStringSubmatchIndex(text, -1) {
+		if v := text[m[2]:m[3]]; plausibleSecret(v, true) && strings.IndexFunc(v, unicode.IsDigit) >= 0 {
+			add(m[2], m[3], "token")
+		}
+	}
+	for _, m := range reLowerKey.FindAllStringSubmatchIndex(text, -1) {
+		if v := text[m[2]:m[3]]; plausibleSecret(v, true) && !codeRef(strings.Trim(v, `"'`)) && (passwordLike(strings.Trim(v, `"'`)) || len(v) >= 16) {
+			add(m[2], m[3], kindOf(text[m[0]:m[2]]))
+		}
 	}
 	for _, m := range reURLLogin.FindAllStringSubmatchIndex(text, -1) {
 		add(m[2], m[3], "password")

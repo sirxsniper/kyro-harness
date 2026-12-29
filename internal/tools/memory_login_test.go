@@ -65,3 +65,60 @@ func TestMemoryGuardPasswordInWords(t *testing.T) {
 		}
 	}
 }
+
+// The everyday ways a password, key or token is written down are refused
+// by memory (the memory tool, automatic saving, /memory, kyro memory,
+// Kyro Desktop's Settings › Memory); notes that only talk about them are
+// kept.
+func TestMemoryGuardEverydayForms(t *testing.T) {
+	for _, text := range []string{
+		"root pw: Hunter2xyz",
+		"psw: Hunter2xyz",
+		"Wi-Fi key: Hunter2xyz!",
+		"Login for the NAS: root, Hunter2xyz",
+		"The admin credentials are admin / Hunter2xyz",
+		"CT 132 root / Hunter2xyz",
+		"proxmox root:Hunter2xyz",
+		"The root password for CT 132 is the same as the router's: Hunter2xyz",
+		"Hunter2xyz is the password for root",
+		"Passwort: Hunter2xyz",
+		"Contraseña: Hunter2xyz",
+		"mot de passe: Hunter2xyz",
+		"mysql -u root -pHunter2xyz",
+		"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+		"Authorization: Basic cm9vdDpIdW50ZXIyeHl6MTIz",
+		"The Telegram bot token is 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0",
+		"The Discord bot uses MTA4NzM2NjE4NjE1Njc4OTc2MA.GhYt3x" + ".abcdefghijklmnopqrstuvwxyz0123456",
+		"stripe: sk_live_51Habcde" + "fghijklmnopqrstuv",
+		"Alerts go to https://hooks.slack.com/services/T0000" + "0000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
+		"aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+		"Cloudflare API token 7Kx9mQ2vLp4sRt8wYz3nB6cD1fGh5jKl",
+		"BRAVE_API_KEY BSAabcdefghijklmnopqrstuvwxyz012",
+		"TOTP secret JBSWY3DPEHPK3PXP",
+		"tailscale up --authkey tskey-auth-k123456CNTRL-abcdefghij",
+	} {
+		if MemoryGuard(text) == nil {
+			t.Errorf("kept %q", text)
+		}
+	}
+	for _, text := range []string{
+		"The deploy for CT 132 runs deploy/deploy.sh as root, from the Proxmox host.",
+		"The user prefers British English spelling in code comments.",
+		"The NAS is at 10.11.11.61:445; the share is photos.",
+		"The db runs postgres:16-alpine in CT 140.",
+		"CT 132 runs nginx; read/write for www-data.",
+		"The key: always run go test -count=1 before saying done.",
+		"SSH key: ed25519, in ~/.ssh/id_ed25519.",
+		"Log in as root / with the key from the password manager.",
+		"Bearer tokens come from the console's sign-in.",
+		"The password manager is 1Password.",
+		"The user forgot the Wi-Fi key, it is on the router.",
+		"BRAVE_API_KEY must be set in the environment for the search server.",
+		"The admin page is at /admin, user / group settings below it.",
+		"OPENAI_API_KEY is read from the environment; never write it down.",
+	} {
+		if err := MemoryGuard(text); err != nil {
+			t.Errorf("refused %q: %v", text, err)
+		}
+	}
+}

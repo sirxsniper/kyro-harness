@@ -41,7 +41,30 @@ func TestRecordHidesPasswords(t *testing.T) {
 		{`mount -t cifs //192.0.2.9/s /mnt -o username=dc,password=Hunter2xyz`, `mount -t cifs //192.0.2.9/s /mnt -o username=dc,password=[hidden]`},
 		{`git clone https://dc:ghtoken123@192.0.2.30/acme/app.git`, `git clone https://dc:[hidden]@192.0.2.30/acme/app.git`},
 		{`sshpass -p $KYRO_SECRET_1 ssh root@192.0.2.4 uptime`, `sshpass -p [hidden] ssh root@192.0.2.4 uptime`},
+		// Account commands and keys in forms that were kept as given.
+		{`printf "Hunter2xyz\nHunter2xyz\n" | passwd`, `printf [hidden] | passwd`},
+		{`echo -e "Hunter2xyz\nHunter2xyz" | passwd bob`, `echo -e [hidden] | passwd bob`},
+		{`bash -c echo "admin:Hunter2xyz" | chpasswd`, `bash -c echo [hidden] | chpasswd`},
+		{`bash -c 'echo admin:Hunter2xyz | chpasswd'`, `bash -c 'echo [hidden] | chpasswd'`},
+		{`sh -c "printf 'Hunter2xyz' | sudo -S reboot"`, `sh -c "printf [hidden] | sudo -S reboot"`},
+		{`ssh root@192.0.2.4 'echo admin:Hunter2xyz | chpasswd'`, `ssh root@192.0.2.4 'echo [hidden] | chpasswd'`},
+		{`git commit -m "fix the deploy | notes"`, `git commit -m "fix the deploy | notes"`},
+		{`smbpasswd -a bob <<< Hunter2xyz`, `smbpasswd -a bob <<< [hidden]`},
+		{`zip -P Hunter2xyz out.zip f`, `zip -P [hidden] out.zip f`},
+		{`7z a -pHunter2xyz out.7z f`, `7z a -p[hidden] out.7z f`},
+		{`useradd -p $(openssl passwd -1 Hunter2xyz) bob`, `useradd -p $(openssl passwd -1 [hidden]) bob`},
+		{`openssl passwd -6 -salt abc Hunter2xyz`, `openssl passwd -6 -salt abc [hidden]`},
+		{`net user bob Hunter2xyz /add`, `net user bob [hidden] /add`},
+		{`rclone config create r s3 secret_access_key Hunter2xyz access_key_id AKIA0000`, `rclone config create r s3 secret_access_key [hidden] access_key_id [hidden]`},
+		{`tailscale up --authkey tskey-auth-k123456CNTRL-abcdef`, `tailscale up --authkey [hidden]`},
+		{`tailscale up --auth-key=tskey-auth-k123456CNTRL-abcdef`, `tailscale up --auth-key=[hidden]`},
+		{`wg set wg0 private-key <(echo yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=)`, `wg set wg0 private-key <(echo [hidden])`},
 		// Nothing to hide.
+		{`wg set wg0 private-key /etc/wireguard/private.key`, `wg set wg0 private-key /etc/wireguard/private.key`},
+		{`ansible all -m ping --private-key ~/.ssh/id_ed25519`, `ansible all -m ping --private-key ~/.ssh/id_ed25519`},
+		{`net user bob`, `net user bob`},
+		{`bash -c 'systemctl restart nginx && uptime'`, `bash -c 'systemctl restart nginx && uptime'`},
+		{`zip -r out.zip src`, `zip -r out.zip src`},
 		{`mysql -u root -p shop`, `mysql -u root -p shop`},
 		{`mysql -u root -p"$DB_PASS" shop`, `mysql -u root -p"$DB_PASS" shop`},
 		{`docker login -u me --password-stdin < token.txt`, `docker login -u me --password-stdin < token.txt`},
@@ -83,6 +106,40 @@ func TestRecordKeepsNoPassword(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(s.Root(), hostsDir, e.Name()))
 		if strings.Contains(string(b), "Hunter2xyz") || strings.Contains(string(b), "hunter2") {
 			t.Fatalf("%s keeps the password: %s", e.Name(), b)
+		}
+	}
+}
+
+// A container's command as pct exec runs it (bash -c, quoted or not) and
+// an account command over ssh: recorded with the password hidden.
+func TestRecordHidesAccountCommands(t *testing.T) {
+	s := testStore(t)
+	for _, cmd := range []string{
+		`pct exec 132 -- bash -c 'echo "admin:Hunter2xyz" | chpasswd'`,
+		`pct exec 132 -- bash -c "printf 'Hunter2xyz\nHunter2xyz\n' | passwd"`,
+		`ssh root@192.0.2.4 'smbpasswd -a bob <<< Hunter2xyz'`,
+		`ssh root@192.0.2.4 "tailscale up --authkey tskey-auth-k123456CNTRL-abcdef"`,
+	} {
+		uses := ParseHostCommands(cmd, nil)
+		if len(uses) == 0 {
+			t.Fatalf("not parsed: %s", cmd)
+		}
+		var cmds []string
+		for _, u := range uses {
+			cmds = append(cmds, u.Remote)
+		}
+		if err := s.Record(uses, Activity{Commands: cmds}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, _ := os.ReadDir(filepath.Join(s.Root(), hostsDir))
+	if len(list) == 0 {
+		t.Fatal("nothing recorded")
+	}
+	for _, e := range list {
+		b, _ := os.ReadFile(filepath.Join(s.Root(), hostsDir, e.Name()))
+		if strings.Contains(string(b), "Hunter2xyz") || strings.Contains(string(b), "tskey-auth") {
+			t.Errorf("%s keeps the password: %s", e.Name(), b)
 		}
 	}
 }

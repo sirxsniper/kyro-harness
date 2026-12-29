@@ -20,14 +20,19 @@ const hiddenValue = "[hidden]"
 
 var (
 	// --password=X, --db-pass X, --auth-token=X, --client-secret X, --api-key=X.
-	reLongSecret = regexp.MustCompile(`(?i)(--(?:[a-z0-9]+-)*(?:password|passwd|pass|pwd|passphrase|passcode|token|secret|api-?key|apikey|access-key|secret-key|auth))(=|\s+)("[^"]*"|'[^']*'|[^\s"';|&]+)`)
+	reLongSecret = regexp.MustCompile(`(?i)(--(?:[a-z0-9]+-)*(?:password|passwd|pass|pwd|passphrase|passcode|token|secret|api-?key|apikey|access-key|secret-key|auth|auth-?key|private-?key|preshared-?key))(=|\s+)("[^"]*"|'[^']*'|[^\s"';|&]+)`)
 	// DB_PASSWORD=X, MYSQL_PWD=X, GITHUB_TOKEN=X, password=X (mount -o), token=X.
 	reAssignSecret = regexp.MustCompile(`(?i)\b(?:[a-z0-9]+_)*(?:password|passwd|pass|pwd|passphrase|secret|token|api_?key|access_?key|secret_?key|auth_?token)\s*=\s*("[^"]*"|'[^']*'|[^\s"',;|&]+)`)
 	// A login in an address: scheme://user:X@ and scheme://:X@.
 	reURLSecret = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@'"]*:([^\s@/'"]+)@`)
 	// Authorization: Bearer X, X-Api-Key: X, PRIVATE-TOKEN: X, Cookie: X.
-	reAuthHeader  = regexp.MustCompile(`(?i)\b(?:proxy-)?authorization\s*:\s*(?:(?:bearer|basic|token|digest|bot|apikey|key|sso-key)\s+)?([^\s"']+)`)
-	reTokenHeader = regexp.MustCompile(`(?i)\b(?:x-[a-z0-9-]*(?:token|key|secret|auth|password)[a-z0-9-]*|private-token|api-key|apikey|cookie)\s*:\s*([^\s"']+)`)
+	reAuthHeader = regexp.MustCompile(`(?i)\b(?:proxy-)?authorization\s*:\s*(?:(?:bearer|basic|token|digest|bot|apikey|key|sso-key)\s+)?([^\s"']+)`)
+	// wg set wg0 private-key <(echo X): a key given through a file the
+	// shell makes of an echo.
+	reProcSubSecret = regexp.MustCompile(`(?i)\b(?:private-?key|preshared-?key|password-?file|pass-?file|key-?file)\s+<\(\s*(?:echo|printf)\s+(?:-[a-z]+\s+)*("[^"]*"|'[^']*'|[^\s)]+)`)
+	reTokenHeader   = regexp.MustCompile(`(?i)\b(?:x-[a-z0-9-]*(?:token|key|secret|auth|password)[a-z0-9-]*|private-token|api-key|apikey|cookie)\s*:\s*([^\s"']+)`)
+	// A word that names a key's value after it (rclone's key value pairs).
+	reSecretWord = regexp.MustCompile(`(?i)(?:secret|password|passwd|pass|token|api_?key|access_?key|private_?key|client_?secret)`)
 	// A kept secret's placeholder means nothing in a later conversation.
 	reSecretRef = regexp.MustCompile(`\$\{?KYRO_SECRET_[0-9]+\}?|\bKYRO_SECRET_[0-9]+\b`)
 )
@@ -35,33 +40,7 @@ var (
 // hideCommand is a command as a machine's record keeps it: every password
 // it gives on its command line as [hidden].
 func hideCommand(cmd string) string {
-	var spans [][2]int
-	add := func(s, e int) {
-		if s >= 0 && e > s {
-			spans = append(spans, [2]int{s, e})
-		}
-	}
-	for _, m := range reLongSecret.FindAllStringSubmatchIndex(cmd, -1) {
-		flag, sep, v := strings.ToLower(cmd[m[2]:m[3]]), cmd[m[4]:m[5]], cmd[m[6]:m[7]]
-		if strings.HasPrefix(flag, "--ask-") || strings.HasPrefix(flag, "--no-") || strings.HasPrefix(flag, "--prompt-") || strings.HasPrefix(flag, "--with-") {
-			continue // a switch, not a value: --ask-pass, --with-token < file
-		}
-		if !secretValue(v, strings.TrimSpace(sep) == "") {
-			continue
-		}
-		add(m[6], m[7])
-	}
-	for _, re := range []*regexp.Regexp{reAssignSecret, reURLSecret, reAuthHeader, reTokenHeader} {
-		for _, m := range re.FindAllStringSubmatchIndex(cmd, -1) {
-			if secretValue(cmd[m[2]:m[3]], false) {
-				add(m[2], m[3])
-			}
-		}
-	}
-	for _, m := range reSecretRef.FindAllStringIndex(cmd, -1) {
-		add(m[0], m[1])
-	}
-	spans = append(spans, flagSecrets(cmd)...)
+	spans := commandSpans(cmd, 0)
 	if len(spans) == 0 {
 		return cmd
 	}
@@ -81,6 +60,82 @@ func hideCommand(cmd string) string {
 	}
 	b.WriteString(cmd[last:])
 	return b.String()
+}
+
+// HideCommand is a command line with every password it gives written as
+// [hidden], as a machine's record keeps it: for what shows the commands a
+// session ran (session_search).
+func HideCommand(cmd string) string { return hideCommand(cmd) }
+
+// commandSpans are where a command line gives a password; depth counts the
+// shells inside shells (sh -c '…') read so far.
+func commandSpans(cmd string, depth int) [][2]int {
+	var spans [][2]int
+	add := func(s, e int) {
+		if s >= 0 && e > s {
+			spans = append(spans, [2]int{s, e})
+		}
+	}
+	for _, m := range reLongSecret.FindAllStringSubmatchIndex(cmd, -1) {
+		flag, sep, v := strings.ToLower(cmd[m[2]:m[3]]), cmd[m[4]:m[5]], cmd[m[6]:m[7]]
+		if strings.HasPrefix(flag, "--ask-") || strings.HasPrefix(flag, "--no-") || strings.HasPrefix(flag, "--prompt-") || strings.HasPrefix(flag, "--with-") {
+			continue // a switch, not a value: --ask-pass, --with-token < file
+		}
+		if !secretValue(v, strings.TrimSpace(sep) == "") {
+			continue
+		}
+		if strings.HasSuffix(flag, "key") && strings.ContainsAny(strings.Trim(v, `"'`), `/\~`) {
+			continue // --private-key ~/.ssh/id_ed25519: where the key is, not the key
+		}
+		add(m[6], m[7])
+	}
+	for _, re := range []*regexp.Regexp{reAssignSecret, reURLSecret, reAuthHeader, reTokenHeader} {
+		for _, m := range re.FindAllStringSubmatchIndex(cmd, -1) {
+			if secretValue(cmd[m[2]:m[3]], false) {
+				add(m[2], m[3])
+			}
+		}
+	}
+	for _, m := range reSecretRef.FindAllStringIndex(cmd, -1) {
+		add(m[0], m[1])
+	}
+	for _, m := range reProcSubSecret.FindAllStringSubmatchIndex(cmd, -1) {
+		add(m[2], m[3])
+	}
+	spans = append(spans, flagSecrets(cmd)...)
+	// A command inside a command: a shell's -c command (bash -c 'echo
+	// admin:X | chpasswd', as pct exec runs one) or a quoted one ssh, docker
+	// exec and the like run is read as a command line of its own.
+	if depth < 3 {
+		segs, _ := cmdSegments(cmd)
+		for _, seg := range segs {
+			for i, w := range seg {
+				nested := i > 0 && seg[i-1].text == "-c" || w.raw != "" && (w.raw[0] == '\'' || w.raw[0] == '"')
+				if i == 0 || !nested || !strings.ContainsAny(w.text, " \t|<") {
+					continue
+				}
+				inner := commandSpans(w.text, depth+1)
+				if len(inner) == 0 {
+					continue
+				}
+				off := -1
+				switch {
+				case w.raw == w.text:
+					off = w.start
+				case len(w.raw) == len(w.text)+2 && w.raw[1:len(w.raw)-1] == w.text:
+					off = w.start + 1
+				}
+				if off < 0 {
+					add(w.start, w.end) // quoted in a way the offsets do not follow: all of it
+					continue
+				}
+				for _, sp := range inner {
+					add(off+sp[0], off+sp[1])
+				}
+			}
+		}
+	}
+	return spans
 }
 
 // secretValue reports a value that can be a password: not empty, not a
@@ -238,6 +293,11 @@ func flagSecrets(cmd string) [][2]int {
 				} else if strings.HasPrefix(a, "-w") && len(a) > 2 {
 					from(w, 2)
 				}
+			case prog == "net" && i == 0 && strings.EqualFold(a, "user"):
+				// net user bob X /add: the password after the user's name.
+				if len(args) > 2 && !strings.HasPrefix(args[2].text, "/") && args[2].text != "*" && secretValue(args[2].text, true) {
+					all(args[2])
+				}
 			case smbProgs[prog]:
 				if (a == "-U" || a == "--user") && i+1 < len(args) {
 					hideAfter(args[i+1], "%", &out)
@@ -262,6 +322,32 @@ func flagSecrets(cmd string) [][2]int {
 				if i == 0 {
 					hidePositional(args, &out)
 				}
+			case prog == "zip" || prog == "zipcloak" || prog == "zipsplit":
+				if a == "-P" || a == "--password" {
+					next(args, i)
+				}
+			case prog == "7z" || prog == "7za" || prog == "7zr" || prog == "7zz" || prog == "rar" || prog == "unrar":
+				if strings.HasPrefix(a, "-p") && len(a) > 2 && secretValue(a[2:], false) {
+					from(w, 2)
+				}
+			case prog == "rclone":
+				// rclone config create r s3 secret_access_key X: a key's value.
+				if i > 0 && !strings.HasPrefix(a, "-") && reSecretWord.MatchString(args[i-1].text) && !strings.HasPrefix(args[i-1].text, "-") && secretValue(a, true) {
+					all(w)
+				}
+			}
+		}
+		if prog == "openssl" && len(args) > 0 && args[0].text == "passwd" {
+			// openssl passwd -6 X: the password it hashes.
+			for i := 1; i < len(args); i++ {
+				a := args[i].text
+				if a == "-salt" || a == "-in" {
+					i++
+					continue
+				}
+				if !strings.HasPrefix(a, "-") && secretValue(a, true) {
+					all(args[i])
+				}
 			}
 		}
 		// A password given on standard input: a here-string, or an echo
@@ -277,13 +363,19 @@ func flagSecrets(cmd string) [][2]int {
 			}
 		}
 		if si > 0 && piped[si-1] {
-			prev, _ := progWords(segs[si-1])
-			if len(prev) > 0 && (progName(prev[0].text) == "echo" || progName(prev[0].text) == "printf") {
-				for _, w := range prev[1:] {
+			// The echo or printf piped in, also inside another command
+			// (pct exec 132 -- bash -c echo admin:X | chpasswd).
+			prev := segs[si-1]
+			for k, pw := range prev {
+				if p := progName(pw.text); p != "echo" && p != "printf" {
+					continue
+				}
+				for _, w := range prev[k+1:] {
 					if !strings.HasPrefix(w.text, "-") {
 						all(w)
 					}
 				}
+				break
 			}
 		}
 	}
@@ -351,12 +443,10 @@ var reAssignName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // --password-stdin.
 func readsPassword(prog string, args []cmdWord) bool {
 	switch prog {
-	case "chpasswd", "chgpasswd":
+	case "chpasswd", "chgpasswd", "passwd", "smbpasswd", "pdbedit", "vncpasswd":
+		// passwd and smbpasswd read the new password from what is piped
+		// or given as a here-string, with or without --stdin or -s.
 		return true
-	case "passwd":
-		return hasWord(args, "--stdin")
-	case "smbpasswd":
-		return hasWord(args, "-s")
 	case "htpasswd":
 		for _, a := range args {
 			if strings.HasPrefix(a.text, "-") && !strings.HasPrefix(a.text, "--") && strings.ContainsRune(a.text, 'i') {

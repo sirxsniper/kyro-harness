@@ -38,7 +38,8 @@ Every tool's parameters go as an object schema, `"type": "object"`, with `proper
   mode. Calls written for `save_memory` (`fact`, `id`, `delete`) and the names other tools use (`memory_search` with
   a `query`, `remember` with a `text`) still work. A subagent can only search. See [memory.md](memory.md).
 - `session_search` finds lines with all the query's words in earlier sessions: what was said, the commands run
-  (`$ ssh …`) and host mode's machines (`host: …`). `scope: all` searches every project's newest 200 sessions.
+  (`$ ssh …`) and host mode's machines (`host: …`). `scope: all` searches every project's newest 200 sessions. A
+  password, key or token in a line it finds is shown as `[hidden]` (a command's as a machine's record keeps it).
 
 ## Kyro Cloud's tools
 

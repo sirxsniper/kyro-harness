@@ -27,10 +27,78 @@ func init() { MemoryGuard = memoryGuard }
 // written as ssh and scp take it, user:password@host (in a note's text,
 // its subject or the machines it names), is one.
 func memoryGuard(text string) error {
-	if reSecretName.MatchString(text) || len(SecretSpans(text)) > 0 || loginInText(text) {
+	if reSecretName.MatchString(text) || len(SecretSpans(text)) > 0 || loginInText(text) || looseSecret(text) {
 		return errors.New("a password, key or token")
 	}
 	return nil
+}
+
+// A note is kept for good and found in other conversations, so memory
+// refuses more than a message keeps from the model: a password written
+// the loose ways people write one down ("root pw: …", "Wi-Fi key: …",
+// "CT 132 root / …", "proxmox root:…", "… is the password for root",
+// another language's word for it), a TOTP secret, a token after its name
+// with no colon.
+var (
+	// pw: X, psw = X, Passwort: X, contraseña es X, mot de passe : X.
+	reLoosePassword = regexp.MustCompile(`(?i)(?:^|[^\pL\pN_])(?:pw|psw|pwd|pass|password|passwd|passphrase|passcode|passwort|kennwort|contrase(?:ñ|n)a|mot de passe|mdp|senha|wachtwoord|has(?:ł|l)o|пароль|parol(?:a|ă))\s*(?:[:=]|-|\bis\b|\bwas\b|\bes\b|\best\b|\bist\b)\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// Wi-Fi key: X, the key = X.
+	reLooseKey = regexp.MustCompile(`(?i)\b(?:key|psk|wpa2?)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// root / X, admin, X: an account and its password after it.
+	reAccountPassword = regexp.MustCompile(`(?i)\b(?:root|admin|administrator|pi|ubuntu|debian|user|guest|postgres|mysql|sa|ftp|git)(?:\s+/\s*|\s*/\s+|\s*,\s*)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// proxmox root:X.
+	reAccountColon = regexp.MustCompile(`(?i)\b(?:root|admin|administrator|pi|ubuntu|debian|guest|postgres|mysql|sa|ftp):([^\s:/@,;]+)`)
+	// The credentials are admin / X.
+	reCredentials = regexp.MustCompile(`(?i)\b(?:credentials?|creds|login|logon)\b[^.\n]{0,40}?\b[^\s/:,]+(?:\s+/\s*|\s*/\s+|\s*,\s*)("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// X is the password for root.
+	reIsThePassword = regexp.MustCompile(`(?i)("[^"\n]+"|'[^'\n]+'|\S+)\s+(?:is|was)\s+(?:the\s+|my\s+|our\s+|its\s+)?(?:\S+\s+)?(?:password|passwd|pw|passphrase|passcode)\b`)
+	// The root password for CT 132 is the same as the router's: X.
+	rePasswordColon = regexp.MustCompile(`(?i)\b(?:password|passwd|pw|passphrase|passcode|pwd)\b[^\n:]{0,80}?:\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
+	// TOTP secret JBSWY3DPEHPK3PXP.
+	reTOTP = regexp.MustCompile(`(?i)\b(?:totp|2fa|otp|mfa|authenticator)\s+(?:secret|seed|key)\s*[:=]?\s*([A-Za-z0-9]{16,})`)
+	// Cloudflare API token X, BRAVE_API_KEY X: a long token after its name.
+	reNamedToken = regexp.MustCompile(`(?i)\b(?:api[ _-]?(?:key|token)|access[ _-]?token|auth[ _-]?token|bot[ _-]?token|token|[a-z][a-z0-9]*_(?:api_?key|token|secret|password))\s+("[^"\n]+"|'[^'\n]+'|[A-Za-z0-9_\-.:+/=]{16,})`)
+)
+
+// looseSecret reports a password, key or token in one of the loose forms.
+func looseSecret(text string) bool {
+	for _, re := range []*regexp.Regexp{reLoosePassword, reLooseKey, reAccountPassword, reAccountColon, reCredentials, reIsThePassword, rePasswordColon} {
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			// After root: a version or a port is no password (postgres:16-alpine).
+			if looseValue(m[1]) && !(re == reAccountColon && m[1][0] >= '0' && m[1][0] <= '9') {
+				return true
+			}
+		}
+	}
+	for _, re := range []*regexp.Regexp{reTOTP, reNamedToken} {
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			if v := strings.Trim(m[1], `"'`); len(v) >= 16 && strings.IndexFunc(v, func(r rune) bool { return r >= '0' && r <= '9' }) >= 0 && looseValue(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// looseValue reports a word that looks like a password where a loose form
+// puts one: not an ordinary word, a path, a variable or a kind of key; a
+// digit or a symbol in it, or a capital after its first letter
+// (passwordLike), or quoted.
+func looseValue(v string) bool {
+	quoted := len(v) > 1 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0]
+	t := strings.TrimRight(strings.Trim(v, `"'`), ".,;:!?)")
+	low := strings.ToLower(t)
+	switch {
+	case t == "" || notSecret[low] || keyKind[low] || t == Hidden || strings.ContainsAny(t, `/\~$<>{}[]()`) || strings.HasPrefix(t, "-"):
+		return false
+	case strings.Contains(low, "password") || strings.Contains(low, "secret") || strings.Contains(low, SecretPrefix):
+		return false
+	case placeholder(low) || codeRef(t):
+		return false
+	case quoted:
+		return len(t) >= 4
+	}
+	return passwordLike(strings.Trim(v, `"'`))
 }
 
 // reBareLogin is user:password@host with no scheme before it (one with a
