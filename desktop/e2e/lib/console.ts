@@ -169,10 +169,26 @@ export class LocalConsole {
     const p = await ctx.newPage();
     await p.goto(this.base + "/signin?next=" + encodeURIComponent(next));
     if (!p.url().includes("/signin")) return p; // the context is signed in already
-    await p.locator("#f1").fill(a.username);
-    await p.locator("#f2").fill(a.password);
-    await p.getByRole("button", { name: "Continue" }).click();
+    // The fields by their labels: their ids are a count the page keeps (K.field's "f" + n), so a field made
+    // before the form (a view drawn first while the page starts) moves them by one, and "#f1"/"#f2" put the
+    // password in the username box (the fix round's whole run: "Enter your username or email and your
+    // password." under a username box holding the password, then 8 minutes waiting for the code box).
+    const user = p.getByLabel("Username or email", { exact: true });
+    const pass = p.getByLabel("Password", { exact: true });
     const box = p.locator('input[autocomplete="one-time-code"]').first();
+    for (let tries = 1; ; tries++) {
+      await user.fill(a.username);
+      await pass.fill(a.password);
+      // the form drawn again while it was filled leaves it empty: filled again (never a wrong password sent)
+      if ((await user.inputValue()) === a.username && (await pass.inputValue()) === a.password) {
+        await p.getByRole("button", { name: "Continue" }).click();
+        if (await box.waitFor({ timeout: 15_000 }).then(() => true, () => false)) break;
+      }
+      if (tries === 3 || !(await user.isVisible())) {
+        const said = await p.getByRole("alert").first().innerText().catch(() => "");
+        throw new Error(`the console's sign-in did not take ${who}'s password after ${tries} tries${said ? ` (it said: ${said})` : ""}`);
+      }
+    }
     await box.click();
     await p.keyboard.type(await this.code(who));
     await p.waitForURL((u) => !String(u).includes("/signin"), { timeout: 20_000 });
