@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -468,4 +469,40 @@ func TestBrowserScrollGoesWhereAsked(t *testing.T) {
 	u.do("scroll", list("direction", "up", "amount", 330), "does not scroll any further up: 0 to 800 of")
 	u.do("scroll", list("direction", "bottom"), "Scrolled down")
 	u.do("scroll", nil, "does not scroll any further down")
+}
+
+// kd-014: after the model fixed a script, opening the page again ran the
+// old one: the browser kept it (python's http.server sends Last-Modified
+// and no Cache-Control), so the model put ?v=2 … ?v=10 on every address.
+// Every open asks the server again.
+func TestBrowserNeverRunsAnOldCopyOfAFile(t *testing.T) {
+	u := newBrowserUser(t, nil)
+	version := "1"
+	var mu sync.Mutex
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Last-Modified", time.Now().Add(-48*time.Hour).UTC().Format(http.TimeFormat))
+		fmt.Fprint(w, `<!doctype html><title>Page</title><p id="o">none</p><script src="/app.js"></script>`)
+	})
+	mux.HandleFunc("/app.js", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		v := version
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Header().Set("Last-Modified", time.Now().Add(-48*time.Hour).UTC().Format(http.TimeFormat))
+		fmt.Fprintf(w, "document.getElementById('o').textContent = 'script version %s';", v)
+	})
+	s := pageServer(mux)
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
+	u.do("open", list("url", s.URL+"/page"), "script version 1")
+	mu.Lock()
+	version = "2"
+	mu.Unlock()
+	u.do("open", list("url", s.URL+"/page"), "script version 2")
+	u.do("press", list("text", "F5"))
+	mu.Lock()
+	version = "3"
+	mu.Unlock()
+	u.do("open", list("url", s.URL+"/page"), "script version 3")
 }

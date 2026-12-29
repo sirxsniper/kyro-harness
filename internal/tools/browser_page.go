@@ -257,6 +257,11 @@ func (r *openBrowser) ready(ctx context.Context) error {
 		{at.SessionID, "Runtime.enable", nil},
 		{at.SessionID, "Log.enable", nil},
 		{at.SessionID, "Network.enable", map[string]any{"maxTotalBufferSize": 1 << 20, "maxResourceBufferSize": 1 << 20}},
+		// Every file comes from the server, never the browser's cache: a page
+		// being made is changed between opens, and a server such as python's
+		// http.server lets a browser keep a script it sent (Last-Modified, no
+		// Cache-Control) while the model edits it (kd-014).
+		{at.SessionID, "Network.setCacheDisabled", map[string]any{"cacheDisabled": true}},
 		{at.SessionID, "Fetch.enable", map[string]any{"patterns": patterns, "handleAuthRequests": true}},
 		{at.SessionID, "Page.setInterceptFileChooserDialog", map[string]any{"enabled": true}},
 		{at.SessionID, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}},
