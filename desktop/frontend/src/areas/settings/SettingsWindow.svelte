@@ -163,6 +163,7 @@
     spying = true;
     requestAnimationFrame(() => {
       spying = false;
+      if (!main) return; // closed since the scroll
       // the section that fills the view: its head above a line 40% down the page
       const r = main.getBoundingClientRect();
       const line = r.top + Math.max(120, r.height * 0.4);
@@ -175,8 +176,9 @@
     });
   }
 
-  /** Scrolls the page (only the page: never the window around it) to an element. */
+  /** Scrolls the page (only the page: never the window around it) to an element; nothing once Settings closed. */
   function scrollTo(el: HTMLElement, center = false) {
+    if (!main || !el.isConnected) return;
     const top = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
     main.scrollTo({ top: center ? top - main.clientHeight / 2 + el.offsetHeight / 2 : top - 24 });
   }
