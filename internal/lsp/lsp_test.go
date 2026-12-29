@@ -408,18 +408,37 @@ func TestCrashAndRestartOnce(t *testing.T) {
 	}
 }
 
+// No server installed means no wait: an edit's diagnostics come back at
+// once, where a server starting is waited for (startWait, 3 s) and so are
+// its diagnostics (budget, 2.5 s). The first edit looks for the server on
+// PATH, once a manager: Windows tries every folder with every PATHEXT, 9
+// to 14 ms here with 52 folders, but 38 to 84 ms at times while the whole
+// suite runs, which failed the 50 ms this test gave that edit in four
+// rounds' whole runs. That edit has a tenth of the shorter wait; the ones
+// after it look for nothing, and have the 50 ms (the best of three).
 func TestNoServerNoDelay(t *testing.T) {
 	root := t.TempDir()
 	m := NewManager(root, Options{Servers: []Server{{Name: "nosuch", Exts: []string{".ns"}, Cmds: [][]string{{"kyro-no-such-language-server"}}}}})
 	defer m.Stop()
 	p := filepath.Join(root, "a.ns")
 	writeFile(t, p, "x\n")
-	start := time.Now()
-	if s, n := m.Diagnose(context.Background(), p); n != -1 || s != "" {
-		t.Fatalf("%d %q", n, s)
+	diagnose := func() time.Duration {
+		t.Helper()
+		start := time.Now()
+		if s, n := m.Diagnose(context.Background(), p); n != -1 || s != "" {
+			t.Fatalf("%d %q", n, s)
+		}
+		return time.Since(start)
 	}
-	if time.Since(start) > 50*time.Millisecond {
-		t.Fatal("no server must mean no delay")
+	if first, most := diagnose(), min(m.startWait, m.budget)/10; first > most {
+		t.Fatalf("no server must mean no delay: the first edit took %v, over %v", first, most)
+	}
+	again := time.Hour
+	for i := 0; i < 3; i++ {
+		again = min(again, diagnose())
+	}
+	if again > 50*time.Millisecond {
+		t.Fatalf("no server must mean no delay: an edit after the first took %v", again)
 	}
 	if m.Available() || m.Handles(p) {
 		t.Fatal("nothing is installed")
