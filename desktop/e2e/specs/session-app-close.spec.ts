@@ -136,13 +136,17 @@ test("a session ended while idle opens again with its conversation on its row's 
   const first = await app.waitReady();
   await app.sendMessage("remember the word marigold");
   await app.waitForText("Fake reply to: remember the word marigold");
-  // Another session in the project is shown; the first is not looked at any more.
+  // A session that never gets a message, then another one, which is shown:
+  // the first two are not looked at any more.
+  const empty = await newSessionHere(app);
   const shown = await newSessionHere(app);
   await page.locator("body").click({ position: { x: 700, y: 400 } }).catch(() => undefined);
   await app.call("Focus", shown, true);
-  await until("the unseen idle session ended", async () => !(await app.sessions()).some((s) => s.id === first), 180_000, 1000);
-  const ended = await app.waitForEvent("kd:session", (d) => d.what === "ended" && d.session === first);
-  expect(ended.data.info.why).toBe("idle");
+  await until("the unseen idle sessions ended", async () => !(await app.sessions()).some((s) => s.id === first || s.id === empty), 180_000, 1000);
+  for (const id of [first, empty]) {
+    const ended = await app.waitForEvent("kd:session", (d) => d.what === "ended" && d.session === id);
+    expect(ended.data.info.why).toBe("idle");
+  }
   await expect(row(app, "remember the word marigold").locator(".smark")).toHaveText("ended");
   await app.screenshot("close-03-idle-ended-row");
 
@@ -152,7 +156,20 @@ test("a session ended while idle opens again with its conversation on its row's 
   await expect(app.composer()).toBeEnabled();
   await app.sendMessage("still there after idle");
   await app.waitForText("Fake reply to: still there after idle");
+  await app.screenshot("close-04-idle-reopened");
+
+  // The one that ended before its first message: its conversation has no
+  // turn, which --resume cannot find (the core ended with exit status 1 and
+  // one more ended row came). It opens as a new conversation, and chats.
+  const before = new Set((await app.sessions()).map((s) => s.id));
+  await page.locator(".srow").filter({ has: page.locator(".smark", { hasText: /^ended$/ }) }).first().locator("button.session").click();
+  const again = await until("the empty one open again", async () => (await app.sessions()).find((x) => !before.has(x.id) && x.state === "ready"), 30_000, 150);
+  await page.waitForTimeout(1000);
+  expect((await app.events("kd:session")).filter((e) => e.data?.what === "ended" && e.data?.session === again.id)).toEqual([]);
+  await expect(app.composer()).toBeEnabled();
+  await app.sendMessage("a first message at last");
+  await app.waitForText("Fake reply to: a first message at last");
   const now = await rows(app);
   expect(now.filter((r) => r.endsWith(" · ended")), now.join(" | ")).toEqual([]);
-  await app.screenshot("close-04-idle-reopened");
+  await app.screenshot("close-05-empty-reopened");
 });

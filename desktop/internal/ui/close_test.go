@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sirxsniper/kyro-harness/desktop/internal/api"
+	"github.com/sirxsniper/kyro-harness/internal/desktop/home"
 )
 
 // TestMain lets this test program stand in for a session core
@@ -122,5 +124,37 @@ func TestClosedSessionEndsAsClosed(t *testing.T) {
 	// Closing it again is no error: it is closed.
 	if r, err := d.CloseSession(info.ID, true); err != nil || !r.Closed {
 		t.Fatalf("closed again = %+v, %v", r, err)
+	}
+}
+
+// "Open it again" on a session that ended before its first message names
+// a conversation with no turn, which --resume cannot find (the core ended
+// with exit status 1 and the window added one more ended row): it starts a
+// new conversation in its folder; one with a turn is resumed as before.
+func TestOpenAgainANewConversationWithNoTurn(t *testing.T) {
+	d := testDesktop(t, nil)
+	folder := t.TempDir()
+	fakeLogs(t, d, folder, "2026-12-29T13-38-23-empty", "2026-12-29T12-45-06")
+	dir := home.SessionsDir(d.Paths.Home, folder)
+	open := func(conv string) (string, string) {
+		args, c := d.openArgs(folder, api.OpenSessionRequest{Folder: folder, Conversation: conv})
+		return strings.Join(args, " "), c
+	}
+	empty := filepath.Join(dir, "2026-12-29T13-38-23-empty.jsonl")
+	if got, c := open(empty); got != "-C "+folder || c != "" {
+		t.Fatalf("a conversation with no turn: %s (%q)", got, c)
+	}
+	full := filepath.Join(dir, "2026-12-29T12-45-06.jsonl")
+	if got, c := open(full); got != "-C "+folder+" --resume=2026-12-29T12-45-06" || c != full {
+		t.Fatalf("a conversation with a turn: %s (%q)", got, c)
+	}
+	if got, _ := open(filepath.Join(dir, "2026-12-29T09-00-00.jsonl")); got != "-C "+folder {
+		t.Fatalf("a conversation that is gone: %s", got)
+	}
+	if got, _ := open("continue"); got != "-C "+folder+" -c" {
+		t.Fatalf("continue: %s", got)
+	}
+	if got, _ := open("2026-12-29T12-45-06"); got != "-C "+folder+" --resume=2026-12-29T12-45-06" {
+		t.Fatalf("an id: %s", got)
 	}
 }

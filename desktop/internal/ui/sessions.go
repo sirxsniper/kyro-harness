@@ -65,13 +65,48 @@ func (d *Desktop) OpenSession(req api.OpenSessionRequest) (api.SessionInfo, erro
 		}
 	}
 	d.mu.Unlock()
+	args, conv := d.openArgs(folder, req)
+	return d.start(folder, folder, args, conv, req.Message)
+}
+
+// openArgs are a request's core flags and the conversation it resumes
+// (its log's path, "" for none known).
+func (d *Desktop) openArgs(folder string, req api.OpenSessionRequest) ([]string, string) {
 	conv := ""
 	if c := req.Conversation; c != "" && c != "new" && c != "continue" {
 		if p, err := filepath.Abs(c); err == nil && strings.HasSuffix(strings.ToLower(p), ".jsonl") {
 			conv = p
+			if !d.resumable(p) {
+				// A session that ended before its first message ("Open it
+				// again" on it): --resume finds no conversation without a
+				// turn and the core ends with exit status 1, so it goes on in
+				// a new one in its folder, as it was.
+				d.log.info("%s has no turn yet: a new conversation in its place", filepath.Base(p))
+				req.Conversation, conv = "", ""
+			}
 		}
 	}
-	return d.start(folder, folder, coreArgs(folder, req), conv, req.Message)
+	return coreArgs(folder, req), conv
+}
+
+// resumable says whether a saved conversation can be resumed: --resume
+// finds only one with a turn (session.List leaves the others out), so one
+// whose session ended before its first message, or one that is gone,
+// cannot. What is not known (the engine could not read it) is left to
+// --resume.
+func (d *Desktop) resumable(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	f := logFile{path: path, size: fi.Size(), mod: fi.ModTime().UnixNano()}
+	if e, ok := d.convs.cached(f); ok {
+		return e.OK
+	}
+	for _, e := range d.convs.read([]logFile{f}) {
+		return e.OK
+	}
+	return true
 }
 
 // start starts a session core with its flags: for the folder project
