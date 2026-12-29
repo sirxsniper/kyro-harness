@@ -22,7 +22,19 @@ export const shotsDir = process.env.KD_SETTINGS_SHOTS || join(process.env.KD_RUN
 /** A screenshot of the window as it is, named for the feature. */
 export async function shot(app: App, name: string): Promise<void> {
   mkdirSync(shotsDir, { recursive: true });
+  await drawn(app.page);
   await app.page.screenshot({ path: join(shotsDir, name + ".png") });
+}
+
+/**
+ * Waits (2 s at most) until no animation that ends is still running, so a
+ * dialog fading in is drawn whole, not see-through; one that never ends (a
+ * spinner) does not hold it.
+ */
+async function drawn(page: Page): Promise<void> {
+  await page
+    .waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity), undefined, { timeout: 2_000 })
+    .catch(() => undefined);
 }
 
 /** A JSON file, or undefined while it is not there (or half written). */

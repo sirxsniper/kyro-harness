@@ -31,7 +31,7 @@
 import { appendFileSync, copyFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect, type App } from "../../lib/fixtures.ts";
 import { FakeModel } from "../../lib/fake.ts";
 import { until } from "../../lib/env.ts";
@@ -98,6 +98,13 @@ async function cloudState(app: App, sid: string): Promise<any> {
 
 async function idle(app: App, sid: string) {
   await until("the session idle", async () => (await app.transcript(sid)).state.status?.state === "idle", 120_000, 200);
+}
+
+/** Settings › Models and servers with its servers' rows drawn (the list comes from the session a moment after the card). */
+async function serversShown(models: Locator) {
+  const servers = models.locator(".card.servers");
+  await expect(servers.locator(".skeleton")).toHaveCount(0, { timeout: 30_000 });
+  await expect(servers.locator(".item.srv")).not.toHaveCount(0);
 }
 
 /** The newest tool row of a label, once done. */
@@ -417,6 +424,7 @@ test.describe("Kyro Cloud in the real window", () => {
         const models = await openSettings(app, "models");
         const card = models.locator("[data-kind=kyro-cloud]");
         await expect(card).toContainText(OFF);
+        await serversShown(models);
         await card.scrollIntoViewIfNeeded();
         await shot(page, dir, "kd-cloud-settings-off");
         await page.keyboard.press("Escape");
@@ -450,6 +458,7 @@ test.describe("Kyro Cloud in the real window", () => {
         const card = models.locator("[data-kind=kyro-cloud]");
         await expect(card).toContainText("Sign in to your Kyro console to use Kyro Cloud.");
         await expect(card.getByRole("button", { name: "Sign in" })).toBeVisible();
+        await serversShown(models);
         await card.scrollIntoViewIfNeeded();
         await shot(out.page, dir, "kd-cloud-settings-signed-out");
         await out.page.keyboard.press("Escape");
