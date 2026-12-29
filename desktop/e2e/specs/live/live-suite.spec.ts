@@ -852,7 +852,7 @@ test("L14: memory across two sessions in two projects: the machine and the note 
 
   await turn(app, a, "The charades page runs in LXC CT 132 at 192.0.2.50 on the Proxmox host 192.0.2.4. Check nginx is running there: ssh root@192.0.2.4 'pct exec 132 -- systemctl status nginx'.", { ms: 8 * 60_000 });
   expect(readFileSync(shellLog, "utf8")).toMatch(/ssh .*192\.0\.2\.4/);
-  const hosts = await page.evaluate(async () => (await (window as any).kdApp.backend.memory({ action: "hosts" })).hosts as { key: string; activity: unknown[] }[]);
+  const hosts = (await app.call<{ hosts: { key: string; activity: unknown[] }[] }>("Memory", { action: "hosts" })).hosts; // window.kdApp is a development build's only
   expect(hosts.map((h) => h.key)).toContain("192.0.2.4#ct132");
   await snap(app, "14-first");
 

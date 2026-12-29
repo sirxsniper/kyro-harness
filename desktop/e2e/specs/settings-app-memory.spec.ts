@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { test, expect } from "../lib/fixtures.ts";
+import { test, expect, type App } from "../lib/fixtures.ts";
 import { until } from "../lib/env.ts";
 import { idle, openSettings, readJSON, settingsFile, shot, waitSettings } from "./settings-lib.ts";
 import { catchCalls, caught } from "./session-lib.ts";
@@ -26,11 +26,8 @@ import { catchCalls, caught } from "./session-lib.ts";
 const group = (sec: Locator, page: Page, name: string) => sec.locator(".group").filter({ has: page.getByRole("heading", { name, exact: true }) });
 
 /** The memory folder the app uses now (its Memory section's "Kept in"), from the backend itself. */
-async function memoryRoot(page: Page): Promise<string> {
-  return page.evaluate(async () => {
-    const b = (window as unknown as { kdApp: { backend: { memory: (r: unknown) => Promise<{ settings: { where: string } }> } } }).kdApp.backend;
-    return (await b.memory({ action: "get_settings" })).settings.where;
-  });
+async function memoryRoot(app: App): Promise<string> {
+  return (await app.call<{ settings: { where: string } }>("Memory", { action: "get_settings" })).settings.where;
 }
 
 /** A note file as the store writes one (front matter, then the text). */
@@ -86,7 +83,7 @@ test("memory seeded in its folder: listed, searched, changed, moved, deleted; th
   const id = (await app.sessions())[0].id;
   // the project's slug is its sessions folder's name
   const slug = await until("the session's folder", () => readdirSync(join(app.home.dir, "sessions")).find((d) => d.startsWith("project-")));
-  const root = await memoryRoot(page);
+  const root = await memoryRoot(app);
   expect(root.toLowerCase()).toBe(join(app.home.user, ".kyro", "memory").toLowerCase()); // shared with the (fake) Kyro Code home
   note(join(root, "user"), "20261228-121500", { kind: "host", subject: "ct132 charades", hosts: "192.0.2.4, ct132", source: "model" }, "The charades page runs in LXC CT 132 on 192.0.2.4.");
   note(join(root, slug), "20261226-091500", { kind: "decision", subject: "theme choice", source: "user" }, "The theme choice is saved on the member's profile.");
@@ -160,14 +157,10 @@ test("memory seeded in its folder: listed, searched, changed, moved, deleted; th
 test("Settings › Memory and Skills list with no session open, and Show folder makes memory's folder first", async ({ launch }) => {
   const app = await launch({ script: { models: [{ id: "fake-model", context: 131072, loaded: true }], default: { reply: [{ text: "Fake reply to: {{user}}" }] } } });
   const page = app.page;
-  const root = await memoryRoot(page);
+  const root = await memoryRoot(app);
   note(join(root, "user"), "20261228-121500", { kind: "host", subject: "ct132 charades", hosts: "192.0.2.4, ct132", source: "model" }, "The charades page runs in LXC CT 132 on 192.0.2.4.");
   // every session closed: the sections ask the core's program, which needs none
-  await page.evaluate(async () => {
-    type B = { sessions: () => Promise<{ id: string }[]>; closeSession: (id: string, force: boolean) => Promise<unknown> };
-    const b = (window as unknown as { kdApp: { backend: B } }).kdApp.backend;
-    for (const s of await b.sessions()) await b.closeSession(s.id, true);
-  });
+  for (const s of await app.sessions()) await app.call("CloseSession", s.id, true);
   await until("no session", async () => (await app.sessions()).length === 0);
   const sec = await openSettings(app, "memory", "Memory");
   await expect(group(sec, page, "Notes").locator(".item.note").filter({ hasText: "ct132 charades" })).toBeVisible({ timeout: 30_000 });

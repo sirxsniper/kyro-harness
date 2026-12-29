@@ -163,7 +163,7 @@ test("an update over the last release keeps the desktop shortcut and runs the ne
     expect(withText(shared, "kd-pkg theme is saved")).toHaveLength(1);
     expect(withText(mine, "kd-pkg-nas")).toHaveLength(1);
     expect(existsSync(join(mine, ".shared"))).toBe(true);
-    const list = await again.page.evaluate(async () => (await (window as any).kdApp.backend.skillList({})).skills.map((s: { name: string }) => s.name));
+    const list = (await again.call<{ skills: { name: string }[] }>("SkillList", {})).skills.map((s) => s.name);
     expect(list).toContain("kd-pkg-skill");
     await again.quit({ keep: true });
     // a second start merges nothing again
