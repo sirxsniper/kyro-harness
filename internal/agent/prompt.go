@@ -194,9 +194,17 @@ var subagentTools = map[string]bool{
 // forApp is the prompt's fixed part for the app the engine runs in: Kyro
 // Code's words as they are; Kyro Desktop's place (its app, not a
 // terminal) and its own home folder where Kyro Code's says ~/.kyro.
+// Kyro Code with $KYRO_HOME elsewhere names that folder too: the files it
+// reads (KYRO.md, skills, commands) are there, and a model told ~/.kyro
+// writes where Kyro never reads.
 func forApp(s string) string {
 	id := product.Get()
 	if id.Terminal {
+		if home, ok := product.Home(); ok {
+			if shown := movedHome(home); shown != "" {
+				s = strings.ReplaceAll(s, "~/.kyro/", shown)
+			}
+		}
 		return s
 	}
 	s = strings.Replace(s, "a coding agent in the user's terminal", "a coding agent "+id.Where, 1)
@@ -204,6 +212,36 @@ func forApp(s string) string {
 		s = strings.ReplaceAll(s, "~/.kyro/", strings.TrimRight(home, `\/`)+string(filepath.Separator))
 	}
 	return s
+}
+
+// movedHome is Kyro Code's home folder as the prompt names it when it is
+// not ~/.kyro ($KYRO_HOME), with a / after it: under the user's folder as
+// ~/…, else in full, with / (Git Bash drops the backslashes of an unquoted
+// Windows path). "" for ~/.kyro itself, which the prompt names as it is.
+func movedHome(home string) string {
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	if abs, err := filepath.Abs(home); err == nil {
+		home = abs
+	}
+	if samePath(home, filepath.Join(user, ".kyro")) {
+		return ""
+	}
+	if rel, err := filepath.Rel(user, home); err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+		return "~/" + filepath.ToSlash(rel) + "/"
+	}
+	return strings.TrimRight(filepath.ToSlash(home), "/") + "/"
+}
+
+// samePath reports two cleaned paths that are one folder (case aside on
+// Windows and macOS, whose folders' names are not case-sensitive).
+func samePath(a, b string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // notVerifiedSaid reports whether a reply says plainly that the work is not
