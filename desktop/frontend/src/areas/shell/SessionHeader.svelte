@@ -63,7 +63,11 @@
     queueMicrotask(() => input?.select());
   }
 
+  // Enter, then the blur of the field it takes away: one rename (the
+  // second call found the old title still there and sent /name again); Esc
+  // then the blur: none
   async function rename() {
+    if (!editing) return;
     editing = false;
     const t = draft.trim();
     if (!t || t === title) return;
