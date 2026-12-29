@@ -72,3 +72,38 @@ describe("the window's start with On start: Reopen (kd-014)", () => {
     a.close();
   });
 });
+
+describe("the session Settings works through (kd-014 review)", () => {
+  function live(a: App, id: string, folder: string): Session {
+    const s = new Session(a.backend, { id, folder, pid: 1, conversation: "", state: "ready", started: 2 });
+    a.sessions.list.push(s);
+    return s;
+  }
+
+  it("is never one of another project while a project's ended session is on screen", () => {
+    const { a } = app();
+    const gone = ended(a, "s80", { folder: "D:\Projects\A" });
+    const b = live(a, "s81", "D:\Projects\B");
+    a.sessions.activeId = gone.id;
+    // only B runs: Settings offers to start one in A, never reads or writes B's files as "this project"
+    expect(a.settingsSession).toBe(gone);
+    // another session of A runs: that one
+    const a2 = live(a, "s82", "d:\projects\a");
+    expect(a.settingsSession).toBe(a2);
+    // the one on screen while it runs
+    a.sessions.activeId = b.id;
+    expect(a.settingsSession).toBe(b);
+    a.close();
+  });
+
+  it("with nothing on screen, is one of the newest project first, else any that runs", () => {
+    const { a } = app();
+    a.projects = [{ folder: "D:\Projects\A", name: "A", pinned: false, lastOpened: 2, missing: false, trusted: true, live: [], recent: [] }];
+    const b = live(a, "s83", "D:\Projects\B");
+    a.sessions.activeId = undefined;
+    expect(a.settingsSession).toBe(b);
+    const a1 = live(a, "s84", "D:\Projects\A");
+    expect(a.settingsSession).toBe(a1);
+    a.close();
+  });
+});

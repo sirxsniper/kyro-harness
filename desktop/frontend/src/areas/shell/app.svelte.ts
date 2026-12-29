@@ -460,15 +460,22 @@ export class App {
   }
 
   /** The session Kyro's settings are read and changed through: the one on
-   * screen while it runs, else another that runs, of the same project
-   * first (Settings needs a running core; an ended row on screen is none). */
+   * screen while it runs, else another that runs in the same project
+   * (Settings needs a running core; an ended row on screen is none). Never
+   * one of another project while a project is on screen: its "this
+   * project" rows (instructions, memory, rules, a shared MCP server) would
+   * read and write that project's files. With none, the ended one on
+   * screen: Settings offers to start a session in its project. With
+   * nothing on screen, one of the newest project first, else any. */
   get settingsSession(): Session | undefined {
     const runs = (s: Session) => s.info.state !== "ended" && !s.bye;
     const a = this.active;
     if (a && runs(a)) return a;
     const live = this.sessions.list.filter(runs);
-    const f = a?.info.folder || a?.hello?.root;
-    return live.find((s) => sameFolder(s.info.folder || s.hello?.root, f)) ?? live[0] ?? a;
+    const f = a ? a.info.folder || a.hello?.root : this.folder;
+    const same = live.find((s) => sameFolder(s.info.folder || s.hello?.root, f));
+    if (same || a) return same ?? a;
+    return live[0];
   }
 
   /** Opens a folder (asks for one without it) in a new session; with stay
