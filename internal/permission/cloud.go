@@ -3,6 +3,7 @@ package permission
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -127,7 +128,9 @@ func SaveAsPath(root, home, saveAs, ext string) (string, error) {
 		if ext == ".mp3" || ext == ".wav" {
 			name = "song"
 		}
-		return p, fmt.Errorf("save_as %s is a folder: give it a file name, such as %s.", given, filepath.ToSlash(filepath.Join(given, name+ext)))
+		// The example with / whatever the system (assets\ is assets/ on
+		// Windows, and a backslash is no folder of its own elsewhere).
+		return p, fmt.Errorf("save_as %s is a folder: give it a file name, such as %s.", given, path.Join(strings.ReplaceAll(given, `\`, "/"), name+ext))
 	}
 	base := filepath.Base(p)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))

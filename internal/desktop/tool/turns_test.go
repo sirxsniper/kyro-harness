@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,19 +46,20 @@ func TestTurns(t *testing.T) {
 func TestTurnsListWhatTheCallsMade(t *testing.T) {
 	desktopHomes(t)
 	folder := t.TempDir()
+	m := filepath.Join(t.TempDir(), "m") // C:\m on Windows: a path of this system's
 	dir := config.Path("sessions", config.ProjectSlug(folder))
 	l, err := session.New(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Event("media", map[string]any{"id": "gone", "tool": "make_picture", "items": []any{map[string]any{"kind": "image", "mime": "image/png", "path": `C:\m\early.png`, "sha256": "aa"}}})
+	l.Event("media", map[string]any{"id": "gone", "tool": "make_picture", "items": []any{map[string]any{"kind": "image", "mime": "image/png", "path": filepath.Join(m, "early.png"), "sha256": "aa"}}})
 	l.Message(provider.Message{Role: "user", Content: "draw a fox"})
 	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "c1", Type: "function", Function: provider.FuncCall{Name: "make_picture", Arguments: "{}"}}}})
-	l.Event("media", map[string]any{"id": "c1", "tool": "make_picture", "items": []any{map[string]any{"kind": "image", "mime": "image/png", "path": `C:\m\fox.png`, "sha256": "bb"}}})
+	l.Event("media", map[string]any{"id": "c1", "tool": "make_picture", "items": []any{map[string]any{"kind": "image", "mime": "image/png", "path": filepath.Join(m, "fox.png"), "sha256": "bb"}}})
 	l.Message(provider.Message{Role: "tool", ToolCallID: "c1", Content: "made"})
 	l.Message(provider.Message{Role: "user", Content: "a song"})
 	l.Message(provider.Message{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "c2", Type: "function", Function: provider.FuncCall{Name: "make_song", Arguments: "{}"}}}})
-	l.Event("media", map[string]any{"id": "c2", "tool": "make_song", "items": []any{map[string]any{"kind": "audio", "mime": "audio/mpeg", "path": `C:\m\song.mp3`, "sha256": "cc", "seconds": 120, "title": "Fox Steps"}}})
+	l.Event("media", map[string]any{"id": "c2", "tool": "make_song", "items": []any{map[string]any{"kind": "audio", "mime": "audio/mpeg", "path": filepath.Join(m, "song.mp3"), "sha256": "cc", "seconds": 120, "title": "Fox Steps"}}})
 	l.Message(provider.Message{Role: "tool", ToolCallID: "c2", Content: "made"})
 	l.Close()
 	got, err := Do(Request{Op: "turns", Path: l.Path})
@@ -65,7 +67,7 @@ func TestTurnsListWhatTheCallsMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	turns := got.([]Turn)
-	if len(turns) != 2 || len(turns[0].Media) != 2 || turns[0].Media[0].Name != "early.png" || turns[0].Media[1].Path != `C:\m\fox.png` || turns[0].Media[1].Kind != "picture" {
+	if len(turns) != 2 || len(turns[0].Media) != 2 || turns[0].Media[0].Name != "early.png" || turns[0].Media[1].Path != filepath.Join(m, "fox.png") || turns[0].Media[1].Kind != "picture" {
 		t.Fatalf("turns %+v", turns)
 	}
 	if s := turns[1].Media; len(s) != 1 || s[0].Kind != "song" || s[0].Title != "Fox Steps" || s[0].Seconds != 120 || s[0].Name != "song.mp3" {

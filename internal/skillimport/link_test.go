@@ -172,7 +172,8 @@ func TestLocalPathBeatsShorthand(t *testing.T) {
 	if err != nil || l.Kind != "local" || l.Repo != filepath.Join(root, "skills", "pdf") {
 		t.Fatalf("a folder here: %+v %v", l, err)
 	}
-	l, err = ParseLink(`skills\pdf\SKILL.md`)
+	its := filepath.Join("skills", "pdf", "SKILL.md") // skills\pdf\SKILL.md on Windows
+	l, err = ParseLink(its)
 	if err != nil || l.Kind != "local" || l.Repo != filepath.Join(root, "skills", "pdf") {
 		t.Fatalf("its SKILL.md: %+v %v", l, err)
 	}

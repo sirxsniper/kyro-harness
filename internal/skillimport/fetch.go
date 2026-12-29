@@ -312,7 +312,7 @@ func (st *stage) scrub(msg string) string {
 		if p == "" {
 			continue
 		}
-		for _, form := range []string{p, filepath.ToSlash(p)} {
+		for _, form := range []string{p, filepath.ToSlash(p), strings.ReplaceAll(p, `\`, "/")} {
 			msg = strings.ReplaceAll(msg, form, "the download folder")
 		}
 	}

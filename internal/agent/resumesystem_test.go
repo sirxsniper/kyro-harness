@@ -111,7 +111,7 @@ func TestClaudeResumeKeepsTheSentSystem(t *testing.T) {
 			t.Errorf("the new conversation's prompt lacks %q: %s", want, fresh)
 		}
 	}
-	if strings.Contains(fresh, yesterday) || strings.Contains(fresh, "date ") || strings.Contains(fresh, "tabs") || strings.Count(fresh, "# Session start") != 1 {
+	if strings.Contains(fresh, yesterday) || strings.Contains(fresh, today) || strings.Contains(fresh, "tabs") || strings.Count(fresh, "# Session start") != 1 {
 		t.Errorf("the new conversation's prompt: %s", fresh)
 	}
 	if m, _ := json.Marshal(walk(bodies2()[1], "messages")); !strings.Contains(string(m), "[Kyro] Today is "+today+".") {
