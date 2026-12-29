@@ -14,9 +14,12 @@ type SSHConfig struct {
 	Hosts []SSHHost
 
 	// resolved are Resolve's answers so far: a config does not change once
-	// read (a changed file is read into a new one), and each recall
-	// resolves every machine its notes name, each against every Host
-	// block's patterns (60 hosts: most of a recall's time).
+	// read (a changed file is read into a new one), and a search, a
+	// machine's recall and HasNote resolve every machine the notes name
+	// (Same), each against every Host block's patterns (60 hosts: with
+	// 2,000 notes a machine's recall 15.4 ms without them, 1.9 ms with). A
+	// message's recall asks the config through its index (sshIndex), once
+	// a name.
 	mu       sync.Mutex
 	resolved map[string]string
 }

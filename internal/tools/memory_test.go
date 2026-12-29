@@ -389,3 +389,52 @@ func TestHostAndUserNotesAreForEveryProject(t *testing.T) {
 		t.Fatalf("a host note with no scope: %+v", r)
 	}
 }
+
+// The rule above holds with recall's index: another project's
+// conversation whose index was made before the host note was saved (with
+// scope project) has it at its next message, and the correction made to
+// that one note after it (M4: CT 132 moved to .51), never the old words;
+// a decision saved as this project's, naming the same machine, is
+// recalled here and not there.
+func TestHostNoteReachesAnotherProjectsIndex(t *testing.T) {
+	env := memEnv(t)
+	m := MemoryTool{}
+	const other = "blockwood-9f8e7d6c"
+	recall := func(project string) string {
+		return memory.FormatHits(env.Memory.Recall("is nginx still up on CT 132?", project, map[string]bool{}), 0)
+	}
+	// A note of yours first, so both projects' indexes are made with
+	// something in them, then nothing recalled for CT 132.
+	if r := run(t, env, m, map[string]any{"action": "save", "kind": "user", "text": "The user prefers British English."}); r.IsError {
+		t.Fatalf("user note: %+v", r)
+	}
+	for _, p := range []string{other, memSlug} {
+		if got := recall(p); got != "" {
+			t.Fatalf("%s before the host note: %q", p, got)
+		}
+	}
+	r := run(t, env, m, map[string]any{"action": "save", "kind": "host", "scope": "project", "subject": "charades LXC", "text": "The charades page runs in LXC CT 132 at 192.0.2.50.", "hosts": []any{"CT 132"}})
+	ref := reRef(r.Content)
+	if r.IsError || !strings.HasPrefix(ref, "u-") {
+		t.Fatalf("host note with scope project: %+v", r)
+	}
+	for _, p := range []string{other, memSlug} {
+		if got := recall(p); !strings.Contains(got, "["+ref+"]") || !strings.Contains(got, "192.0.2.50") {
+			t.Fatalf("%s after the host note: %q", p, got)
+		}
+	}
+	if r := run(t, env, m, map[string]any{"action": "update", "id": ref, "text": "The charades page runs in LXC CT 132 at 192.0.2.51 since the move."}); r.IsError {
+		t.Fatalf("update: %+v", r)
+	}
+	for _, p := range []string{other, memSlug} {
+		if got := recall(p); !strings.Contains(got, "192.0.2.51") || strings.Contains(got, "192.0.2.50") || strings.Count(got, "\n") != 0 {
+			t.Fatalf("%s after the correction: %q", p, got)
+		}
+	}
+	if r := run(t, env, m, map[string]any{"action": "save", "kind": "decision", "scope": "project", "text": "We deploy the charades page to CT 132 with rsync."}); r.IsError || !strings.HasPrefix(r.Content, "Saved p-") {
+		t.Fatalf("decision: %+v", r)
+	}
+	if here, there := recall(memSlug), recall(other); !strings.Contains(here, "rsync") || strings.Contains(there, "rsync") || !strings.Contains(there, "192.0.2.51") {
+		t.Fatalf("a project's decision: here %q, there %q", here, there)
+	}
+}
