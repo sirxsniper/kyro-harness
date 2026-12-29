@@ -534,3 +534,47 @@ func TestBrowserPictureSaysWhereThePageWas(t *testing.T) {
 		t.Fatalf("its record: %+v", last)
 	}
 }
+
+// kd-014: a full-page picture of the owner's page held its hero, then about
+// 4,000 px of empty bands: its sections fade in once scrolled to, and the
+// picture was taken without scrolling. The picture walks the page first;
+// the view stays where it was.
+func TestBrowserFullPictureDrawsWhatShowsOnScroll(t *testing.T) {
+	u := newBrowserUser(t, nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/reveal", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><title>Reveal</title><style>body{margin:0}section{height:1000px}.r{opacity:0;background:#f00}.r.in{opacity:1}</style>`+
+			`<section style="background:#00f">Hero</section><section class="r">One</section><section class="r">Two</section><section class="r">Three</section><section class="r">Four</section>`+
+			`<script>const o = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && e.target.classList.add('in')));document.querySelectorAll('.r').forEach(s => o.observe(s));</script>`)
+	})
+	s := pageServer(mux)
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
+	u.do("open", list("url", s.URL+"/reveal"))
+	r := u.try("screenshot", "full", true)
+	if r.IsError {
+		t.Fatal(r.Content)
+	}
+	b, err := os.ReadFile(r.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.Bounds().Dy() != 5000 {
+		t.Fatalf("the picture is %v", img.Bounds())
+	}
+	for _, y := range []int{500, 1500, 2500, 3500, 4500} {
+		cr, cg, cb, _ := img.At(640, y).RGBA()
+		want := [3]uint32{0xffff, 0, 0}
+		if y == 500 {
+			want = [3]uint32{0, 0, 0xffff}
+		}
+		if [3]uint32{cr, cg, cb} != want {
+			t.Errorf("at %d px the picture is %04x %04x %04x, want %04x %04x %04x", y, cr, cg, cb, want[0], want[1], want[2])
+		}
+	}
+	u.do("scroll", nil, "Scrolled down 640 px: 640 to 1440 of") // the view is where it was: at the top
+}

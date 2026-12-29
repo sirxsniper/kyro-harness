@@ -1308,6 +1308,9 @@ func (r *openBrowser) capture(ctx context.Context, full bool) ([]byte, pageAnswe
 	}
 	shot := map[string]any{"format": "png"}
 	if full {
+		if view, err = r.walk(ctx, view); err != nil {
+			return nil, view, err
+		}
 		// The clip is in the page's own pixels, which a phone shows smaller
 		// when the page has no viewport rules of its own.
 		r.mu.Lock()
@@ -1326,6 +1329,62 @@ func (r *openBrowser) capture(ctx context.Context, full bool) ([]byte, pageAnswe
 		return nil, view, err
 	}
 	return got.Data, view, nil
+}
+
+// walkPause is how long a full picture's walk stays at each place, and
+// walkEnd how long it waits at its end: a page draws what scrolled into
+// view in its next frames (an IntersectionObserver's callback, a fade).
+const (
+	walkPause = 120 * time.Millisecond
+	walkEnd   = 700 * time.Millisecond
+)
+
+// walk scrolls through the part of the page a full picture holds, a view
+// at a time, then back to where it was: what a page shows only once it
+// was scrolled to (sections that fade in, pictures loaded lazily) is drawn
+// in the picture. A full picture of the owner's page held its hero, then
+// about 4,000 px of empty bands (kd-014). It gives the page as it is then.
+func (r *openBrowser) walk(ctx context.Context, v pageAnswer) (pageAnswer, error) {
+	if v.Height <= v.View+1 || v.View <= 0 {
+		return v, nil
+	}
+	r.mu.Lock()
+	across := v.Across
+	if across <= 0 {
+		across = r.wide
+	}
+	scale := float64(r.wide) / float64(across)
+	r.mu.Unlock()
+	from, end := v.Top, min(v.Height, int(fullMost/scale))
+	pause := func(d time.Duration) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(d):
+			return nil
+		}
+	}
+	for y := 0; ; y += v.View {
+		a, err := r.js(ctx, "walkTo", y)
+		if err != nil {
+			return v, err
+		}
+		if err := pause(walkPause); err != nil {
+			return v, err
+		}
+		end = min(a.Height, int(fullMost/scale)) // a page may grow as it is read
+		if y+v.View >= end {
+			break
+		}
+	}
+	if _, err := r.js(ctx, "walkTo", from); err != nil {
+		return v, err
+	}
+	r.settle(ctx, 2*time.Second) // what the walk asked for (lazy pictures)
+	if err := pause(walkEnd); err != nil {
+		return v, err
+	}
+	return r.js(ctx, "view")
 }
 
 // picture fills in what the page's view says of a picture of it: how high

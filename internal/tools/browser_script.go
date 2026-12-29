@@ -353,6 +353,13 @@ K.scroll = (to, id, px, anchor) => {
   box.scrollTo({top: to === 'top' ? 0 : to === 'bottom' ? box.scrollHeight : was + (to === 'up' ? -1 : 1) * step, behavior: 'instant'});
   return {...at(), ok: Math.abs(box.scrollTop - was) >= 1, from: Math.round(was), top: Math.round(box.scrollTop), height: Math.round(box.scrollHeight), view: Math.round(view)};
 };
+// walkTo scrolls the page to y (a full picture walks the page first, so
+// what shows only once scrolled to is drawn) and says where it is.
+K.walkTo = y => {
+  const root = document.scrollingElement || document.documentElement;
+  root.scrollTo({top: y, behavior: 'instant'});
+  return {...at(), top: Math.round(root.scrollTop), height: Math.round(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0)), view: innerHeight};
+};
 // view is the page's height and what covers what is in view: a layer
 // fixed over the page (an open menu, a dialog, a banner), or held in a
 // sticky header, with the page under it, over three tenths of the view or
