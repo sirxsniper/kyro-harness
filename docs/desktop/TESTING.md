@@ -409,7 +409,11 @@ import offer), `prefs`, `folder` (true = the project, a path, or false),
   switches; both sections listing with every session closed; each
   section's empty, loading and error looks ("skills state …", "memory state
   …": the error said once), the link rows from Extensions and
-  Instructions, and Search settings finding the new rows.
+  Instructions, and Search settings finding the new rows; memory at the
+  design's most ("memory state many": 2,000 notes, 200 machines with 30
+  visits each) shows a page of 50 notes and 20 machines (under 4,000
+  elements), Show more brings the next, an opened machine all 30 visits,
+  and a focus with nothing changed asks for the stamp alone.
   `KD_SHOTS=<folder>` saves every state's screenshot.
 - `specs/measure/resources.measure.ts`: the resource probe (below).
 

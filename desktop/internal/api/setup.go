@@ -277,18 +277,24 @@ type MemoryRequest struct {
 	// Folder is the project whose notes "this project" means (the
 	// backend's own home when none).
 	Folder string `json:"folder,omitempty"`
-	// Scope: list and search "" (yours and this project's), user, project
-	// or all (every project's); add and move: where the note goes (user or
-	// project).
+	// Scope: list, search and stamp "" (yours and this project's), user,
+	// project or all (every project's); add and move: where the note goes
+	// (user or project).
 	Scope string `json:"scope,omitempty"`
 	Query string `json:"query,omitempty"`
 	// ID names a note as the list gives it (u-…, p-…), or a machine by its
-	// key (host_forget).
-	ID      string    `json:"id,omitempty"`
-	Text    *string   `json:"text,omitempty"`
-	Subject *string   `json:"subject,omitempty"`
-	Kind    *string   `json:"kind,omitempty"`
-	Hosts   *[]string `json:"hosts,omitempty"`
+	// key (host_forget; hosts: that machine with every visit).
+	ID      string  `json:"id,omitempty"`
+	Text    *string `json:"text,omitempty"`
+	Subject *string `json:"subject,omitempty"`
+	// Kind: a note's (add, change); list and search show only the notes of
+	// this kind.
+	Kind  *string   `json:"kind,omitempty"`
+	Hosts *[]string `json:"hosts,omitempty"`
+	// Limit and HostLimit: how many notes and machines a list sends at
+	// most (0: all).
+	Limit     int `json:"limit,omitempty"`
+	HostLimit int `json:"hostLimit,omitempty"`
 	// Value: set_settings' {on, auto, shared}, each left out stays.
 	Value json.RawMessage `json:"value,omitempty"`
 }
@@ -301,6 +307,13 @@ type MemoryResult struct {
 	Settings MemorySettings `json:"settings"`
 	Counts   MemoryCounts   `json:"counts"`
 	Line     string         `json:"line,omitempty"`
+	// MoreNotes and MoreHosts: how many matched but were left out (Limit,
+	// HostLimit).
+	MoreNotes int `json:"moreNotes,omitempty"`
+	MoreHosts int `json:"moreHosts,omitempty"`
+	// Stamp changes when what a list shows may have (stamp asks for it
+	// alone, without reading the notes).
+	Stamp string `json:"stamp,omitempty"`
 }
 
 // MemoryNote is one note. Kind: user, host, project, decision, command,
@@ -324,19 +337,21 @@ type MemoryNote struct {
 	ReadOnly bool     `json:"readOnly,omitempty"`
 }
 
-// MemoryHost is one machine Kyro worked on, its visits newest first.
+// MemoryHost is one machine Kyro worked on, its visits newest first (a
+// list's newest few; Activities: how many are recorded).
 type MemoryHost struct {
-	Key      string           `json:"key"`
-	Label    string           `json:"label"`
-	Address  string           `json:"address"`
-	CT       string           `json:"ct"`
-	Via      string           `json:"via"`
-	Users    []string         `json:"users"`
-	Aliases  []string         `json:"aliases"`
-	Projects []string         `json:"projects"`
-	First    int64            `json:"first"`
-	Last     int64            `json:"last"`
-	Activity []MemoryActivity `json:"activity"`
+	Key        string           `json:"key"`
+	Label      string           `json:"label"`
+	Address    string           `json:"address"`
+	CT         string           `json:"ct"`
+	Via        string           `json:"via"`
+	Users      []string         `json:"users"`
+	Aliases    []string         `json:"aliases"`
+	Projects   []string         `json:"projects"`
+	First      int64            `json:"first"`
+	Last       int64            `json:"last"`
+	Activity   []MemoryActivity `json:"activity"`
+	Activities int              `json:"activities"`
 }
 
 // MemoryActivity is one visit: what a turn ran on the machine.
@@ -377,11 +392,11 @@ var (
 	SkillScopes = []string{"", "user", "shared", "project"}
 	// SkillActions are Skill's (SkillList is the list).
 	SkillActions = []string{"add", "update", "remove", "rollback", "on", "off", "programs_on", "programs_off", "link", "unlink"}
-	// MemoryScopes are the scopes list and search take ("": yours and this
+	// MemoryScopes are the scopes list, search and stamp take ("": yours and this
 	// project's).
 	MemoryScopes = []string{"", "user", "project", "all"}
 	// MemoryActions are Memory's.
-	MemoryActions = []string{"list", "search", "add", "change", "move", "undo", "delete", "hosts", "host_forget", "get_settings", "set_settings"}
+	MemoryActions = []string{"list", "search", "add", "change", "move", "undo", "delete", "hosts", "host_forget", "get_settings", "set_settings", "stamp"}
 	// MemoryKinds are the kinds of note.
 	MemoryKinds = []string{"user", "host", "project", "decision", "command", "reference", "note"}
 )

@@ -221,3 +221,56 @@ test("Settings › Memory: empty, loading and error, and the row from Instructio
   await close(page);
   expect(errors).toEqual([]);
 });
+
+test("Settings › Memory at the design's most: a page of notes and machines, Show more, a machine's visits, a focus that reads nothing new", async ({ page, mockURL }, testInfo) => {
+  const dir = shotsDir(testInfo.outputPath("memory"));
+  const errors = await start(page, mockURL, "dark");
+  // 2,000 notes and 200 machines with 30 visits each, which the section drew all at once (40,000 elements)
+  await send(page, "memory state many");
+  await expect(page.getByText("Settings › Memory now reads: many.")).toBeVisible();
+  await page.evaluate(() => {
+    type B = { memory: (r: { action: string }) => Promise<unknown> };
+    const w = window as unknown as { kdApp: { backend: B }; asked: string[] };
+    w.asked = [];
+    const b = w.kdApp.backend;
+    const mem = b.memory.bind(b);
+    b.memory = (r) => (w.asked.push(r.action), mem(r));
+  });
+  const sec = await openSection(page, "memory");
+  const notes = group(sec, page, "Notes");
+  const machines = group(sec, page, "Machines");
+  await expect(notes.locator(".item.note")).toHaveCount(50);
+  await expect(machines.locator(".host-row")).toHaveCount(20);
+  await expect(notes).toContainText("1950 more notes not shown yet");
+  await expect(machines).toContainText("200 machines");
+  expect(await sec.locator("*").count()).toBeLessThan(4000);
+  await shot(page, dir, "mock-memory-many");
+
+  // a focus with nothing changed asks for the stamp alone, and reads the list only once memory changed
+  const asked = () => page.evaluate(() => (window as unknown as { asked: string[] }).asked.splice(0));
+  await asked();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(asked).toEqual(["stamp"]);
+  await page.evaluate(async () => {
+    const b = (window as unknown as { kdApp: { backend: { memory: (r: unknown) => Promise<unknown> } } }).kdApp.backend;
+    await b.memory({ action: "add", text: "The NAS backs up to 192.0.2.30 every night.", subject: "nas backup", scope: "user" });
+  });
+  await asked();
+  await page.waitForTimeout(3100); // a burst of focus changes asks once every 3 s
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(notes.locator(".item.note").filter({ hasText: "nas backup" })).toBeVisible();
+  expect(await asked()).toEqual(["stamp", "list"]);
+
+  // Show more: the next 50, the count going down
+  await notes.getByRole("button", { name: "Show 50 more" }).click();
+  await expect(notes.locator(".item.note")).toHaveCount(100);
+  await expect(notes).toContainText("1901 more notes not shown yet");
+  await machines.getByRole("button", { name: "Show 20 more" }).click();
+  await expect(machines.locator(".host-row")).toHaveCount(40);
+
+  // a machine's newest visits come with the list; all 30 once it is opened
+  const first = machines.locator(".host-row").first();
+  await first.getByRole("button", { name: /Show what was done/ }).click();
+  await expect(first.getByRole("list", { name: /What was done on/ }).locator("li")).toHaveCount(30);
+  expect(errors).toEqual([]);
+});

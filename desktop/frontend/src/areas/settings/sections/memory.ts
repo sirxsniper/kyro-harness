@@ -74,10 +74,10 @@ export function saidLine(text: string, level: string): string {
   return level === "error" || t.length <= 140 ? t : t.slice(0, 139).trimEnd() + "…";
 }
 
-/** Keeps the notes of one kind ("" every kind). */
-export function ofKind(notes: MemoryNote[], kind: string): MemoryNote[] {
-  return kind ? notes.filter((n) => n.kind === kind) : notes;
-}
+/** How many notes and machines a page shows: memory may hold 2,000 notes and 200 machines with 30 visits each, which
+ * the section drew all at once (40,000 elements, a long task at each focus of the window). Show more brings the next. */
+export const notePage = 50;
+export const hostPage = 20;
 
 /** A machine's line: its container, users (each left out when its label says it already), when it was last used and
  * from which projects. */

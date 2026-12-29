@@ -470,8 +470,9 @@ function freshNotes() {
   ];
 }
 
-let hosts: MemoryHost[] = freshHosts();
-function freshHosts(): MemoryHost[] {
+/** The machines as the store keeps them: every visit (a list sends its newest few, with how many there are). */
+let hosts: Omit<MemoryHost, "activities">[] = freshHosts();
+function freshHosts(): Omit<MemoryHost, "activities">[] {
   return [
     {
       key: "192.0.2.4#ct132", label: "192.0.2.4 CT 132 (root)", address: "192.0.2.4", ct: "132", via: "192.0.2.4", users: ["root"], aliases: ["CT 132", "charades"],
@@ -492,6 +493,27 @@ function freshHosts(): MemoryHost[] {
     },
   ];
 }
+
+/** The design's most: 2,000 notes (yours and this project's) and 200 machines with 30 visits each ("memory state many"). */
+export function manyMemory(): void {
+  const kinds = ["note", "decision", "command", "reference", "project", "host"];
+  notes = Array.from({ length: 2000 }, (_, i) => ({
+    at: i % 2 ? "user" : console_, id: (i % 2 ? "u-" : "p-") + "20261101-" + String(100000 + i), scope: i % 2 ? "user" : "project", project: i % 2 ? "" : "kyro-console-1a2b3c4d",
+    kind: kinds[i % kinds.length], subject: `service ${i}`, hosts: [], tags: [], text: `Service ${i} listens on port ${3000 + i} behind nginx on 192.0.2.${i % 250}.`,
+    source: "auto", saved: now - i * hour, updated: 0,
+  }));
+  hosts = Array.from({ length: 200 }, (_, i) => ({
+    key: `192.0.2.${i}`, label: `root@192.0.2.${i}`, address: `192.0.2.${i}`, ct: "", via: "", users: ["root"], aliases: [], projects: [console_], first: now - 60 * day, last: now - i * hour,
+    activity: Array.from({ length: 30 }, (_, v) => ({ at: now - i * hour - v * day, project: console_, session: `2026-11-${String(1 + (v % 28)).padStart(2, "0")}T10-00-00`, commands: [`systemctl status app${v}`], ok: v % 7 !== 0 })),
+  }));
+  memVersion++;
+}
+
+/** Changes with every change of memory's (the stamp a list and stamp give). */
+let memVersion = 0;
+
+/** How many visits of a machine a list sends (the core's hostVisits). */
+const hostVisits = 3;
 
 const where = (folder?: string) => (folder && folder.trim() ? folder : "");
 const plain = (n: MemoryNote & { at: string }, folder: string): MemoryNote => {
@@ -517,13 +539,16 @@ function guard(text: string) {
 }
 
 async function memory(req: MemoryRequest): Promise<MemoryResult> {
-  const listing = ["list", "get_settings", "hosts", "search"].includes(req.action);
+  const listing = ["list", "get_settings", "hosts", "search", "stamp"].includes(req.action);
   if (listing && mockLook.memory === "slow") return never();
   if (listing && mockLook.memory === "error") throw new Error("the memory folder could not be read: C:\\Users\\you\\.kyro\\memory is not there and could not be made");
   const folder = where(req.folder);
   let line = "";
   const scope = req.scope ?? "";
   switch (req.action) {
+    case "stamp":
+      // as the core's: nothing read or counted
+      return { notes: [], hosts: [], settings: { ...settings }, counts: { yours: 0, project: 0, machines: 0 }, stamp: `v${memVersion} ${settings.where}` };
     case "list":
     case "get_settings":
     case "hosts":
@@ -609,24 +634,39 @@ async function memory(req: MemoryRequest): Promise<MemoryResult> {
     default:
       throw new Error(`unknown memory action "${req.action}"`);
   }
+  if (!listing) memVersion++;
   const empty = mockLook.memory === "empty";
   const mine = (n: { at: string }) => n.at === "user" || n.at === folder;
   let shown: MemoryNote[] = [];
-  let machines: MemoryHost[] = empty ? [] : hosts.map((h) => ({ ...h, activity: [...h.activity] }));
+  // a list's machines with their newest few visits; hosts with an id: that one with every visit
+  let machines: MemoryHost[] = empty ? [] : hosts.map((h) => ({ ...h, activity: h.activity.slice(0, hostVisits), activities: h.activity.length }));
+  let moreNotes = 0;
+  let moreHosts = 0;
+  const kind = req.action === "list" || req.action === "search" ? (req.kind ?? "") : "";
   if (!empty) {
-    const pool = notes.filter((n) => (scope === "all" ? true : scope === "user" ? n.at === "user" : scope === "project" ? n.at === folder && n.at !== "user" : mine(n)));
+    const pool = notes.filter((n) => (scope === "all" ? true : scope === "user" ? n.at === "user" : scope === "project" ? n.at === folder && n.at !== "user" : mine(n)) && (!kind || n.kind === kind));
     if (req.action === "search") {
       const words = norm(req.query ?? "").split(/\s+/).filter(Boolean);
       const hit = (s: string) => words.length > 0 && words.every((w) => norm(s).includes(w));
-      shown = pool.filter((n) => hit([n.subject, n.text, ...n.hosts, ...n.tags].join(" "))).map((n) => plain(n, folder));
+      shown = pool.filter((n) => hit([n.subject, n.text, ...n.hosts, ...n.tags].join(" "))).slice(0, 50).map((n) => plain(n, folder));
       machines = machines.filter((h) => hit([h.label, h.address, h.ct ? "ct" + h.ct : "", ...h.aliases, ...h.users].join(" ")));
     } else if (req.action === "hosts") {
       shown = [];
+      if (req.id) {
+        const h = hosts.find((x) => x.key === req.id);
+        if (!h) throw new Error(`memory has no machine "${req.id}"`);
+        machines = [{ ...h, activity: [...h.activity], activities: h.activity.length }];
+      }
     } else {
       shown = pool.sort((a, b) => Math.max(b.saved, b.updated) - Math.max(a.saved, a.updated)).map((n) => plain(n, folder));
     }
+    if (req.action !== "search" && req.limit && shown.length > req.limit) [moreNotes, shown] = [shown.length - req.limit, shown.slice(0, req.limit)];
+    if (req.action !== "search" && !req.id && req.hostLimit && machines.length > req.hostLimit) [moreHosts, machines] = [machines.length - req.hostLimit, machines.slice(0, req.hostLimit)];
   }
   return {
+    moreNotes: moreNotes || undefined,
+    moreHosts: moreHosts || undefined,
+    stamp: `v${memVersion} ${settings.where}`,
     notes: shown,
     hosts: machines,
     settings: { ...settings },

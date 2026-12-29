@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -441,6 +442,41 @@ func (s *Store) Warm(project string) {
 		s.refresh(project)
 	}
 	s.refresh(hostsDir)
+}
+
+// Stamp says whether what a list of scope shows may have changed: the
+// times of its folders and the machines' (all: the root's and every
+// project's too), and nothing is read. Every write of Kyro's renames a
+// file into place, which changes its folder's time, so a note saved,
+// changed, moved or forgotten, or a machine recorded, changes the stamp;
+// a file edited in place by hand may not. Kyro Desktop's Memory section
+// asks for it when the window gets the focus back, and reads the list
+// again only when it changed.
+func (s *Store) Stamp(scope Scope, project string) string {
+	if s == nil {
+		return ""
+	}
+	dirs := []string{userDir, hostsDir}
+	switch {
+	case scope == All:
+		dirs = append(dirs, ".")
+		s.mu.Lock()
+		dirs = append(dirs, s.projectDirs()...)
+		s.mu.Unlock()
+	case scope != User && validSlug(project):
+		dirs = append(dirs, project)
+	}
+	var b strings.Builder
+	b.WriteString(s.root)
+	for _, d := range dirs {
+		b.WriteString("\x00" + d + " ")
+		if fi, err := os.Stat(filepath.Join(s.root, d)); err == nil {
+			b.WriteString(fi.ModTime().UTC().Format(time.RFC3339Nano))
+		}
+	}
+	sum := fnv.New64a()
+	sum.Write([]byte(b.String()))
+	return fmt.Sprintf("%016x", sum.Sum64())
 }
 
 // lock takes the root's write lock, waiting for another Kyro that holds

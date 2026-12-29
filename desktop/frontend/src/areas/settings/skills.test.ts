@@ -12,11 +12,11 @@ import type { Component } from "svelte";
 import { render } from "svelte/server";
 import type { MemoryResult, SetupResult, SkillList } from "../../lib/contract";
 import { mockBackend } from "../../lib/backend/mock";
-import { changedLine, resetMockSkills } from "../../lib/backend/mock/skills";
+import { changedLine, manyMemory, resetMockSkills } from "../../lib/backend/mock/skills";
 import { EngineLink } from "./engine.svelte";
 import { SetupAsks, settingsKey, type SettingsCtx } from "./ctx.svelte";
 import { askThrough, budgetLine, bundleLine, folderLine, formatWord, groupSkills, isChangedLine, noRowsLine, originWord, pickWords, sourceWord, type SkillAnswers } from "./sections/skills";
-import { hostLine, kindWord, noteWhen, noteWhere, ofKind, press, saidLine, scopeOf } from "./sections/memory";
+import { hostLine, kindWord, noteWhen, noteWhere, press, saidLine, scopeOf } from "./sections/memory";
 import { toolLabel } from "../prompts/logic";
 import Skills from "./sections/Skills.svelte";
 import Memory from "./sections/Memory.svelte";
@@ -228,8 +228,7 @@ describe("the memory section's words", () => {
     expect(noteWhere({ ...n, scope: "project", readOnly: true, folder: "D:\\Projects\\poll-app" })).toBe("poll-app");
     expect(noteWhen(n, Date.UTC(2026, 11, 28, 13))).toMatch(/^saved 28 Dec \d\d:\d\d by Kyro$/);
     expect(noteWhen({ ...n, updated: Date.UTC(2026, 11, 28, 14) }, Date.UTC(2026, 11, 28, 15))).toMatch(/^changed 28 Dec/);
-    expect(ofKind([n, { ...n, id: "u-2", kind: "note" }], "host").map((x) => x.id)).toEqual(["u-1"]);
-    const h = { key: "192.0.2.4#ct132", label: "192.0.2.4 CT 132 (root)", address: "192.0.2.4", ct: "132", via: "192.0.2.4", users: ["root"], aliases: [], projects: ["D:\\Projects\\charades"], first: 0, last: Date.UTC(2026, 11, 28, 12, 5), activity: [] };
+    const h = { key: "192.0.2.4#ct132", label: "192.0.2.4 CT 132 (root)", address: "192.0.2.4", ct: "132", via: "192.0.2.4", users: ["root"], aliases: [], projects: ["D:\\Projects\\charades"], first: 0, last: Date.UTC(2026, 11, 28, 12, 5), activity: [], activities: 0 };
     expect(hostLine(h, Date.UTC(2026, 11, 28, 13))).toMatch(/^last used 28 Dec \d\d:\d\d · in charades$/);
     // what its label does not say yet
     expect(hostLine({ ...h, label: "192.0.2.4" }, Date.UTC(2026, 11, 28, 13))).toMatch(/^CT 132 on 192\.0\.2\.4 · root · last used/);
@@ -357,6 +356,28 @@ describe("the mock's skills and memory", () => {
     expect(off.settings.auto).toBe(false);
     expect(off.line).toContain("next new conversation");
   });
+
+  it("answers a page of memory as the core does: a list's limits and kind, a machine's visits, the stamp", async () => {
+    manyMemory();
+    const b = mockBackend({ speed: 0 });
+    const folder = "D:\\Projects\\kyro-console";
+    const page = await b.memory({ action: "list", folder, limit: 50, hostLimit: 20 });
+    expect([page.notes.length, page.moreNotes, page.hosts.length, page.moreHosts]).toEqual([50, 1950, 20, 180]);
+    expect(page.counts).toEqual({ yours: 1000, project: 1000, machines: 200 });
+    // a machine in a list: its newest 3 visits and how many there are; hosts with its id: all of them
+    expect([page.hosts[0].activity.length, page.hosts[0].activities]).toEqual([3, 30]);
+    const one = await b.memory({ action: "hosts", id: page.hosts[0].key, folder });
+    expect(one.hosts.map((h) => h.activity.length)).toEqual([30]);
+    const decisions = await b.memory({ action: "list", folder, kind: "decision", limit: 50 });
+    expect(decisions.notes.every((n) => n.kind === "decision") && decisions.notes.length === 50).toBe(true);
+    // the stamp: the same until memory changes, and asking for it lists nothing
+    const s1 = await b.memory({ action: "stamp", folder });
+    expect(s1.stamp).toBe(page.stamp);
+    expect(s1.notes).toEqual([]);
+    await b.memory({ action: "add", text: "The NAS backs up at 02:00.", scope: "user", folder });
+    expect((await b.memory({ action: "stamp", folder })).stamp).not.toBe(page.stamp);
+    resetMockSkills();
+  });
 });
 
 // ---- the sections as they draw
@@ -424,7 +445,7 @@ const mem: MemoryResult = {
     { id: "u-1", scope: "user", project: "", kind: "host", subject: "ct132 charades", hosts: ["192.0.2.4"], tags: [], text: "CT 132 runs the page.", source: "model", saved: 1, updated: 0, previous: "older" },
     { id: "p-2", scope: "project", project: "poll-app-1", folder: "D:\\Projects\\poll-app", kind: "project", subject: "", hosts: [], tags: [], text: "Votes in SQLite.", source: "user", saved: 1, updated: 0, readOnly: true },
   ],
-  hosts: [{ key: "192.0.2.4#ct132", label: "192.0.2.4 CT 132 (root)", address: "192.0.2.4", ct: "132", via: "192.0.2.4", users: ["root"], aliases: [], projects: [], first: 1, last: 2, activity: [] }],
+  hosts: [{ key: "192.0.2.4#ct132", label: "192.0.2.4 CT 132 (root)", address: "192.0.2.4", ct: "132", via: "192.0.2.4", users: ["root"], aliases: [], projects: [], first: 1, last: 2, activity: [], activities: 0 }],
   settings: { on: true, auto: true, shared: true, sharedAvailable: true, where: "C:\\Users\\you\\.kyro\\memory" },
   counts: { yours: 1, project: 0, machines: 1 },
 };
@@ -453,6 +474,18 @@ describe("Memory as it draws", () => {
     // a portable or test home keeps its own memory: no switch at all
     const portable = draw(Memory, { initial: { ...mem, settings: { ...mem.settings, sharedAvailable: false } } }, ctxFor("D:\\p", { portable: true }));
     expect(portable).not.toContain("Share with Kyro Code");
+  });
+
+  it("draws a page: Show more under the notes and the machines, the machines counted whole", () => {
+    const paged = draw(Memory, { initial: { ...mem, moreNotes: 1950, moreHosts: 180, counts: { yours: 1000, project: 1000, machines: 181 } } });
+    expect(paged).toContain("Show 50 more");
+    expect(paged).toContain("1950 more notes not shown yet");
+    expect(paged).toContain("Show 20 more");
+    expect(paged).toContain("180 more machines not shown yet");
+    expect(paged).toContain("181 machines");
+    const whole = draw(Memory, { initial: mem });
+    expect(whole).not.toContain("Show 50 more");
+    expect(whole).not.toContain("not shown yet");
   });
 
   it("says when there is nothing, and waits with placeholders", () => {

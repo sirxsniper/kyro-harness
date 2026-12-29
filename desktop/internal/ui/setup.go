@@ -232,8 +232,8 @@ func (d *Desktop) Memory(req api.MemoryRequest) (api.MemoryResult, error) {
 	if !slices.Contains(api.MemoryActions, req.Action) {
 		return out, fmt.Errorf("unknown memory action %q", req.Action)
 	}
-	// The scope each action takes: list and search "" (yours and this
-	// project's), user, project or all; add and move user or project.
+	// The scope each action takes: list, search and stamp "" (yours and
+	// this project's), user, project or all; add and move user or project.
 	// Without a project open the folder sent is the app's own home, which
 	// is no project: its notes are yours, so a note is never saved as
 	// that folder's (where no list shows it).
@@ -249,7 +249,7 @@ func (d *Desktop) Memory(req api.MemoryRequest) (api.MemoryResult, error) {
 		if req.Scope == "project" && noProject {
 			return out, errors.New("a project's note needs the project's folder")
 		}
-	case "list", "search":
+	case "list", "search", "stamp":
 		if !slices.Contains(api.MemoryScopes, req.Scope) {
 			return out, fmt.Errorf("unknown scope %q: user, project or all", req.Scope)
 		}
@@ -273,6 +273,9 @@ func (d *Desktop) Memory(req api.MemoryRequest) (api.MemoryResult, error) {
 	}
 	if req.Kind != nil && *req.Kind != "" && !slices.Contains(api.MemoryKinds, *req.Kind) {
 		return out, fmt.Errorf("a note's kind is one of %s", strings.Join(api.MemoryKinds, ", "))
+	}
+	if req.Limit < 0 || req.HostLimit < 0 {
+		return out, errors.New("a list sends a page of at least one, or all (0)")
 	}
 	f, err := d.setupFolder(req.Folder)
 	if err != nil {

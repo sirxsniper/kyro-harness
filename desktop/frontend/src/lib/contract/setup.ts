@@ -224,7 +224,7 @@ export interface SkillFolder {
   hidden?: number;
 }
 
-export type MemoryAction = "list" | "search" | "add" | "change" | "move" | "undo" | "delete" | "hosts" | "host_forget" | "get_settings" | "set_settings";
+export type MemoryAction = "list" | "search" | "add" | "change" | "move" | "undo" | "delete" | "hosts" | "host_forget" | "get_settings" | "set_settings" | "stamp";
 export type MemoryKind = "user" | "host" | "project" | "decision" | "command" | "reference" | "note";
 export const memoryKinds: MemoryKind[] = ["user", "host", "project", "decision", "command", "reference", "note"];
 
@@ -233,15 +233,19 @@ export interface MemoryRequest {
   action: MemoryAction;
   /** The project "this project" means; the backend names its own home when none. */
   folder?: string;
-  /** list, search: "" (yours and this project's), user, project, all (every project's); add, move: user or project. */
+  /** list, search, stamp: "" (yours and this project's), user, project, all (every project's); add, move: user or project. */
   scope?: "" | "user" | "project" | "all";
   query?: string;
-  /** A note's id as the list gives it (u-…, p-…), or a machine's key (host_forget). */
+  /** A note's id as the list gives it (u-…, p-…), or a machine's key (host_forget; hosts: that machine with every visit). */
   id?: string;
   text?: string;
   subject?: string;
+  /** add, change: the note's kind; list, search: only the notes of this kind. */
   kind?: MemoryKind | string;
   hosts?: string[];
+  /** list: at most this many notes and machines (left out: all); moreNotes and moreHosts say how many more there are. */
+  limit?: number;
+  hostLimit?: number;
   /** set_settings: {on, auto, shared}, each left out stays. */
   value?: { on?: boolean; auto?: boolean; shared?: boolean };
 }
@@ -253,6 +257,11 @@ export interface MemoryResult {
   counts: MemoryCounts;
   /** What the request did ("Memory saved: …"). */
   line?: string;
+  /** How many notes and machines matched but were left out (limit, hostLimit). */
+  moreNotes?: number;
+  moreHosts?: number;
+  /** Changes when what a list shows may have: the window's focus asks for it alone (stamp) and reads again only then. */
+  stamp?: string;
 }
 
 export interface MemoryNote {
@@ -288,8 +297,10 @@ export interface MemoryHost {
   projects: string[];
   first: number;
   last: number;
-  /** Newest first. */
+  /** Newest first: a list's newest few, every visit for hosts with its id. */
   activity: MemoryActivity[];
+  /** How many visits are recorded. */
+  activities: number;
 }
 
 export interface MemoryActivity {

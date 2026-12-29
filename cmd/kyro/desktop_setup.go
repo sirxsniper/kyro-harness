@@ -1251,7 +1251,7 @@ func codeSkillsOff(s *config.Settings) map[string]bool {
 // works with no session open: the notes, the machines and the switches.
 type deskMemoryRequest struct {
 	// Action: list, search, add, change, delete, move, undo, hosts,
-	// host_forget, get_settings or set_settings.
+	// host_forget, get_settings, set_settings or stamp.
 	Action string `json:"action"`
 	// Folder is the project whose notes "this project" means.
 	Folder string `json:"folder"`
@@ -1262,11 +1262,19 @@ type deskMemoryRequest struct {
 	Query string `json:"query"`
 	// ID names a note as list gives it (u-…, p-…, p:<slug>/…), or a machine
 	// by its key or a name it goes by (host_forget).
-	ID      string    `json:"id"`
-	Text    *string   `json:"text"`
-	Subject *string   `json:"subject"`
-	Kind    *string   `json:"kind"`
-	Hosts   *[]string `json:"hosts"`
+	ID      string  `json:"id"`
+	Text    *string `json:"text"`
+	Subject *string `json:"subject"`
+	// Kind is a note's kind (add, change); list and search show only the
+	// notes of this kind ("" or none: every kind).
+	Kind  *string   `json:"kind"`
+	Hosts *[]string `json:"hosts"`
+	// Limit and HostLimit are how many notes and machines a list sends at
+	// most (0: all): the window shows a page and asks for more, where 2,000
+	// notes and 200 machines were sent and drawn at once. MoreNotes and
+	// MoreHosts say how many were left out.
+	Limit     int `json:"limit"`
+	HostLimit int `json:"hostLimit"`
 	// Value: set_settings' {"on", "auto", "shared"} (each left out stays).
 	Value json.RawMessage `json:"value"`
 }
@@ -1278,6 +1286,14 @@ type deskMemoryResult struct {
 	Settings deskMemorySettings `json:"settings"`
 	Counts   deskMemoryCounts   `json:"counts"`
 	Line     string             `json:"line,omitempty"`
+	// MoreNotes and MoreHosts: how many notes and machines matched but
+	// were left out (Limit, HostLimit).
+	MoreNotes int `json:"moreNotes,omitempty"`
+	MoreHosts int `json:"moreHosts,omitempty"`
+	// Stamp changes when what the list shows may have (memory.Stamp):
+	// the window's focus asks for it alone (stamp) and reads the list
+	// again only when it changed.
+	Stamp string `json:"stamp,omitempty"`
 }
 
 // deskMemoryNote is one note. ReadOnly: another project's, changed from
@@ -1299,7 +1315,9 @@ type deskMemoryNote struct {
 	ReadOnly bool     `json:"readOnly,omitempty"`
 }
 
-// deskMemoryHost is one machine Kyro worked on, its visits newest first.
+// deskMemoryHost is one machine Kyro worked on, its visits newest first:
+// in a list its newest hostVisits (Activities says how many there are),
+// all of them for hosts with its id (Show what was done).
 type deskMemoryHost struct {
 	Key      string               `json:"key"`
 	Label    string               `json:"label"`
@@ -1312,7 +1330,12 @@ type deskMemoryHost struct {
 	First    int64                `json:"first"`
 	Last     int64                `json:"last"`
 	Activity []deskMemoryActivity `json:"activity"`
+	// Activities is how many visits are recorded.
+	Activities int `json:"activities"`
 }
+
+// hostVisits is how many of a machine's visits a list sends.
+const hostVisits = 3
 
 // deskMemoryActivity is one visit: what a turn ran on the machine.
 type deskMemoryActivity struct {
@@ -1379,15 +1402,25 @@ func deskMemory(raw json.RawMessage) (any, error) {
 		}
 		return sc, p, id, nil
 	}
+	kind := ""
+	if req.Kind != nil && (req.Action == "" || req.Action == "list" || req.Action == "search") {
+		kind = *req.Kind
+	}
 	switch req.Action {
 	case "", "list", "get_settings", "hosts":
+	case "stamp":
+		// The window's focus: whether to read the list again. Nothing is
+		// read or counted (a list reads every note).
+		return deskMemoryResult{Notes: []deskMemoryNote{}, Hosts: []deskMemoryHost{}, Stamp: st.Stamp(scope, slug)}, nil
 	case "search":
 		for _, h := range st.Search(memory.Query{Text: req.Query, Project: slug, Scope: scope, Limit: 50}) {
 			switch {
 			case h.Note != nil:
-				res.Notes = append(res.Notes, note(*h.Note))
+				if kind == "" || h.Note.Kind == kind {
+					res.Notes = append(res.Notes, note(*h.Note))
+				}
 			case h.Host != nil:
-				res.Hosts = append(res.Hosts, deskHost(*h.Host))
+				res.Hosts = append(res.Hosts, deskHost(*h.Host, hostVisits))
 			}
 		}
 	case "add":
@@ -1507,16 +1540,38 @@ func deskMemory(raw json.RawMessage) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown memory action %q", req.Action)
 	}
+	// Taken before the list is read: a note saved while it is read
+	// changes the next stamp.
+	res.Stamp = st.Stamp(scope, slug)
+	hostList := func() {
+		all := st.Hosts()
+		if req.HostLimit > 0 && len(all) > req.HostLimit {
+			res.MoreHosts, all = len(all)-req.HostLimit, all[:req.HostLimit]
+		}
+		for _, h := range all {
+			res.Hosts = append(res.Hosts, deskHost(h, hostVisits))
+		}
+	}
 	switch req.Action {
 	case "search":
 	case "hosts":
-		for _, h := range st.Hosts() {
-			res.Hosts = append(res.Hosts, deskHost(h))
+		if req.ID == "" {
+			hostList()
+			break
 		}
+		// One machine with every visit (Show what was done).
+		h, ok := st.Host(req.ID)
+		if !ok {
+			return nil, fmt.Errorf("memory has no machine %q", req.ID)
+		}
+		res.Hosts = append(res.Hosts, deskHost(h, 0))
 	default:
+		var notes []memory.Note
 		list := func(sc memory.Scope, p string) {
 			for _, n := range st.Notes(sc, p) {
-				res.Notes = append(res.Notes, note(n))
+				if kind == "" || n.Kind == kind {
+					notes = append(notes, n)
+				}
 			}
 		}
 		switch scope {
@@ -1530,9 +1585,13 @@ func deskMemory(raw json.RawMessage) (any, error) {
 			list(memory.User, "")
 			list(memory.Project, slug)
 		}
-		for _, h := range st.Hosts() {
-			res.Hosts = append(res.Hosts, deskHost(h))
+		if req.Limit > 0 && len(notes) > req.Limit {
+			res.MoreNotes, notes = len(notes)-req.Limit, notes[:req.Limit]
 		}
+		for _, n := range notes {
+			res.Notes = append(res.Notes, note(n))
+		}
+		hostList()
 	}
 	if res.Notes == nil {
 		res.Notes = []deskMemoryNote{}
@@ -1551,11 +1610,15 @@ func deskMemory(raw json.RawMessage) (any, error) {
 	return res, nil
 }
 
-// deskHost is a machine as the window shows it.
-func deskHost(h memory.Host) deskMemoryHost {
+// deskHost is a machine as the window shows it, with its newest visits
+// (at most visits of them; 0: all).
+func deskHost(h memory.Host, visits int) deskMemoryHost {
 	out := deskMemoryHost{Key: h.Key, Label: h.Label(), Address: h.Address, CT: h.CT, Via: h.Via, Users: nonNil(h.Users), Aliases: nonNil(h.Aliases),
-		Projects: nonNil(h.Projects), First: h.First.UnixMilli(), Last: h.Last.UnixMilli(), Activity: []deskMemoryActivity{}}
+		Projects: nonNil(h.Projects), First: h.First.UnixMilli(), Last: h.Last.UnixMilli(), Activity: []deskMemoryActivity{}, Activities: len(h.Activity)}
 	for i := len(h.Activity) - 1; i >= 0; i-- { // newest first
+		if visits > 0 && len(out.Activity) == visits {
+			break
+		}
 		a := h.Activity[i]
 		out.Activity = append(out.Activity, deskMemoryActivity{At: a.At.UnixMilli(), Project: a.Project, Session: a.Session, Commands: nonNil(a.Commands), OK: a.OK})
 	}

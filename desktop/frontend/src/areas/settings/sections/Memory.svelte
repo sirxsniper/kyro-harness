@@ -2,10 +2,13 @@
   // Memory (SPEC 7.3): what Kyro remembers between conversations, the
   // machines it worked on, and its switches. It works with no session (the
   // backend's memory: kyro memory's own code), and reads again when it
-  // opens, when the window gets the focus back (a note the model saved
-  // meanwhile) and after its own changes. Memory is not part of the prompt:
-  // a change needs no reload.
-  import type { MemoryHost, MemoryNote, MemoryRequest, MemoryResult } from "../../../lib/contract";
+  // opens, after its own changes, and when the window gets the focus back
+  // and memory's stamp changed (a note the model saved meanwhile: the
+  // stamp reads no note). It shows a page of notes and of machines, each
+  // machine with its newest visits, and more on Show more: memory may hold
+  // 2,000 notes and 200 machines. Memory is not part of the prompt: a
+  // change needs no reload.
+  import type { MemoryActivity, MemoryHost, MemoryNote, MemoryRequest, MemoryResult } from "../../../lib/contract";
   import { settings } from "../ctx.svelte";
   import Choice from "../ui/Choice.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -14,7 +17,7 @@
   import Toggle from "../ui/Toggle.svelte";
   import { seen } from "../ui/seen";
   import { count } from "../ui/words";
-  import { day, hostAliases, hostLine, kindOptions, kindWord, noteWhen, noteWhere, ofKind, press, saidLine, scopeOf, type Chips } from "./memory";
+  import { day, hostAliases, hostLine, hostPage, kindOptions, kindWord, notePage, noteWhen, noteWhere, press, saidLine, scopeOf, type Chips } from "./memory";
 
   /** initial: what memory held when read before (a test's), shown until the section reads it itself. */
   let { initial }: { initial?: MemoryResult } = $props();
@@ -40,22 +43,29 @@
   const folder = $derived(ctx.folder || undefined);
   const project = $derived(folder?.split(/[\\/]/).pop() ?? "");
   const scope = $derived(scopeOf(chips, !!folder));
-  const notes = $derived(ofKind(mem?.notes ?? [], kind));
+  const notes = $derived(mem?.notes ?? []);
+  // the pages shown: a new choice of notes starts again at the first (newPage)
+  let limit = $state(notePage);
+  let hostLimit = $state(hostPage);
+  /** Every visit of a machine opened (Show what was done): a list sends its newest few. */
+  let visits = $state<Record<string, MemoryActivity[]>>({});
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const installed = $derived(!ctx.app.isolated && !ctx.app.portable);
   const s = $derived(mem?.settings);
 
   let reading = 0;
   let focusedAt = 0;
-  /** Reads the notes the search and chips ask for, the machines and the switches. */
+  /** Reads the notes the search, chips and kind ask for (a page of them), the machines and the switches. */
   async function load() {
     const n = ++reading;
     const q = query.trim();
-    const req: MemoryRequest = q ? { action: "search", query: q, scope, folder } : { action: "list", scope, folder };
+    const page = { kind: kind || undefined, limit, hostLimit };
+    const req: MemoryRequest = q ? { action: "search", query: q, scope, folder, ...page } : { action: "list", scope, folder, ...page };
     try {
       const r = await backend.memory(req);
       if (n === reading) {
         mem = r;
+        visits = {};
         error = "";
       }
     } catch (e) {
@@ -63,10 +73,41 @@
     }
   }
 
+  /** A new choice of notes (a search, a chip, a kind): its first page. */
+  function newPage() {
+    limit = notePage;
+    hostLimit = hostPage;
+  }
+
+  /** The window has the focus again: the list is read again only when memory changed meanwhile (its stamp). */
+  async function freshen() {
+    if (!mem?.stamp) return void load();
+    const n = reading;
+    try {
+      const r = await backend.memory({ action: "stamp", scope, folder });
+      if (n === reading && r.stamp !== mem?.stamp) await load();
+    } catch {
+      // the next change or focus reads it
+    }
+  }
+
+  /** A machine opened: all its visits, when the list has only its newest few. */
+  async function openMachine(h: MemoryHost) {
+    open[h.key] = !open[h.key];
+    if (!open[h.key] || visits[h.key] || h.activities <= h.activity.length) return;
+    try {
+      const r = await backend.memory({ action: "hosts", id: h.key, folder });
+      const all = r.hosts.find((x) => x.key === h.key);
+      if (all) visits[h.key] = all.activity;
+    } catch (e) {
+      say("h:" + h.key, message(e), "error");
+    }
+  }
+
   let typing: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     if (!visible) return;
-    void [scope, folder];
+    void [scope, folder, kind, limit, hostLimit];
     // a search waits for a pause in the typing
     const q = query;
     clearTimeout(typing);
@@ -77,10 +118,10 @@
     if (!visible) return;
     // a note the model saved meanwhile; at most once every few seconds of focusing
     const f = () => {
-      // a burst of focus changes (switching windows back and forth) reads once
+      // a burst of focus changes (switching windows back and forth) asks once
       if (Date.now() - focusedAt < 3000) return;
       focusedAt = Date.now();
-      void load();
+      void freshen();
     };
     window.addEventListener("focus", f);
     return () => window.removeEventListener("focus", f);
@@ -206,13 +247,13 @@
         <label class="search">
           <Icon name="search" size={14} />
           <span class="sr">Search memory</span>
-          <input type="search" class="input" placeholder="Search memory…" title="An address, a container (CT 132), a subject or any words" bind:value={query} />
+          <input type="search" class="input" placeholder="Search memory…" title="An address, a container (CT 132), a subject or any words" bind:value={query} oninput={newPage} />
         </label>
         <div class="chips" role="group" aria-label="Whose notes">
-          {#if folder}<button type="button" class="fchip" aria-pressed={chips.project} onclick={() => (chips = press(chips, "project"))}>This project</button>{/if}
-          <button type="button" class="fchip" aria-pressed={chips.yours || (!folder && !chips.all)} onclick={() => (chips = press(chips, "yours"))}>Yours</button>
-          <button type="button" class="fchip" aria-pressed={chips.all} onclick={() => (chips = press(chips, "all"))}>All projects</button>
-          <Choice label="Kind" options={kindOptions} value={kind} onchange={(v) => (kind = v)} />
+          {#if folder}<button type="button" class="fchip" aria-pressed={chips.project} onclick={() => ((chips = press(chips, "project")), newPage())}>This project</button>{/if}
+          <button type="button" class="fchip" aria-pressed={chips.yours || (!folder && !chips.all)} onclick={() => ((chips = press(chips, "yours")), newPage())}>Yours</button>
+          <button type="button" class="fchip" aria-pressed={chips.all} onclick={() => ((chips = press(chips, "all")), newPage())}>All projects</button>
+          <Choice label="Kind" options={kindOptions} value={kind} onchange={(v) => ((kind = v), newPage())} />
         </div>
       </div>
     {/if}
@@ -270,6 +311,12 @@
           {#if query.trim()}Nothing in memory matches “{query.trim()}”.{:else if chips.all}Kyro remembers nothing yet.{:else}Kyro remembers nothing here yet. It saves what it should keep as you work, or add a note below.{/if}
         </div>
       {/each}
+      {#if mem.moreNotes}
+        <div class="foot more">
+          <button type="button" class="btn small" onclick={() => (limit += notePage)}>Show {Math.min(notePage, mem.moreNotes)} more</button>
+          <span class="hint">{count(mem.moreNotes, "more note")} not shown yet</span>
+        </div>
+      {/if}
     {/if}
     {#if adding}
       <form class="add kd-unfold" aria-label="Add a memory" onsubmit={addNote}>
@@ -320,7 +367,7 @@
   <div class="caption-row">
     <h3 class="caption">Machines</h3>
     {#if said?.key.startsWith("h:")}<span class={["saved", said.level]} role="status">{said.text}</span>{/if}
-    <span class="meta">{mem ? count(mem.hosts.length, "machine") : ""}</span>
+    <span class="meta">{mem ? count(mem.hosts.length + (mem.moreHosts ?? 0), "machine") : ""}</span>
   </div>
   <div class="card">
     {#if !mem}
@@ -331,6 +378,12 @@
       {:else}
         <div class="empty-line">{query.trim() ? `No machine matches “${query.trim()}”.` : "No machines yet. Kyro records the ones it works on over ssh, scp and pct, and what it ran there."}</div>
       {/each}
+      {#if mem.moreHosts}
+        <div class="foot more">
+          <button type="button" class="btn small" onclick={() => (hostLimit += hostPage)}>Show {Math.min(hostPage, mem.moreHosts)} more</button>
+          <span class="hint">{count(mem.moreHosts, "more machine")} not shown yet</span>
+        </div>
+      {/if}
     {/if}
   </div>
 </div>
@@ -357,14 +410,14 @@
       </div>
     {:else}
       <div class="item-acts">
-        <button type="button" class="btn ghost small" aria-expanded={!!open[h.key]} onclick={() => (open[h.key] = !open[h.key])}
+        <button type="button" class="btn ghost small" aria-expanded={!!open[h.key]} onclick={() => openMachine(h)}
           ><Icon name={open[h.key] ? "chevron-down" : "chevron-right"} size={14} />{open[h.key] ? "Hide" : "Show"} what was done</button>
         <button type="button" class="btn icon small" aria-label="Forget the machine {h.label}" disabled={busy !== ""} onclick={() => (confirm = "h:" + h.key)}><Icon name="trash" /></button>
       </div>
     {/if}
     {#if open[h.key]}
-      <ol class="acts kd-unfold" aria-label="What was done on {h.label}">
-        {#each h.activity as a, i (i)}
+      <ol class="acts kd-unfold" aria-label="What was done on {h.label}" aria-busy={!visits[h.key] && h.activities > h.activity.length}>
+        {#each visits[h.key] ?? h.activity as a, i (i)}
           <li>
             <span class="a-head"
               ><span class="num">{day(a.at)}</span>{#if a.project}<span class="src">{a.project.split(/[\\/]/).pop()}</span>{/if}<span class={["chip", a.ok ? "ok" : "warn"]}>{a.ok ? "worked" : "failed"}</span></span>
@@ -373,6 +426,7 @@
         {:else}
           <li class="none">Nothing recorded yet.</li>
         {/each}
+        {#if !visits[h.key] && h.activities > h.activity.length}<li class="none">Reading the {h.activities - h.activity.length} earlier visits…</li>{/if}
       </ol>
     {/if}
   </div>

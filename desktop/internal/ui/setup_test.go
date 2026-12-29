@@ -208,4 +208,19 @@ func TestRequestScopes(t *testing.T) {
 	if toolWaitFor("skill") <= 3*time.Minute || toolWaitFor("memory") != toolWait {
 		t.Fatalf("waits %v, %v", toolWaitFor("skill"), toolWaitFor("memory"))
 	}
+	// a page of the list, and the stamp the window's focus asks for (of the scope the list shows)
+	if _, err := d.Memory(api.MemoryRequest{Action: "list", Scope: "all", Limit: 50, HostLimit: 20}); err != nil || got["limit"] != float64(50) || got["hostLimit"] != float64(20) {
+		t.Fatalf("a page: %v %v", got, err)
+	}
+	if _, err := d.Memory(api.MemoryRequest{Action: "stamp", Scope: "all"}); err != nil || got["action"] != "stamp" || got["scope"] != "all" {
+		t.Fatalf("the stamp: %v %v", got, err)
+	}
+	if _, err := d.Memory(api.MemoryRequest{Action: "hosts", ID: "192.0.2.4#ct132"}); err != nil || got["id"] != "192.0.2.4#ct132" {
+		t.Fatalf("a machine's visits: %v %v", got, err)
+	}
+	for _, bad := range []api.MemoryRequest{{Action: "list", Limit: -1}, {Action: "stamp", Scope: "everyone"}} {
+		if _, err := d.Memory(bad); err == nil {
+			t.Errorf("refused nothing for %+v", bad)
+		}
+	}
 }
