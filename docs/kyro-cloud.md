@@ -64,7 +64,7 @@ Each is one plain line, for you and the model:
 
 ## Permissions
 
-A call sends words, and maybe pictures, off this computer: it is judged as the web is, allowed in Auto, asked in Ask. Each picture it sends is judged as `read_file` reads it, so a secret file is never sent unasked; `save_as` as `write_file` writes the file the tool writes (its extension the file's, and an animation's WebP and still or a song's `.txt` beside it). Rules may name the tools (`"allow": ["make_picture"]`). A run without the screen needs `--mode auto` or `--allow make_picture` (and the others). See [permissions.md](permissions.md).
+A call sends words, and maybe pictures, off this computer: it is judged as the web is, allowed in Auto, asked in Ask. Each picture it sends is judged as `read_file` reads it, so a secret file is never sent unasked; one from outside the project (and Kyro's own folder, where Kyro Cloud's pictures are) is asked about in Auto too, and one on another computer's share or a device (`\\host\share`) is never sent; `save_as` as `write_file` writes the file the tool writes (its extension the file's, and an animation's WebP and still or a song's `.txt` beside it). Rules may name the tools (`"allow": ["make_picture"]`). A run without the screen needs `--mode auto` or `--allow make_picture` (and the others). See [permissions.md](permissions.md).
 
 ## Licence
 

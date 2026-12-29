@@ -227,3 +227,15 @@ func TestSignInErrorLeadsWithTypo(t *testing.T) {
 		t.Fatalf("Kyro Desktop: %s", got)
 	}
 }
+
+// pi's git: form with a query is refused as a link with a sign-in in it,
+// and the query is never said back.
+func TestPiGitQueryRefused(t *testing.T) {
+	_, err := ParseLink("git:example.invalid/o/r?token=abc123secretvalue")
+	if Code(err) != "E4" || strings.Contains(err.Error(), "abc123") {
+		t.Fatalf("%v", err)
+	}
+	if l, err := ParseLink("git:github.com/o/r@v1"); err != nil || l.Ref != "v1" {
+		t.Fatalf("a plain one: %+v %v", l, err)
+	}
+}

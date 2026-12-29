@@ -48,14 +48,53 @@ func (c *Checker) judgeCloud(pe *pathEnv, name string, args map[string]any) tool
 	}
 	inputs = append(inputs, argString(args, "mask"), argString(args, "image"))
 	for _, p := range inputs {
-		if strings.TrimSpace(p) != "" {
-			worse(c.judgeTool("read_file", map[string]any{"file_path": p}))
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		// A picture on a share or a device: reading it opens a connection
+		// that sends this computer's sign-in to that host. Never.
+		if len(p) >= 2 && strings.ContainsRune(`/\`, rune(p[0])) && strings.ContainsRune(`/\`, rune(p[1])) || strings.HasPrefix(p, `\??\`) {
+			return toolCall{cat: CatLeave, reason: "names a picture on another computer or a device (" + cutDetail(p, 60) + "), which Kyro never sends", detail: cutDetail(p, 80), refuse: true, ruleArg: []string{name}}
+		}
+		worse(c.judgeTool("read_file", map[string]any{"file_path": p}))
+		// A picture from outside the project (and Kyro's own folder, where
+		// Kyro Cloud's pictures are) leaves this computer only on a yes,
+		// in Auto too: the model may have found it anywhere.
+		if !c.cloudOwnPicture(p) {
+			worse(toolCall{cat: CatLeave, reason: "sends a picture from outside the project to Kyro Cloud", detail: cutDetail(p, 80)})
 		}
 	}
 	for _, p := range c.cloudSaves(name, args) {
 		worse(c.judgeTool("write_file", map[string]any{"file_path": p}))
 	}
 	return tc
+}
+
+// cloudOwnPicture reports a picture in the project, in Kyro's own folder
+// (Kyro Cloud's pictures, ~/.kyro/media) or in the scratch folder: one a
+// call may send unasked in Auto.
+func (c *Checker) cloudOwnPicture(p string) bool {
+	root := c.Root
+	if root == "" {
+		root, _ = os.Getwd()
+	}
+	if strings.HasPrefix(p, "~/") || p == "~" {
+		p = filepath.Join(c.Home, strings.TrimPrefix(p, "~"))
+	}
+	if !filepath.IsAbs(p) && (p == "" || !os.IsPathSeparator(p[0])) {
+		p = filepath.Join(root, p)
+	}
+	p = filepath.Clean(p)
+	for _, dir := range []string{root, c.KyroHome, c.Scratch} {
+		if dir == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(filepath.Clean(dir), p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			return true
+		}
+	}
+	return false
 }
 
 // cloudSaves are the files a call's save_as writes, as the tool writes

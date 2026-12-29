@@ -316,6 +316,11 @@ func parsePiGit(rest, typed, base, home string) (Link, error) {
 	if strings.HasPrefix(strings.ToLower(rest), "https://") {
 		rest = rest[len("https://"):]
 	}
+	if strings.ContainsAny(rest, "?#") {
+		// A repository's address has no query: one is a sign-in's place
+		// (?token=…), never said back.
+		return Link{}, errCredentials()
+	}
 	ref := ""
 	if i := strings.LastIndex(rest, "@"); i > 0 && !strings.Contains(rest[i:], "/") {
 		rest, ref = rest[:i], rest[i+1:]

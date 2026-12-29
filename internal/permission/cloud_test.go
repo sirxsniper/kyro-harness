@@ -113,3 +113,29 @@ func TestCloudSaveAsJudgedAsWritten(t *testing.T) {
 		t.Errorf("animate outside: %+v", v)
 	}
 }
+
+// A picture from outside the project (and Kyro's own folder) is sent off
+// this computer only on a yes, in Auto too; one on a share or a device is
+// never sent (reading it sends this computer's sign-in to that host).
+func TestCloudPictureFromOutside(t *testing.T) {
+	c := checker(Auto, Rules{})
+	outside := filepath.Join(filepath.Dir(c.Root), "elsewhere", "photo.png")
+	if v := c.Tool("make_picture", map[string]any{"prompt": "x", "images": []any{outside}}); v.Decision != AskUser || v.Category != CatLeave {
+		t.Errorf("outside the project in Auto: %v %v", v.Category, v.Decision)
+	}
+	if v := c.Tool("make_picture", map[string]any{"prompt": "x", "images": []any{"shots/a.png"}}); v.Decision != Allow {
+		t.Errorf("in the project: %v %v", v.Category, v.Decision)
+	}
+	if c.KyroHome != "" {
+		if v := c.Tool("retouch_picture", map[string]any{"image": filepath.Join(c.KyroHome, "media", "p", "fox.png"), "action": "upscale"}); v.Decision != Allow {
+			t.Errorf("Kyro Cloud's own picture: %v %v", v.Category, v.Decision)
+		}
+	}
+	for _, p := range []string{`\\192.0.2.1\share\a.png`, `//192.0.2.1/share/a.png`, `\??\UNC\192.0.2.1\s\a.png`} {
+		for _, m := range modes {
+			if v := checker(m, Rules{Allow: []string{"make_picture"}}).Tool("make_picture", map[string]any{"prompt": "x", "images": []any{p}}); v.Decision != Deny {
+				t.Errorf("%s in %v: %v", p, m, v.Decision)
+			}
+		}
+	}
+}
