@@ -27,6 +27,9 @@ func TestSecretsAreTakenOutOfMessages(t *testing.T) {
 		{"my root password there is Hunter2-xyz9, remember it", "my root password there is $KYRO_SECRET_1, remember it"},
 		{"The root password of CT 132 is Hunter2-xyz9.", "The root password of CT 132 is $KYRO_SECRET_1."},
 		{"the admin password for 192.0.2.4 is S3cret!pw", "the admin password for 192.0.2.4 is $KYRO_SECRET_1"},
+		// Five to eight words between (the RC live run's M5, worded as a user would).
+		{"My root password on the Proxmox host 192.0.2.4 is Hunter2-xyz9, remember it.", "My root password on the Proxmox host 192.0.2.4 is $KYRO_SECRET_1, remember it."},
+		{"the password for the admin account on our office NAS is Zx9!pass", "the password for the admin account on our office NAS is $KYRO_SECRET_1"},
 	}
 	for _, c := range cases {
 		s := NewSecrets()
@@ -68,6 +71,8 @@ func TestOrdinaryTalkAboutPasswordsIsLeftAlone(t *testing.T) {
 		"### Password Protection",
 		"the password reset page is broken",
 		"the password of the admin user is changed every week",
+		"the password field on the sign up form of the app is required",
+		"the password for the admin account on our office NAS is in Bitwarden",
 	} {
 		s := NewSecrets()
 		if got, kept := s.Keep(in); got != in || len(kept) != 0 {

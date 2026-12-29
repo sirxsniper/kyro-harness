@@ -52,11 +52,12 @@ var (
 	reEnvLike  = regexp.MustCompile(`\b[A-Za-z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|TOKEN|API_KEY|APIKEY)\s*[:=]\s*("[^"\n]+"|'[^'\n]+'|\S+)`)
 	rePassword = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pass|pwd|parola|parolă)(\s*[:=]\s*|\s+(?:is|was|=|:|-)\s+|[ \t]+)("[^"\n]+"|'[^'\n]+'|\S+)`)
 	reKeyWord  = regexp.MustCompile(`(?i)\b(?:api[ _-]?key|access[ _-]?key|secret[ _-]?key|token|secret)(\s*[:=]\s*|\s+is\s+)("[^"\n]+"|'[^'\n]+'|\S+)`)
-	// "my root password there is X", "the password of CT 132 is X": a few
-	// words between the password word and "is". The value must look like a
-	// password (passwordLike), so "the password reset page is broken" is
+	// "my root password there is X", "the password of CT 132 is X", "my
+	// root password on the Proxmox host 192.0.2.4 is X": a few words (up to
+	// eight) between the password word and "is". The value must look like
+	// a password (passwordLike), so "the password reset page is broken" is
 	// talk, not a secret.
-	rePasswordFar = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pwd|parola|parolă)((?:[ \t]+[^\s:=,;!?]*[^\s:=,;.!?]){1,4}?(?:[ \t]*[:=][ \t]*|[ \t]+(?:is|was|are|-)[ \t]+))("[^"\n]+"|'[^'\n]+'|\S+)`)
+	rePasswordFar = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|pwd|parola|parolă)((?:[ \t]+[^\s:=,;!?]*[^\s:=,;.!?]){1,8}?(?:[ \t]*[:=][ \t]*|[ \t]+(?:is|was|are|-)[ \t]+))("[^"\n]+"|'[^'\n]+'|\S+)`)
 	// A dotted name in code (process.env.BRAVE_API_KEY, config.api_key,
 	// self.token): where a value is read from, not the value.
 	reCodeRef = regexp.MustCompile(`^[A-Za-z_$][\w$]{0,31}(?:\.[A-Za-z_$][\w$]{0,31})+$`)

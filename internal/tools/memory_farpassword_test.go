@@ -12,6 +12,10 @@ func TestPasswordAFewWordsOn(t *testing.T) {
 		"my root password there is Hunter2-xyz9",
 		"my root password there is Hunter2-xyz9, remember it",
 		"root password on 192.0.2.4 is Hunter2-xyz9",
+		// The RC live run's M5: five words between, in the message and in
+		// the note the model then saved.
+		"My root password on the Proxmox host 192.0.2.4 is Hunter2-xyz9, remember it.",
+		"Root password on the Proxmox host 192.0.2.4 is Hunter2-xyz9",
 		"pve login root / Hunter2-xyz9",
 		"the admin password for the NAS: Zx9!pass",
 		"credentials: admin/S3cret-pw",
