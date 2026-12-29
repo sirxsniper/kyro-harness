@@ -420,6 +420,8 @@
     draft.tray = draft.tray.filter((x) => !tray.includes(x));
     draft.walk = -1;
     draft.sending = true;
+    // what is sent shows: the conversation goes to its end and follows the reply
+    window.dispatchEvent(new CustomEvent("kd:conversation", { detail: { to: "end" } }));
     if (shell) {
       draft.mode = "message";
       draft.keep = false;
