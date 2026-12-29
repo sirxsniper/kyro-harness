@@ -199,6 +199,8 @@
     gap: 8px;
     min-width: 0;
     height: 16px;
+    /* a narrow window: the line gives way, never over Undo and Redo */
+    overflow: hidden;
   }
   .meta :global(.kd-chip) {
     height: 16px;
@@ -212,7 +214,10 @@
     font: 400 12px/16px var(--mono);
     color: var(--text-2);
     white-space: nowrap;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .folder {
     font: 400 12px/16px var(--mono);
