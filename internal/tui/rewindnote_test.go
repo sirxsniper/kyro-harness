@@ -296,3 +296,54 @@ func TestRewindNoteKeepsTheDraftBehindTheHistory(t *testing.T) {
 		t.Fatalf("history: %q", m.history)
 	}
 }
+
+// A page's Rewind to here and Fork from here choose the message pressed by
+// its turn, not by its words: /rewind's and /fork's options say each
+// message's turn (counted from 1, as a user message's own turn says it),
+// so an older "fix it" is told from a newer one, and from "fix it again"
+// (kd-014 review: the dialog took the newest option whose words began the
+// same).
+func TestRewindAndForkOptionsSayTheirTurn(t *testing.T) {
+	srv := noteServer("", false)
+	defer srv.Close()
+	a := agent.New(agent.Config{
+		Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(srv.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 100000}},
+		Mode: permission.Full, Headless: true, TmpDir: t.TempDir(), MemDir: t.TempDir(),
+	}, NewBridge())
+	m := newModel(Options{Agent: a, Root: t.TempDir(), Settings: &config.Settings{}})
+	m.width = 80
+	for _, s := range []string{"fix it", "fix it again", "fix it"} {
+		m.markTurn()
+		if err := a.Run(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turnsOf := func() []string {
+		var out []string
+		for _, o := range m.rcPicker(m.pick)["options"].([]any) {
+			one := o.(map[string]any)
+			out = append(out, fmt.Sprintf("%v=%v", one["label"], one["turn"]))
+		}
+		return out
+	}
+	m.cmdRewind()
+	if got := strings.Join(turnsOf(), "|"); got != "fix it=3|fix it again=2|fix it=1" {
+		t.Fatalf("/rewind's options: %s", got)
+	}
+	m.pick = nil
+	m.cmdFork()
+	if got := strings.Join(turnsOf(), "|"); got != "All of it=<nil>|Before fix it=3|Before fix it again=2|Before fix it=1" {
+		t.Fatalf("/fork's options: %s", got)
+	}
+	// Any other picker says no turn.
+	m.pick = &picker{title: "x", items: []pickItem{{Label: "a", Value: 0}}}
+	if got := strings.Join(turnsOf(), "|"); got != "a=<nil>" {
+		t.Fatalf("another picker: %s", got)
+	}
+	// The next user message's own turn follows the last option's.
+	f := m.rcUserFields("next", "", false, false)
+	m.rcUserAdd(f)
+	if f["turn"] != 4 {
+		t.Fatalf("the next message's turn: %v", f["turn"])
+	}
+}

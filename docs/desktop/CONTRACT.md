@@ -335,7 +335,7 @@ Answer with `{type: "answer", request_id: <the prompt's id>, …}`:
 | `permission` | title, tool, summary, category, input, reason ("why it asks"), detail, sub, remember (what "don't ask again" covers), preview {path, added, removed, new_file, diff, diff_format, error}, options | `option_id: "once"` · `"always"` (only when offered: the every-time guards offer two choices) · `"no"` with `text` (what to do instead) · `dismiss: true` (as Esc: no answer) |
 | `question` | text, header (Plan, Goal, Checks, Workflow, …), options[{id o0…, label, description, recommended}], allow_text, text_label, placeholder, text_max, document (the item shown above) | `option_id: "oN"` · `text` (the user's own answer) · `dismiss` |
 | `field` | label, hint, mask (a key: never shown, never echoed), value, text_max | `text` · `dismiss` |
-| `picker` | title, options[{id i0…, label, description, group, current, disabled}], selected, filter (typing filters), required (no dismiss), wrap, note, actions[{id, label}] (the picker's own keys) | `option_id: "iN"` · `option_id` + `action` (a key; `text` too when that key opens a field) · `dismiss` (not when required) |
+| `picker` | title, options[{id i0…, label, description, group, current, disabled, turn (/rewind's and /fork's: the message's turn, from 1, as its user_message's `turn`)}], selected, filter (typing filters), required (no dismiss), wrap, note, actions[{id, label}] (the picker's own keys) | `option_id: "iN"` · `option_id` + `action` (a key; `text` too when that key opens a field) · `dismiss` (not when required) |
 
 A refused answer (the prompt closed meanwhile) comes back `refused`.
 

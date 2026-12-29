@@ -125,7 +125,7 @@
   {#if asking && s}
     <!-- the sessions view's own dialog, loaded when first asked for -->
     {#await import("../panel/sessions/RewindDialog.svelte") then m}
-      <m.default session={s} kind={asking} message={f.text ?? text} {toasts} onclose={() => (asking = undefined)} />
+      <m.default session={s} kind={asking} message={f.text ?? text} turn={f.turn} {toasts} onclose={() => (asking = undefined)} />
     {/await}
   {/if}
 </div>

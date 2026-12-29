@@ -61,6 +61,11 @@ type picker struct {
 	// stack puts a detail that does not fit beside the columns on a row of
 	// its own under its item.
 	stack bool
+	// turns: an item's Value is the index of one of the session's turns
+	// (/rewind, /fork). A page is told each one's turn, counted from 1 as
+	// its user messages say it, so it can choose the message pressed among
+	// others with the same words.
+	turns bool
 }
 
 // markCurrent marks the first item match accepts as the one in use and

@@ -52,6 +52,38 @@ test("Rewind to here and Fork from here start on that message", async ({ launch 
   expect((await app.sessions()).length).toBe(1);
 });
 
+test("Rewind to here and Fork from here on an older message with the same words start on that one", async ({ launch }) => {
+  const app = await launch({ script, files, prefs: dark });
+  const page = app.page;
+  const id = (await app.sessions())[0].id;
+  const log = page.getByRole("log", { name: "Conversation" });
+  for (const [text, n] of [["same words", 1], ["same words", 2], ["same words again", 1]] as const) {
+    await app.sendMessage(text);
+    await expect(log.getByText(`Fake reply to: ${text}`, { exact: true })).toHaveCount(n, { timeout: 30_000 });
+    await idle(app, id);
+  }
+  // the oldest "same words": the rewind goes back all 3 turns, not 2 (the newer one's)
+  const oldest = log.locator('[data-kind="user_message"]').filter({ has: page.locator(".bubble", { hasText: /^\s*same words\s*$/ }) }).first();
+  await oldest.hover();
+  await oldest.getByRole("button", { name: "Rewind to here" }).click();
+  const rd = page.locator("dialog.rd[open]");
+  await expect(rd.locator("#kdp-rd-t")).toHaveText(/Rewind to before: “same words”/, { timeout: 20_000 });
+  await expect(rd.locator("p.sent")).toContainText("goes back 3 turns");
+  await rd.getByRole("button", { name: "Close" }).click();
+  await expect(rd).toHaveCount(0);
+  await idle(app, id);
+  // Fork from it: the last option (newest first: All of it, again, same, same) is the one chosen
+  await oldest.hover();
+  await oldest.getByRole("button", { name: "Fork from here" }).click();
+  await expect(rd.locator("#kdp-rd-t")).toHaveText(/Fork a new session from where/);
+  await expect(rd.locator("label.opt")).toHaveCount(4);
+  await expect(rd.locator("label.opt").nth(3)).toHaveClass(/(^|\s)on(\s|$)/);
+  await shot(app, "menus-fork-older-same-words");
+  await rd.getByRole("button", { name: "Close" }).click();
+  await expect(rd).toHaveCount(0);
+  expect((await app.sessions()).length).toBe(1);
+});
+
 test("a rename from the header is sent once (Enter, then the field's blur)", async ({ launch }) => {
   const { app, page } = await twoMessages(launch);
   await page.locator(".header h1").dblclick();

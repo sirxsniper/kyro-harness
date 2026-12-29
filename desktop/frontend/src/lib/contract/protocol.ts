@@ -371,6 +371,8 @@ export interface PromptOption {
   group?: string;
   current?: boolean;
   disabled?: boolean;
+  /** /rewind's and /fork's options: the turn of the message it is (from 1), as the user message's own `turn` says it. */
+  turn?: number;
 }
 
 export interface PermissionFields {
