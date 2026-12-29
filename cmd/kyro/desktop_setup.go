@@ -1477,6 +1477,9 @@ func deskMemory(raw json.RawMessage) (any, error) {
 		if scope != memory.User && scope != memory.Project {
 			return nil, errors.New("move a note to user (yours) or project (this project's)")
 		}
+		if sc == memory.User {
+			p = slug // a note of yours moves to this project
+		}
 		up, _, err := st.Update(sc, p, id, memory.Patch{Scope: &scope})
 		if err != nil {
 			return nil, deskMemoryErr(err)

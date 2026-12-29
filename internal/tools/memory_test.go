@@ -438,3 +438,68 @@ func TestHostNoteReachesAnotherProjectsIndex(t *testing.T) {
 		t.Fatalf("a project's decision: here %q, there %q", here, there)
 	}
 }
+
+// The rule holds through update too. The correction of a host note given
+// the scope its save had (project) failed with no project for memory
+// notes ("") and was lost, the other project still recalling the old
+// words; a project's note made a host note stayed that project's. Now the
+// host note stays yours with the correction, and one made a host note
+// moves to yours, each saying so; a note of yours of another kind moves
+// to this project with scope project, and a project's note moved to yours
+// on purpose says nothing of the rule.
+func TestUpdateKeepsHostNotesForEveryProject(t *testing.T) {
+	env := memEnv(t)
+	m := MemoryTool{}
+	const other = "blockwood-9f8e7d6c"
+	recall := func(msg, project string) string {
+		return memory.FormatHits(env.Memory.Recall(msg, project, map[string]bool{}), 0)
+	}
+	r := run(t, env, m, map[string]any{"action": "save", "kind": "host", "scope": "project", "subject": "charades LXC", "text": "The charades page runs in LXC CT 132 at 192.0.2.50.", "hosts": []any{"CT 132"}})
+	ref := reRef(r.Content)
+	if !strings.HasPrefix(ref, "u-") {
+		t.Fatalf("save: %+v", r)
+	}
+	u := run(t, env, m, map[string]any{"action": "update", "id": ref, "scope": "project", "text": "The charades page runs in LXC CT 132 at 192.0.2.51 since the move."})
+	if u.IsError || !strings.HasPrefix(u.Content, "Updated "+ref+" ") || !strings.Contains(u.Content, "It stays yours, for every project: a host note is for every project.") {
+		t.Fatalf("update with scope project: %+v", u)
+	}
+	for _, p := range []string{other, memSlug} {
+		if got := recall("is nginx still up on CT 132?", p); !strings.Contains(got, "192.0.2.51") || strings.Contains(got, "192.0.2.50") {
+			t.Fatalf("%s after the correction: %q", p, got)
+		}
+	}
+	if got := env.Memory.Notes(memory.Project, memSlug); len(got) != 0 {
+		t.Fatalf("moved to the project: %+v", got)
+	}
+	// A project's decision made a host note.
+	d := run(t, env, m, map[string]any{"action": "save", "kind": "decision", "scope": "project", "text": "The backup box is 192.0.2.77 in CT 140."})
+	dref := reRef(d.Content)
+	if !strings.HasPrefix(dref, "p-") || recall("what runs on CT 140?", other) != "" {
+		t.Fatalf("decision: %+v / %q", d, recall("what runs on CT 140?", other))
+	}
+	k := run(t, env, m, map[string]any{"action": "update", "id": dref, "kind": "host", "hosts": []any{"CT 140"}})
+	if k.IsError || !strings.HasPrefix(k.Content, "Updated u-") || !strings.Contains(k.Content, "It is yours now, for every project: a host note is for every project.") {
+		t.Fatalf("made a host note: %+v", k)
+	}
+	if got := recall("what runs on CT 140?", other); !strings.Contains(got, "192.0.2.77") {
+		t.Fatalf("another project after the kind changed: %q", got)
+	}
+	if got := env.Memory.Notes(memory.Project, memSlug); len(got) != 0 {
+		t.Fatalf("still the project's: %+v", got)
+	}
+	// A note of yours of another kind moves to this project.
+	y := run(t, env, m, map[string]any{"action": "save", "kind": "decision", "scope": "user", "text": "We keep the charades deploy script in ops/deploy.sh."})
+	yref := reRef(y.Content)
+	mv := run(t, env, m, map[string]any{"action": "update", "id": yref, "scope": "project", "text": "We keep the charades deploy script in ops/ship.sh."})
+	if mv.IsError || !strings.HasPrefix(yref, "u-") || !strings.HasPrefix(mv.Content, "Updated p-") || strings.Contains(mv.Content, "every project") {
+		t.Fatalf("a decision of yours moved to the project: %+v / %+v", y, mv)
+	}
+	if got := env.Memory.Notes(memory.Project, memSlug); len(got) != 1 || got[0].Text != "We keep the charades deploy script in ops/ship.sh." {
+		t.Fatalf("this project's notes: %+v", got)
+	}
+	// And back to yours, on purpose: nothing about the rule.
+	back := run(t, env, m, map[string]any{"action": "update", "id": reRef(mv.Content), "scope": "user"})
+	if back.IsError || !strings.HasPrefix(back.Content, "Updated u-") || strings.Contains(back.Content, "every project") {
+		t.Fatalf("moved back: %+v", back)
+	}
+}

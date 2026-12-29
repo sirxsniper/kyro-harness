@@ -858,11 +858,17 @@ type Patch struct {
 	Text, Subject, Kind *string
 	Hosts, Tags         *[]string
 	Scope               *Scope
+	// Shared keeps a note about a machine or the user (kind host or user,
+	// after the change) the user's, for every project, whatever Scope
+	// says: one made such a kind moves there (the memory tool, as its
+	// saves do).
+	Shared bool
 }
 
 // Update changes a note and returns it with the text it replaced (its
 // Previous from now on, for Undo). A new Scope moves it: to the user's
-// notes or to the project's (project is the one it goes to or comes from).
+// notes or to the project's (project is the one it goes to or comes from;
+// for a note of the user's, the one it goes to).
 func (s *Store) Update(scope Scope, project, id string, p Patch) (Note, string, error) {
 	if s == nil {
 		return Note{}, "", ErrNotYet
@@ -909,8 +915,14 @@ func (s *Store) Update(scope Scope, project, id string, p Patch) (Note, string, 
 		return Note{}, "", err
 	}
 	up.Updated = s.now().Truncate(time.Second)
-	if p.Scope != nil && *p.Scope != up.Scope {
-		to := *p.Scope
+	to := up.Scope
+	if p.Scope != nil {
+		to = *p.Scope
+	}
+	if p.Shared && (up.Kind == "host" || up.Kind == "user") {
+		to = User
+	}
+	if to != up.Scope {
 		toDir, err := dirOf(to, project)
 		if err != nil {
 			return Note{}, "", err

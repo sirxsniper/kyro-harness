@@ -399,12 +399,31 @@ func memUpdate(env *Env, args map[string]any) Result {
 	if p == (memory.Patch{}) {
 		return errResult("give text (the new fact), subject, kind, hosts or scope to change")
 	}
+	if scope == memory.User {
+		project = env.MemProject // where a note of yours moves with scope project
+	}
+	// About a machine or the user: kept yours, for every project, as a
+	// save keeps it (a host note moved to one project is never recalled
+	// in another), and one made such a kind moves there.
+	p.Shared = true
 	memProject(env)
 	n, old, err := env.Memory.Update(scope, project, id, p)
 	if err != nil {
 		return memError(err, scope)
 	}
 	out := fmt.Sprintf("Updated %s (it said: «%s»).", memory.Ref(n, env.MemProject), old)
+	asked := scope // where the call leaves it
+	if p.Scope != nil {
+		asked = *p.Scope
+	}
+	if asked == memory.Project && n.Scope == memory.User {
+		if scope == memory.Project {
+			out += " It is yours now, for every project"
+		} else {
+			out += " It stays yours, for every project"
+		}
+		out += ": a " + n.Kind + " note is for every project."
+	}
 	if p.Text != nil && memory.Overlap(n.Text, old) < 0.3 {
 		out += " That replaced a different fact; if it still holds, add it back with update or save it under its own subject."
 	}

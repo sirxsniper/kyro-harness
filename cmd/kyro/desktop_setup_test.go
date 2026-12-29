@@ -349,6 +349,25 @@ func TestDeskMemoryOps(t *testing.T) {
 	if c := got["counts"].(map[string]any); c["yours"] != float64(2) || c["project"] != float64(0) {
 		t.Fatalf("moved: %v", c)
 	}
+	// And a note of yours to this project, which failed with no project
+	// for memory notes ("").
+	var mine string
+	for _, n := range got["notes"].([]any) {
+		if strings.Contains(n.(map[string]any)["text"].(string), "make ship") {
+			mine = n.(map[string]any)["id"].(string)
+		}
+	}
+	if out, err := deskOp(t, map[string]any{"op": "memory", "folder": folder, "action": "move", "id": mine, "scope": "project"}); err != nil || !strings.HasPrefix(out["line"].(string), "Memory moved to this project's: ") {
+		t.Fatalf("a note of yours (%s) moved to the project: %v %v", mine, out, err)
+	}
+	moved := op(map[string]any{"action": "list", "scope": "project"})["notes"].([]any)
+	if len(moved) != 1 || !strings.HasPrefix(moved[0].(map[string]any)["id"].(string), "p-") {
+		t.Fatalf("this project's after the move: %v", moved)
+	}
+	got = op(map[string]any{"action": "move", "id": moved[0].(map[string]any)["id"], "scope": "user"})
+	if c := got["counts"].(map[string]any); c["yours"] != float64(2) || c["project"] != float64(0) {
+		t.Fatalf("moved back: %v", c)
+	}
 	got = op(map[string]any{"action": "search", "query": "pixel"})
 	if n := got["notes"].([]any); len(n) != 1 || !strings.Contains(n[0].(map[string]any)["text"].(string), "Pixel 9") {
 		t.Fatalf("search: %v", got["notes"])
