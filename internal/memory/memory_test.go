@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -582,6 +583,98 @@ func TestHostFileNameIPv6(t *testing.T) {
 	}
 }
 
+// Two files with one machine's key (a copy Windows Explorer makes,
+// "<name> - Copy.json", sorts before the record's own "<name>.json"):
+// Host, Hosts, Count, a search, Record and a recall all take the key's own
+// file, the one Record writes, though the copy says it was used later, so
+// the next turn's work goes on that record and nothing it had is lost;
+// with no file of its own, every one of them takes the one used last.
+func TestHostCopySameRecord(t *testing.T) {
+	root := t.TempDir()
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.Local)
+	s := Open(root, Options{SSHConfig: "-", Now: func() time.Time { return at }})
+	const key = "192.0.2.50"
+	if err := s.Record([]HostUse{{Kind: "ssh", User: "root", Address: key, Alias: "newbox"}}, Activity{At: at, Commands: []string{"uptime"}}); err != nil {
+		t.Fatal(err)
+	}
+	own := hostFile(key)
+	writeCopy := func(name, alias string, last time.Time) {
+		t.Helper()
+		h := Host{Key: key, Address: key, Aliases: []string{alias}, First: at, Last: last, Activity: []Activity{{At: last, Commands: []string{"reboot"}}}}
+		b, err := json.MarshalIndent(h, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, hostsDir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		delete(s.dirAt, hostsDir) // as 30 s later, or after the folder's time changed
+		s.mu.Unlock()
+	}
+	copyName := strings.TrimSuffix(own, ".json") + " - Copy.json"
+	if copyName > own {
+		t.Fatalf("%q sorts after %q", copyName, own)
+	}
+	writeCopy(copyName, "oldbox", at.Add(time.Hour))
+	// check: every reader takes the record that goes by want, none the one
+	// that goes by not; twenty times, as a map's order changes.
+	check := func(want, not string) {
+		t.Helper()
+		for i := 0; i < 20; i++ {
+			if h, ok := s.Host(key); !ok || !h.Is(want) || h.Is(not) {
+				t.Fatalf("Host: %+v", h)
+			}
+			if h, ok := s.Host(want); !ok || h.Key != key {
+				t.Fatalf("Host(%q): %+v", want, h)
+			}
+			if h, ok := s.Host(not); ok {
+				t.Fatalf("Host(%q): %+v", not, h)
+			}
+			if hs := s.Hosts(); len(hs) != 1 || !hs[0].Is(want) || hs[0].Is(not) {
+				t.Fatalf("Hosts: %+v", hs)
+			}
+			if _, _, n := s.Count(""); n != 1 {
+				t.Fatalf("Count: %d machines", n)
+			}
+			if hits := s.Recall("ssh to "+want+" and look", "", map[string]bool{}); len(hits) != 1 || hits[0].Host == nil || !hits[0].Host.Is(want) {
+				t.Fatalf("recall of %s: %s", want, FormatHits(hits, 0))
+			}
+			if hits := s.Recall("ssh to "+not+" and look", "", map[string]bool{}); len(hits) != 0 {
+				t.Fatalf("recall of %s: %s", not, FormatHits(hits, 0))
+			}
+			found := func(name string) bool {
+				for _, h := range s.Search(Query{Text: name}) {
+					if h.Host != nil && h.Host.Is(name) {
+						return true
+					}
+				}
+				return false
+			}
+			if !found(want) || found(not) {
+				t.Fatalf("search: %s %v, %s %v", want, found(want), not, found(not))
+			}
+		}
+	}
+	check("newbox", "oldbox")
+	// Record reads the record it writes: what the copy holds stays out of it.
+	if err := s.Record([]HostUse{{Kind: "ssh", Address: key, Alias: "thirdbox"}}, Activity{At: at.Add(2 * time.Hour), Commands: []string{"df -h"}}); err != nil {
+		t.Fatal(err)
+	}
+	check("thirdbox", "oldbox")
+	h, _ := s.Host(key)
+	if !h.Is("newbox") || len(h.Activity) != 2 || h.Activity[0].Commands[0] != "uptime" || len(h.Users) != 1 {
+		t.Fatalf("the record after a turn: %+v", h)
+	}
+	// With no file of its own (deleted by hand), the copy used last: here
+	// the one that sorts after the other.
+	if err := os.Remove(filepath.Join(root, hostsDir, own)); err != nil {
+		t.Fatal(err)
+	}
+	writeCopy(strings.TrimSuffix(own, ".json")+" - Copy (2).json", "olderbox", at.Add(30*time.Minute))
+	check("oldbox", "olderbox")
+}
+
 func TestActivityCapAndScrub(t *testing.T) {
 	s := testStore(t)
 	u := []HostUse{{Kind: "ssh", User: "root", Address: "192.0.2.4"}}
@@ -756,18 +849,25 @@ func BenchmarkRecall(b *testing.B) {
 	}
 }
 
+// recallMessage is a message TestRecallUnder5ms and BenchmarkRecall time,
+// and the share of a calibration a recall of it may take.
+type recallMessage struct {
+	what, msg string
+	share     float64
+}
+
 // recallMessages are what TestRecallUnder5ms and BenchmarkRecall time: a
 // message, one naming nothing, and a pasted access log of 200 KB with
-// thousands of addresses.
-func recallMessages() []struct{ what, msg string } {
+// thousands of addresses (its first 16 KB and last 4 KB read).
+func recallMessages() []recallMessage {
 	var log strings.Builder
 	for i := 0; log.Len() < 200<<10; i++ {
 		fmt.Fprintf(&log, "10.%d.%d.%d - - [28/Dec/2026:10:00:%02d] \"GET /api/items/%d HTTP/1.1\" 200 512\n", i%250, (i/250)%250, i%200, i%60, i)
 	}
-	return []struct{ what, msg string }{
-		{"a message", "can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move"},
-		{"a message naming nothing", "please tidy the README intro and fix the typo in the second paragraph"},
-		{"a 200 KB pasted log", "why does this fail?\n" + log.String()},
+	return []recallMessage{
+		{"a message", "can you look at the charades page on CT 132 again? it is slow since the 192.0.2.50 move", 0.25},
+		{"a message naming nothing", "please tidy the README intro and fix the typo in the second paragraph", 0.25},
+		{"a 200 KB pasted log", "why does this fail?\n" + log.String(), 0.5},
 	}
 }
 
@@ -802,60 +902,83 @@ func benchStore(tb testing.TB) *Store {
 	return s
 }
 
-// Recall runs on every message: with 2,000 notes, 200 machines and 60
-// ssh hosts it takes under 5 ms a call, at its best of five rounds
-// (another program may have the CPU in one). On CI (CI set: a shared
-// runner, a slower CPU) the budget is 5 calibrations, a fixed piece of
-// work timed in the same test (calibrate): 0.7 to 1.3 ms on the PC the 5 ms
-// were set on, where the recall before the index took 2 to 16 ms here
-// and 30 to 81 ms on CI, and this one 0.05 to 0.15.
+// Recall runs on every message. With 2,000 notes, 200 machines and 60 ssh
+// hosts, its index made, it takes 0.03 to 0.08 ms a message on the PC
+// these numbers were set on (a Ryzen 9 9950X3D), where a calibration (a
+// fixed piece of work of the kind a recall does: calibWork) takes 0.7 to
+// 0.8 ms: 0.04 to 0.11 of a calibration. The budget is a share of a
+// calibration, so it holds on a slower CPU (CI) as it does here: a quarter
+// for a message, half for the pasted log, about five times what each
+// takes, so a recall ten times slower fails it, and so does one that
+// makes its whole index again for each message (1.3 ms);
+// TestRecallIndexMadeOnce counts the index's makings without a clock. Off
+// CI a recall stays under 5 ms too. The recall and the calibration are
+// each the best of five rounds (another program may have the CPU in one),
+// taken in turn so both meet the same load.
 func TestRecallUnder5ms(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing")
 	}
 	s := benchStore(t)
-	calib := calibrate()
-	budget, why := 5*time.Millisecond, "5 ms"
-	if os.Getenv("CI") != "" {
-		budget, why = 5*calib, fmt.Sprintf("5 calibrations of %v", calib)
-	}
+	made := recallMadeOf(s)
 	for _, c := range recallMessages() {
-		per := timePer(func() { s.Recall(c.msg, proj, map[string]bool{}) })
-		t.Logf("recall with 2,000 notes, 200 machines and 60 ssh hosts, %s: %v a call (calibration %v)", c.what, per, calib)
-		if per > budget {
-			t.Errorf("recall of %s takes %v, over %s", c.what, per, why)
+		per, calib := timeAgainstCalibration(func() { s.Recall(c.msg, proj, map[string]bool{}) })
+		share := float64(per) / float64(calib)
+		t.Logf("recall with 2,000 notes, 200 machines and 60 ssh hosts, %s: %v a call, %.3f of a calibration (%v; at most %.2f)", c.what, per, share, calib, c.share)
+		if share > c.share {
+			t.Errorf("recall of %s takes %v, %.3f of a calibration of %v: over %.2f", c.what, per, share, calib, c.share)
 		}
+		if os.Getenv("CI") == "" && per > 5*time.Millisecond {
+			t.Errorf("recall of %s takes %v, over 5 ms", c.what, per)
+		}
+	}
+	if now := recallMadeOf(s); now != made {
+		t.Errorf("the recall's index was made again while nothing changed: %+v, then %+v", made, now)
 	}
 }
 
-// timePer is how long f takes, the best of five rounds of at least 50 ms
-// each: Windows' clock may move in steps of half a millisecond.
-func timePer(f func()) time.Duration {
-	best := time.Hour
+// recallMadeOf is what s's recalls made so far (recallMade).
+func recallMadeOf(s *Store) recallMade {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recall.made
+}
+
+// timeAgainstCalibration is how long f takes and how long calibWork
+// takes, each the best of five rounds of at least 50 ms (Windows' clock
+// may move in steps of half a millisecond), a round of each in turn.
+func timeAgainstCalibration(f func()) (per, calib time.Duration) {
+	per, calib = time.Hour, time.Hour
+	work := calibWork()
 	for round := 0; round < 5; round++ {
-		n, took, start := 0, time.Duration(0), time.Now()
-		for took < 50*time.Millisecond {
-			f()
-			n++
-			took = time.Since(start)
-		}
-		best = min(best, took/time.Duration(n))
+		calib = min(calib, timeRound(work))
+		per = min(per, timeRound(f))
 	}
-	return best
+	return per, calib
+}
+
+// timeRound is how long f takes a call, over a round of at least 50 ms.
+func timeRound(f func()) time.Duration {
+	n, took, start := 0, time.Duration(0), time.Now()
+	for took < 50*time.Millisecond {
+		f()
+		n++
+		took = time.Since(start)
+	}
+	return took / time.Duration(n)
 }
 
 var calibSink int
 
-// calibrate is how long this machine takes for a fixed piece of work of
-// the kind a recall does (map looks and inserts of short strings, case
-// changes, a sort), the best of five rounds: 0.7 to 1.3 ms on the PC
-// TestRecallUnder5ms's 5 ms were set on (a Ryzen 9 9950X3D).
-func calibrate() time.Duration {
+// calibWork is a fixed piece of work of the kind a recall does (map looks
+// and inserts of short strings, case changes, a sort): 0.7 to 0.8 ms on
+// the PC TestRecallUnder5ms's shares were set on (a Ryzen 9 9950X3D).
+func calibWork() func() {
 	words := make([]string, 2000)
 	for i := range words {
 		words[i] = fmt.Sprintf("Box%d.lan 192.0.%d.%d", i, i%250, i%200)
 	}
-	return timePer(func() {
+	return func() {
 		for rep := 0; rep < calibReps; rep++ {
 			m := make(map[string]int, len(words))
 			for i, w := range words {
@@ -868,7 +991,7 @@ func calibrate() time.Duration {
 			sort.Strings(sorted)
 			calibSink += len(sorted[0])
 		}
-	})
+	}
 }
 
 const calibReps = 3

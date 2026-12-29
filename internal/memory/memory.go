@@ -431,12 +431,7 @@ func (s *Store) Count(project string) (user, proj, hosts int) {
 	if validSlug(project) {
 		proj = len(s.notesIn(project))
 	}
-	for _, e := range s.refresh(hostsDir) {
-		if e.host != nil {
-			hosts++
-		}
-	}
-	return user, proj, hosts
+	return user, proj, len(s.hostsLocked())
 }
 
 // CountFiles is how many notes are yours and how many this project's, by

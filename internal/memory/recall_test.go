@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // The indexed recall gives what the recall before it gave (refRecall,
@@ -86,14 +88,23 @@ func fuzzMessage(r *rand.Rand, extra []string) string {
 
 // sameLength reports a text whose every character is as long in lower
 // case: the message the old msgKeys cut its words' said from as it cut
-// them from its lower case.
+// them from its lower case. A byte that is not UTF-8 is not: it is one
+// byte, and three in lower case (strings.ToLower makes it U+FFFD).
 func sameLength(text string) bool {
-	for _, r := range text {
-		if len(string(unicode.ToLower(r))) != len(string(r)) {
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		if utf8.RuneLen(unicode.ToLower(r)) != size {
 			return false
 		}
+		i += size
 	}
 	return true
+}
+
+// scanIndex is an index for the scan alone: the names memory knows, and
+// no subject in its parts.
+func scanIndex(known map[string]bool) *recallIndex {
+	return &recallIndex{known: known, parts: [2]*notesIndex{{subjects: map[string][]int32{}}, {subjects: map[string][]int32{}}}}
 }
 
 // The scan finds what msgKeys' expressions found, in the same order, with
@@ -111,7 +122,7 @@ func TestScanSameAsMsgKeys(t *testing.T) {
 		n = 20000
 	}
 	for i := 0; i < n; i++ {
-		ix := &recallIndex{known: map[string]bool{}, notesIndex: &notesIndex{subjects: map[string][]int32{}}}
+		ix := scanIndex(map[string]bool{})
 		for _, w := range knownPool {
 			if r.Intn(3) == 0 {
 				ix.known[w] = true
@@ -119,7 +130,7 @@ func TestScanSameAsMsgKeys(t *testing.T) {
 		}
 		for j, w := range subjPool {
 			if r.Intn(3) == 0 {
-				ix.addSubject(w, j)
+				ix.parts[r.Intn(2)].addSubject(w, j) // yours or the project's
 			}
 		}
 		msg := fuzzMessage(r, nil)
@@ -141,11 +152,11 @@ func TestScanSameAsMsgKeys(t *testing.T) {
 		words := refPhraseWords(strings.ToLower(msg))
 		var wantSubj, gotSubj []int32
 		for j, w := range subjPool {
-			if ix.subjects[w] != nil && words[w] {
+			if (ix.parts[0].subjects[w] != nil || ix.parts[1].subjects[w] != nil) && words[w] {
 				wantSubj = append(wantSubj, int32(j))
 			}
 		}
-		gotSubj = append(gotSubj, subj...)
+		gotSubj = append(append(gotSubj, subj[0]...), subj[1]...)
 		sort.Slice(gotSubj, func(a, b int) bool { return gotSubj[a] < gotSubj[b] })
 		if !reflect.DeepEqual(gotSubj, wantSubj) {
 			t.Fatalf("message %q: subjects' first words %v, phraseWords %v", msg, gotSubj, wantSubj)
@@ -159,7 +170,7 @@ func TestScanSameAsMsgKeys(t *testing.T) {
 func TestScanSameAsMsgKeysLong(t *testing.T) {
 	r := rand.New(rand.NewSource(2))
 	known := map[string]bool{"pve": true, "web": true, "box5": true, "ct105": true, "login": true}
-	ix := &recallIndex{known: known, notesIndex: &notesIndex{}}
+	ix := scanIndex(known)
 	cases, capped := 0, 0
 	for i := 0; i < 400; i++ {
 		var b strings.Builder
@@ -202,7 +213,7 @@ func TestScanSameAsMsgKeysLong(t *testing.T) {
 // of the message, or past its end: a panic); the scan says the name as
 // written.
 func TestScanSaysNamesAsWritten(t *testing.T) {
-	ix := &recallIndex{known: map[string]bool{"pve": true, "web": true, "kelvin": true}, notesIndex: &notesIndex{}}
+	ix := scanIndex(map[string]bool{"pve": true, "web": true, "kelvin": true})
 	for msg, want := range map[string]string{
 		"\u212a\u212a\u212a ssh to pve":         "pve",
 		"\u0130\u0130 connect to web, then pve": "web",
@@ -474,7 +485,7 @@ func mutateMemory(t *testing.T, s *Store, r *rand.Rand, round int) {
 				t.Fatal(err)
 			}
 		}
-	case 11: // a record changed where it is kept, as Record does before it writes it (a write that fails leaves it so)
+	case 11: // a record changed where it is kept with no write, as Record changed it before it wrote it till it took a copy (a write that failed left it so)
 		s.mu.Lock()
 		unlock, err := s.lock()
 		if err != nil {
@@ -518,4 +529,256 @@ func TestRecallSameAsReferenceLarge(t *testing.T) {
 		compared++
 	}
 	t.Logf("%d messages, %d with hits: the same as the reference", compared, withHits)
+}
+
+// sameLength takes a byte that is not UTF-8 for the change in length it
+// is (one byte, U+FFFD's three in lower case), so the equivalence tests
+// leave such a message out as they leave out the Kelvin sign; and what it
+// passes is a message strings.ToLower keeps every character's place in.
+func TestSameLength(t *testing.T) {
+	for text, want := range map[string]bool{
+		"ssh to pve":                true,
+		"café ж \U0001F642":         true,
+		"� is U+FFFD itself":        true,
+		"\xff":                      false,
+		"ssh \xfe pve":              false,
+		string([]byte{0xe2, 0x84}):  false, // a character cut short
+		"K":                         false,
+		"İ":                         false,
+		"Ⱥ is longer in lower case": false,
+	} {
+		if got := sameLength(text); got != want {
+			t.Errorf("sameLength(%q) = %v", text, got)
+		}
+	}
+	r := rand.New(rand.NewSource(6))
+	bad := []string{"\xff", "\xc3", "\xe2\x84", "K", "İ", "Ⱥ"}
+	for i := 0; i < 20000; i++ {
+		msg := fuzzMessage(r, bad)
+		if !sameLength(msg) {
+			continue
+		}
+		low := strings.ToLower(msg)
+		if len(low) != len(msg) {
+			t.Fatalf("%q: sameLength, but %d bytes in lower case", msg, len(low))
+		}
+		for j := 0; j < len(msg); {
+			r, size := utf8.DecodeRuneInString(msg[j:])
+			if low[j:j+size] != string(unicode.ToLower(r)) {
+				t.Fatalf("%q: sameLength, but its lower case moves byte %d", msg, j)
+			}
+			j += size
+		}
+	}
+}
+
+// A subject a message says after a character whose lower case is longer
+// or shorter (Ⱥ is longer, the Kelvin sign and İ shorter, a byte that is
+// not UTF-8 is U+FFFD there): its Why is the subject as the message says
+// it, read as a name said is (TestScanSaysNamesAsWritten), where it was cut
+// from the lower case's place (another part of the message, when the
+// lengths evened out before its end) or was the note's own subject.
+func TestRecallSaysSubjectsAsWritten(t *testing.T) {
+	s := Open(t.TempDir(), Options{SSHConfig: "-"})
+	if _, err := s.Add(Note{Subject: "Charades page", Text: "The charades page runs in a container.", Project: proj}); err != nil {
+		t.Fatal(err)
+	}
+	for msg, want := range map[string]string{
+		"ȺȺ charades page K":           "charades page",
+		"KK the CHARADES Page is slow": "CHARADES Page",
+		"\xff\xfe the charades PAGE":   "charades PAGE",
+		"İ charades page":              "charades page",
+		"the Charades page, again":     "Charades page",
+		"charAdes page KȺȺ":            "charAdes page",
+	} {
+		if hits := s.Recall(msg, proj, map[string]bool{}); len(hits) != 1 || hits[0].Why != want {
+			t.Errorf("%q: %s", msg, whys(hits))
+		}
+	}
+	// written, for every subject a random message holds as phrase finds
+	// it: the message's own text, whose lower case is the subject.
+	r := rand.New(rand.NewSource(7))
+	odd := []string{"\xff", "\xc3", "K", "İ", "Ⱥ", "KȺȺ", "ſ"}
+	subjects := []string{"charades page", "release checklist", "zigbee2mqtt", "ct 132", "привет мир", "kelvin", "ſtrange"}
+	found := 0
+	for i := 0; i < 20000; i++ {
+		msg := fuzzMessage(r, append(odd, fuzzSubjects...))
+		low := strings.ToLower(msg)
+		for _, sub := range subjects {
+			at := phrase(low, sub)
+			if at < 0 {
+				continue
+			}
+			said, ok := written(msg, at, at+len(sub))
+			if !ok || strings.ToLower(said) != sub {
+				t.Fatalf("%q: subject %q said %q (%v)", msg, sub, said, ok)
+			}
+			found++
+		}
+	}
+	if found < 1000 {
+		t.Fatalf("only %d subjects found", found)
+	}
+	if _, ok := written("Ⱥ", 1, 3); ok {
+		t.Error("written inside a character's lower case")
+	}
+}
+
+// A recall's index is made once, and again only after memory changed:
+// messages with nothing changed between them make it once, whatever else
+// reads memory between them (the lists, a count, a search, a machine's
+// recall); one change makes it once more, with only the parts the change
+// touched: a project's note that project's notes' part, a machine reached
+// the machines' part, a note of yours your notes' part. Another project's
+// index has its own notes' part and shares yours and the machines'.
+// Counted, not timed (TestRecallUnder5ms times it).
+func TestRecallIndexMadeOnce(t *testing.T) {
+	s, extra := richStore(t)
+	r := rand.New(rand.NewSource(5))
+	messages := func(n int, project string) {
+		for i := 0; i < n; i++ {
+			s.Recall(fuzzMessage(r, extra), project, map[string]bool{})
+			switch i % 6 { // what else a turn may read
+			case 0:
+				s.Hosts()
+			case 1:
+				s.Notes(All, project)
+			case 2:
+				s.Count(project)
+			case 3:
+				s.Search(Query{Text: "charades page", Project: project})
+			case 4:
+				s.RecallMachine(HostUse{Kind: "ssh", Address: "192.0.2.50"}, project, map[string]bool{})
+			case 5:
+				s.HasNote(HostUse{Kind: "pct", Address: "192.0.2.50", CT: "132"}, project)
+				s.Stamp(All, project)
+			}
+		}
+	}
+	const n = 300
+	check := func(after string, want recallMade) {
+		t.Helper()
+		if got := recallMadeOf(s); got != want {
+			t.Fatalf("%d messages %s: made %+v, want %+v", n, after, got, want)
+		}
+	}
+	messages(n, proj)
+	check("with nothing changed", recallMade{indexes: 1, notes: 2, machines: 1})
+	if _, err := s.Add(Note{Subject: "new topic", Text: "Saved between messages about 192.0.2.50.", Project: proj}); err != nil {
+		t.Fatal(err)
+	}
+	messages(n, proj)
+	check("after a project's note was saved", recallMade{indexes: 2, notes: 3, machines: 2})
+	if err := s.Record([]HostUse{{Kind: "ssh", User: "root", Address: "192.0.2.70"}}, Activity{Commands: []string{"uptime"}}); err != nil {
+		t.Fatal(err)
+	}
+	messages(n, proj)
+	check("after a machine was reached", recallMade{indexes: 3, notes: 3, machines: 3})
+	if _, err := s.Add(Note{Scope: User, Subject: "your topic", Text: "Yours, saved between messages."}); err != nil {
+		t.Fatal(err)
+	}
+	messages(n, proj)
+	check("after a note of yours was saved", recallMade{indexes: 4, notes: 4, machines: 4})
+	const other = "other-1a2b3c4d"
+	messages(n, other)
+	messages(n, proj)
+	check("in another project, then this one again", recallMade{indexes: 5, notes: 5, machines: 4})
+	s.mu.Lock()
+	a, b := s.recall.byProject[proj], s.recall.byProject[other]
+	shared := a.parts[0] == b.parts[0] && a.parts[0] == s.recall.user && a.machinesIndex == b.machinesIndex && a.parts[1] != b.parts[1]
+	s.mu.Unlock()
+	if !shared {
+		t.Fatal("two projects' indexes do not share your notes' part and the machines'")
+	}
+}
+
+// Your notes are in one part every project's index shares: with 5,000
+// notes of yours, a project's index of its own 50 notes costs ~10 KB
+// besides it (the first project's, with your notes' part and the
+// machines', ~450 KB), where each project's index held yours again (~460
+// KB each, 3.7 MB for 8 projects, now ~0.5 MB). At most recallCap
+// projects' indexes are kept.
+func TestRecallIndexSharesYourNotes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("5,000 notes")
+	}
+	s := Open(t.TempDir(), Options{SSHConfig: "-", MaxNotes: 6000})
+	var user []Note
+	for i := 0; i < 5000; i++ {
+		user = append(user, Note{ID: fmt.Sprintf("20261201-%06d", i), Scope: User, Kind: "host", Subject: fmt.Sprintf("subject %d thing", i),
+			Text:  fmt.Sprintf("Note %d says the service on 192.0.%d.%d listens on port %d and deploys with make release.", i, i%250, i%200, 3000+i),
+			Hosts: []string{fmt.Sprintf("192.0.%d.%d", i%250, i%200), fmt.Sprintf("ct%d", 100+i%300), fmt.Sprintf("box%d", i%40)}})
+	}
+	putNotes(t, s, userDir, user)
+	var projects []string
+	for p := 0; p < recallCap+3; p++ {
+		pr := fmt.Sprintf("proj%d-1a2b3c4d", p)
+		projects = append(projects, pr)
+		var notes []Note
+		for i := 0; i < 50; i++ {
+			notes = append(notes, Note{ID: fmt.Sprintf("20261202-%06d", i), Scope: Project, Project: pr, Kind: "project", Subject: fmt.Sprintf("p%d topic %d", p, i),
+				Text: fmt.Sprintf("Project %d note %d on 192.0.9.%d.", p, i, i), Hosts: []string{fmt.Sprintf("192.0.9.%d", i)}})
+		}
+		putNotes(t, s, pr, notes)
+	}
+	for i := 0; i < 50; i++ {
+		s.Record([]HostUse{{Kind: "ssh", User: "root", Address: fmt.Sprintf("192.0.3.%d", i), CT: fmt.Sprint(100 + i)}}, Activity{Commands: []string{"uptime"}})
+	}
+	const msg = "ssh box3 and look at 192.0.2.50 and the p1 topic 7"
+	before := heapInUse()
+	s.Recall(msg, projects[0], map[string]bool{})
+	first := heapInUse() - before
+	for _, pr := range projects[1:recallCap] {
+		if hits := s.Recall(msg, pr, map[string]bool{}); len(hits) == 0 {
+			t.Fatalf("%s: no hits", pr)
+		}
+	}
+	more := heapInUse() - before - first
+	t.Logf("5,000 notes of yours, 50 a project: the first project's index %d KB, each of %d more %d KB, all %d KB",
+		first>>10, recallCap-1, more/int64(recallCap-1)>>10, (first+more)>>10)
+	if more > first {
+		t.Errorf("%d more projects' indexes take %d KB, more than the first's %d KB: each holds your notes again", recallCap-1, more>>10, first>>10)
+	}
+	for _, pr := range projects[recallCap:] {
+		s.Recall(msg, pr, map[string]bool{})
+	}
+	s.mu.Lock()
+	kept := len(s.recall.byProject)
+	s.mu.Unlock()
+	if kept > recallCap {
+		t.Errorf("%d projects' indexes kept, over %d", kept, recallCap)
+	}
+	runtime.KeepAlive(s)
+}
+
+// putNotes puts notes in a folder of s as if it had read them from their
+// files just now (5,000 files are slow to write and read on Windows).
+func putNotes(t *testing.T, s *Store, dir string, notes []Note) {
+	t.Helper()
+	path := filepath.Join(s.root, dir)
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]*entry, len(notes))
+	for _, n := range notes {
+		files[n.ID+".md"] = &entry{size: 1, mod: fi.ModTime(), note: &n, meta: metaOf(n)}
+	}
+	s.mu.Lock()
+	s.dirs[dir] = files
+	s.dirAt[dir] = dirSeen{mod: fi.ModTime(), listed: time.Now()}
+	s.changed(dir)
+	s.mu.Unlock()
+}
+
+// heapInUse is what the heap holds after a collection.
+func heapInUse() int64 {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	return int64(m.HeapAlloc)
 }

@@ -161,15 +161,47 @@ func (h Host) Is(name string) bool {
 	return false
 }
 
-// hostsLocked are the machines recorded, by key. Call with s.mu held.
-func (s *Store) hostsLocked() map[string]*Host {
-	out := map[string]*Host{}
-	for _, e := range s.refresh(hostsDir) {
-		if e.host != nil {
-			out[e.host.Key] = e.host
+// hostsLocked are the machines recorded, by key, each key's record as
+// recordsOf takes it. Call with s.mu held.
+func (s *Store) hostsLocked() map[string]*Host { return recordsOf(s.refresh(hostsDir)) }
+
+// recordsOf are a hosts folder's machines by key. Two files may hold one
+// key (a copy Windows Explorer makes, "<name> - Copy.json", sorts before
+// the record's own "<name>.json"): its record is the key's own file
+// (hostFile, the one Record writes), else the one used last (its Last),
+// then the newest file, then the first by name. Every reader takes its
+// machines from here (Host, Hosts, Count, Record, a search, a recall), so
+// they all read the record Record writes.
+func recordsOf(files map[string]*entry) map[string]*Host {
+	out := make(map[string]*Host, len(files))
+	from := make(map[string]string, len(files)) // key -> the file its record is from
+	for name, e := range files {
+		h := e.host
+		if h == nil {
+			continue
 		}
+		if was, ok := from[h.Key]; ok && !recordBefore(name, e, was, files[was]) {
+			continue
+		}
+		out[h.Key], from[h.Key] = h, name
 	}
 	return out
+}
+
+// recordBefore reports that the file name (holding e) is a key's record
+// rather than the file was (holding old, of the same key): the key's own
+// file first, then the one used last, the newest file, the first by name.
+func recordBefore(name string, e *entry, was string, old *entry) bool {
+	if own, oldOwn := name == hostFile(e.host.Key), was == hostFile(old.host.Key); own != oldOwn {
+		return own
+	}
+	if a, b := e.host.Last, old.host.Last; !a.Equal(b) {
+		return a.After(b)
+	}
+	if !e.mod.Equal(old.mod) {
+		return e.mod.After(old.mod)
+	}
+	return name < was
 }
 
 // Hosts are the machines recorded, the latest used first.
@@ -303,8 +335,11 @@ func (s *Store) Record(uses []HostUse, a Activity) error {
 		h := hosts[key]
 		if h == nil {
 			h = &Host{Key: key, Address: normAddress(u.Address), CT: u.CT, First: a.At}
-			hosts[key] = h
+		} else {
+			c := cloneHost(*h) // the record as it is read stays so until it is written
+			h = &c
 		}
+		hosts[key] = h
 		s.mergeUse(h, u)
 		if a.At.After(h.Last) {
 			h.Last = a.At

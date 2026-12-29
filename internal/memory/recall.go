@@ -98,6 +98,38 @@ func wordChar(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c >= 0x80
 }
 
+// written is the part of the message t that is lowText[lo:hi] in lower
+// case (lowText is strings.ToLower(t)): what the message says as it says
+// it. Where t's characters are as long in lower case it is t[lo:hi]; a
+// character before or in it whose lower case is longer or shorter (the
+// Kelvin sign, İ, a byte that is not UTF-8, which is U+FFFD there) moves
+// it, so t is read as scan reads a name said: character by character,
+// each as long as its lower case. ok is false when lo or hi falls inside
+// a character's lower case.
+func written(t string, lo, hi int) (said string, ok bool) {
+	start, low, i := -1, 0, 0
+	for {
+		if low == lo && start < 0 {
+			start = i
+		}
+		if low >= hi || i >= len(t) {
+			break
+		}
+		if c := t[i]; c < utf8.RuneSelf {
+			low++
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(t[i:])
+		low += utf8.RuneLen(unicode.ToLower(r))
+		i += size
+	}
+	if low != hi || start < 0 {
+		return "", false
+	}
+	return t[start:i], true
+}
+
 // strongSubject reports a subject that brings its note up when a message
 // says it: one word of 4 characters or more that is not a common word
 // ("deploy", "server", "nginx" are not), or two words or more of which one
@@ -149,7 +181,7 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 		return nil // an empty memory never reads the ssh config
 	}
 	keys, subjects := ix.scan(text)
-	if len(keys) == 0 && len(subjects) == 0 {
+	if len(keys) == 0 && len(subjects[0])+len(subjects[1]) == 0 {
 		return nil
 	}
 	// What each key names, in the keys' order: a note by its machines (an
@@ -160,15 +192,18 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 		k := &keys[i]
 		k.resolved = ix.resolve(k.name)
 		st := ix.nextStamp()
-		noteHits = ix.markNotes(noteHits, st, ix.noteBy[k.name], k.said)
-		noteHits = ix.markNotes(noteHits, st, ix.noteBy[k.resolved], k.said)
+		for p, ni := range ix.parts {
+			noteHits = ni.markNotes(noteHits, p, st, ni.noteBy[k.name], k.said)
+			noteHits = ni.markNotes(noteHits, p, st, ni.noteBy[k.resolved], k.said)
+			if k.kind == keyIP || k.kind == keyCT {
+				noteHits = ni.markNotes(noteHits, p, st, ni.noteText[k.name], k.said)
+			}
+		}
 		switch k.kind {
 		case keyIP:
-			noteHits = ix.markNotes(noteHits, st, ix.noteText[k.name], k.said)
 			hostHits = ix.markHosts(hostHits, st, ix.hostAddr[k.name], k.said)
 			hostHits = ix.markHosts(hostHits, st, ix.hostAddr[k.resolved], k.said)
 		case keyCT:
-			noteHits = ix.markNotes(noteHits, st, ix.noteText[k.name], k.said)
 			hostHits = ix.markHosts(hostHits, st, ix.hostCT[k.name], k.said)
 		default:
 			hostHits = ix.hostIs(hostHits, st, k.name, k.said)
@@ -178,29 +213,34 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 			}
 		}
 	}
-	// The strong subjects whose first word the message holds, said whole.
-	if len(subjects) > 0 {
+	// The strong subjects whose first word the message holds, said whole,
+	// as the message says them (written).
+	if len(subjects[0])+len(subjects[1]) > 0 {
 		low := strings.ToLower(text)
 		st := ix.nextStamp()
-		for _, j := range subjects {
-			if ix.noteMark[j] == st {
-				continue
-			}
-			ix.noteMark[j] = st
-			e := ix.notes[j]
-			sub := e.meta.subject
-			if i := phrase(low, sub); i >= 0 {
-				said := e.note.Subject
-				if len(low) == len(text) {
-					said = text[i : i+len(sub)] // as the message says it
+		for p, list := range subjects {
+			ni := ix.parts[p]
+			for _, j := range list {
+				if ni.noteMark[j] == st {
+					continue
 				}
-				noteHits = append(noteHits, named{j, said})
+				ni.noteMark[j] = st
+				e := ni.notes[j]
+				sub := e.meta.subject
+				if i := phrase(low, sub); i >= 0 {
+					said, ok := written(text, i, i+len(sub))
+					if !ok {
+						said = e.note.Subject
+					}
+					noteHits = append(noteHits, named{j, uint8(p), said})
+				}
 			}
 		}
 	}
-	// A note's or a machine's hits together, the keys' first: the index's
-	// order is newest first.
-	sort.SliceStable(noteHits, func(a, b int) bool { return noteHits[a].i < noteHits[b].i })
+	// A note's or a machine's hits together, the keys' first: newest first,
+	// yours first when two are as new (noteBefore), the machines in the
+	// index's order (the latest used first).
+	sort.SliceStable(noteHits, func(a, b int) bool { return ix.noteBefore(noteHits[a], noteHits[b]) })
 	sort.SliceStable(hostHits, func(a, b int) bool { return hostHits[a].i < hostHits[b].i })
 	var out []Hit
 	size := 0
@@ -222,7 +262,7 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 	}
 	for a, nn := 0, 0; a < len(noteHits) && nn < recallNotes; {
 		b, why := group(noteHits, a)
-		n := ix.notes[noteHits[a].i].note
+		n := ix.parts[noteHits[a].p].notes[noteHits[a].i].note
 		if take(Hit{Note: n, Why: strings.Join(why, ", "), Ref: Ref(*n, project)}) {
 			c := cloneNote(*n)
 			out[len(out)-1].Note = &c
@@ -255,10 +295,12 @@ func (s *Store) Recall(text, project string, seen map[string]bool) []Hit {
 
 func sameKeys(a, b []string) bool { return strings.Join(a, "\x00") == strings.Join(b, "\x00") }
 
-// named is a note or a machine of the index (its place in its list) and
-// what in the message named it.
+// named is a note or a machine of the index (its place in its list, and
+// for a note its part: 0 yours, 1 the project's) and what in the message
+// named it.
 type named struct {
 	i    int32
+	p    uint8
 	said string
 }
 
@@ -267,26 +309,41 @@ type named struct {
 func group(list []named, a int) (int, []string) {
 	b := a
 	var why []string
-	for ; b < len(list) && list[b].i == list[a].i; b++ {
+	for ; b < len(list) && list[b].i == list[a].i && list[b].p == list[a].p; b++ {
 		why = append(why, list[b].said)
 	}
 	return b, why
 }
 
-// recallIndex is what a recall looks a message's names up in: the notes'
-// part (yours and the project's, by what names them), made again only
-// when their folders or the ssh config changed, and the machines' part
-// and the names memory knows, made again when anything in memory changed
-// (a turn that reached a machine), from each machine's facts worked out
-// once for its record (hostFacts).
+// recallIndex is what a recall of one project looks a message's names up
+// in. Its parts are shared where they can be: your notes' part
+// (notesIndex) by every project's index, made again only when your notes'
+// folder or the ssh config changed; the machines' part (machinesIndex),
+// with the names memory knows by them and by your notes, made again when
+// anything in memory changed (a turn that reached a machine), from each
+// machine's facts worked out once for its record (hostFacts). The
+// project's notes' part is its own, made again only when the project's
+// folder or the ssh config changed.
 type recallIndex struct {
-	*notesIndex
 	gen   uint64 // Store.gen it was made at
 	empty bool   // no notes and no machines (the ssh config is not read)
 	c     *recallCache
+	ssh   *sshIndex
 
-	hosts []*Host         // the latest used first, then by key
-	known map[string]bool // the names memory knows a machine by
+	*machinesIndex
+	parts [2]*notesIndex  // yours, then the project's
+	known map[string]bool // the names memory knows a machine by: the machines' part's, with the project's notes' when they add one
+}
+
+// machinesIndex is the machines' part of a recall's index, with the names
+// memory knows a machine by that every project's index shares.
+type machinesIndex struct {
+	gen  uint64 // Store.gen it was made at
+	ssh  *sshIndex
+	user *notesIndex // your notes' part its names were taken from
+
+	hosts  []*Host         // the latest used first, then by key
+	shared map[string]bool // the names memory knows a machine by, but for a project's notes': the machines', your notes', ssh aliases of them
 
 	hostAddr map[string][]int32 // a machine's address -> the machines
 	hostCT   map[string][]int32 // ctN of a container
@@ -295,12 +352,13 @@ type recallIndex struct {
 	hostMark []uint32           // the mark of the key that last named it
 }
 
-// notesIndex is the notes' part of a recall's index.
+// notesIndex is one folder's notes' part of a recall's index: yours or a
+// project's.
 type notesIndex struct {
-	user, proj uint64 // the folders' Store.gens it was made at
-	ssh        *sshIndex
+	gen uint64 // its folder's Store.gens it was made at
+	ssh *sshIndex
 
-	notes []*entry // yours and the project's, newest first
+	notes []*entry // newest first
 
 	noteBy   map[string][]int32 // a note's machine, and its HostName through the ssh config -> the notes
 	noteText map[string][]int32 // an address or a container a note's text names -> the notes
@@ -310,9 +368,11 @@ type notesIndex struct {
 	// (63: longer), so most of a message's words need no map look.
 	firstWords [256]uint64
 
-	weak     map[string]bool // the notes' machines that are no address or container: names memory knows
-	machines map[string]bool // every note's machines (an ssh alias of one is a name memory knows)
-	noteMark []uint32        // the mark of the key that last named it
+	// known are the names its notes make memory know a machine by: their
+	// machines that are no address or container, and the ssh aliases
+	// whose HostName is one of their machines.
+	known    map[string]bool
+	noteMark []uint32 // the mark of the key that last named it
 }
 
 // sshIndex is what recall knows of an ssh config: the names its Host
@@ -330,14 +390,24 @@ type sshLookup struct {
 	found    bool
 }
 
-// recallCache is a store's recall indexes, a few projects' at most, and
-// what they share.
+// recallCache is a store's recall indexes, a few projects' at most
+// (recallCap), and the parts they share.
 type recallCache struct {
 	byProject map[string]*recallIndex
 	ssh       *sshIndex            // the ssh config's, while it is the same
+	user      *notesIndex          // your notes' part, while your notes and the ssh config are the same
+	machines  *machinesIndex       // the machines' part, while memory and the ssh config are the same
 	hosts     map[*Host]*hostFacts // each machine's, while its record is the same
 	stamp     uint32               // the last mark of markNotes and markHosts
+	made      recallMade
 }
+
+// recallMade counts what recallIndex made: projects' indexes, notes' parts
+// (yours and the projects') and machines' parts.
+type recallMade struct{ indexes, notes, machines int }
+
+// recallCap is how many projects' indexes a store keeps.
+const recallCap = 8
 
 // hostFacts are what a recall's index needs of a machine's record.
 type hostFacts struct {
@@ -372,7 +442,7 @@ func (s *Store) recallIndex(project string) *recallIndex {
 			return old
 		}
 	}
-	if c.byProject == nil || len(c.byProject) >= 8 && old == nil {
+	if c.byProject == nil || len(c.byProject) >= recallCap && old == nil {
 		c.byProject = map[string]*recallIndex{}
 	}
 	if !holdsAny(user, proj, hostFiles) {
@@ -383,17 +453,46 @@ func (s *Store) recallIndex(project string) *recallIndex {
 	if c.ssh == nil || c.ssh.cfg != cfg {
 		c.ssh = newSSHIndex(cfg)
 	}
-	ni := (*notesIndex)(nil)
-	if old != nil && old.notesIndex != nil && old.user == s.gens[userDir] && old.proj == projGen && old.ssh == c.ssh {
-		ni = old.notesIndex // only the machines changed
-	} else {
-		ni = newNotesIndex(c.ssh, notesOf(user), notesOf(proj))
-		ni.user, ni.proj = s.gens[userDir], projGen
+	if u := c.user; u == nil || u.gen != s.gens[userDir] || u.ssh != c.ssh {
+		c.user = newNotesIndex(c.ssh, notesOf(user))
+		c.user.gen = s.gens[userDir]
+		c.made.notes++
 	}
-	ix := c.newRecallIndex(ni, hostsOf(hostFiles))
-	ix.gen = s.gen
+	if m := c.machines; m == nil || m.gen != s.gen || m.ssh != c.ssh || m.user != c.user {
+		c.machines = c.newMachinesIndex(c.ssh, c.user, hostsOf(hostFiles))
+		c.machines.gen = s.gen
+		c.made.machines++
+	}
+	var pn *notesIndex
+	if old != nil && old.parts[1] != nil && old.parts[1].gen == projGen && old.parts[1].ssh == c.ssh {
+		pn = old.parts[1] // the project's notes are as they were
+	} else {
+		pn = newNotesIndex(c.ssh, notesOf(proj))
+		pn.gen = projGen
+		c.made.notes++
+	}
+	ix := &recallIndex{gen: s.gen, c: c, ssh: c.ssh, machinesIndex: c.machines, parts: [2]*notesIndex{c.user, pn},
+		known: withNames(c.machines.shared, pn.known)}
 	c.byProject[project] = ix
+	c.made.indexes++
 	return ix
+}
+
+// withNames is shared, or a copy of it with the names of more it does not
+// have.
+func withNames(shared, more map[string]bool) map[string]bool {
+	for w := range more {
+		if !shared[w] {
+			out := make(map[string]bool, len(shared)+len(more))
+			for _, m := range []map[string]bool{shared, more} {
+				for w := range m {
+					out[w] = true
+				}
+			}
+			return out
+		}
+	}
+	return shared
 }
 
 // holdsAny reports a note among yours or the project's, or a machine.
@@ -413,25 +512,15 @@ func holdsAny(user, proj, hosts map[string]*entry) bool {
 	return false
 }
 
-// hostsOf are a hosts folder's machines, one per key, the latest used
-// first, then by key.
+// hostsOf are a hosts folder's machines, one record per key (recordsOf),
+// the latest used first, then by key.
 func hostsOf(files map[string]*entry) []*Host {
-	names := make([]string, 0, len(files))
-	for name, e := range files {
-		if e.host != nil {
-			names = append(names, name)
-		}
+	records := recordsOf(files)
+	out := make([]*Host, 0, len(records))
+	for _, h := range records {
+		out = append(out, h)
 	}
-	sort.Strings(names)
-	seen := map[string]bool{}
-	out := make([]*Host, 0, len(names))
-	for _, name := range names {
-		if h := files[name].host; !seen[h.Key] {
-			seen[h.Key] = true
-			out = append(out, h)
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool {
+	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Last.Equal(out[j].Last) {
 			return out[i].Last.After(out[j].Last)
 		}
@@ -483,19 +572,11 @@ func (x *sshIndex) resolveName(mn, fold string) string {
 	return mn
 }
 
-// newNotesIndex files yours and the project's notes (each newest first)
-// by what names them, newest first, yours first when two are as new.
-func newNotesIndex(ssh *sshIndex, user, proj []*entry) *notesIndex {
-	notes := make([]*entry, 0, len(user)+len(proj))
-	for len(user) > 0 || len(proj) > 0 {
-		if len(proj) == 0 || len(user) > 0 && !newer(*proj[0].note, *user[0].note) {
-			notes, user = append(notes, user[0]), user[1:]
-		} else {
-			notes, proj = append(notes, proj[0]), proj[1:]
-		}
-	}
+// newNotesIndex files a folder's notes (newest first) by what names them.
+func newNotesIndex(ssh *sshIndex, notes []*entry) *notesIndex {
 	ni := &notesIndex{ssh: ssh, notes: notes, noteBy: map[string][]int32{}, noteText: map[string][]int32{}, subjects: map[string][]int32{},
-		weak: map[string]bool{}, machines: map[string]bool{}, noteMark: make([]uint32, len(notes))}
+		known: map[string]bool{}, noteMark: make([]uint32, len(notes))}
+	machines := map[string]bool{}
 	for j, e := range notes {
 		for k, m := range e.meta.machines {
 			ni.noteBy[m] = addIndex(ni.noteBy[m], j)
@@ -505,9 +586,9 @@ func newNotesIndex(ssh *sshIndex, user, proj []*entry) *notesIndex {
 					ni.noteBy[r] = addIndex(ni.noteBy[r], j)
 				}
 			}
-			ni.machines[m] = true
+			machines[m] = true
 			if !mm.strong {
-				ni.weak[m] = true
+				ni.known[m] = true
 			}
 		}
 		for w := range e.meta.strong {
@@ -521,6 +602,13 @@ func newNotesIndex(ssh *sshIndex, user, proj []*entry) *notesIndex {
 			}
 		}
 	}
+	// An ssh alias whose HostName is one of the notes' machines.
+	for _, a := range ssh.cfg.Aliases() {
+		a = strings.ToLower(a)
+		if machines[ssh.resolve(a)] {
+			ni.known[a] = true
+		}
+	}
 	return ni
 }
 
@@ -530,9 +618,10 @@ func (ni *notesIndex) addSubject(w string, j int) {
 	ni.firstWords[w[0]] |= 1 << min(len(w), 63)
 }
 
-// newRecallIndex is the index of the notes' part ni and the machines.
-func (c *recallCache) newRecallIndex(ni *notesIndex, hosts []*Host) *recallIndex {
-	ix := &recallIndex{notesIndex: ni, c: c, hosts: hosts, known: make(map[string]bool, len(ni.weak)),
+// newMachinesIndex is the index of the machines, and the names memory
+// knows a machine by in them and in your notes' part user.
+func (c *recallCache) newMachinesIndex(ssh *sshIndex, user *notesIndex, hosts []*Host) *machinesIndex {
+	mx := &machinesIndex{ssh: ssh, user: user, hosts: hosts, shared: make(map[string]bool, len(user.known)),
 		hostAddr: map[string][]int32{}, hostCT: map[string][]int32{}, hostName: map[string][]int32{}, hostKey: map[string][]int32{},
 		hostMark: make([]uint32, len(hosts))}
 	facts := make(map[*Host]*hostFacts, len(hosts))
@@ -542,25 +631,26 @@ func (c *recallCache) newRecallIndex(ni *notesIndex, hosts []*Host) *recallIndex
 			f = factsOf(h)
 		}
 		facts[h] = f
-		ix.hostAddr[h.Address] = addIndex(ix.hostAddr[h.Address], k)
+		mx.hostAddr[h.Address] = addIndex(mx.hostAddr[h.Address], k)
 		if h.CT != "" {
-			ix.hostCT["ct"+h.CT] = addIndex(ix.hostCT["ct"+h.CT], k)
+			mx.hostCT["ct"+h.CT] = addIndex(mx.hostCT["ct"+h.CT], k)
 		}
 		for _, n := range f.names {
-			ix.hostName[n] = addIndex(ix.hostName[n], k)
+			mx.hostName[n] = addIndex(mx.hostName[n], k)
 		}
-		ix.hostKey[f.keyFold] = addIndex(ix.hostKey[f.keyFold], k)
+		mx.hostKey[f.keyFold] = addIndex(mx.hostKey[f.keyFold], k)
 		for _, w := range f.weak {
-			ix.known[w] = true
+			mx.shared[w] = true
 		}
 	}
 	c.hosts = facts // the machines of now only
-	for w := range ni.weak {
-		ix.known[w] = true
+	for w := range user.known {
+		mx.shared[w] = true
 	}
 	// An ssh alias of a machine memory knows: its HostName is a machine's
-	// address or a note's machine, or it is a name a machine goes by.
-	if aliases := ni.ssh.cfg.Aliases(); len(aliases) > 0 {
+	// address, or it is a name a machine goes by (one whose HostName is a
+	// note's machine its notes' part knows).
+	if aliases := ssh.cfg.Aliases(); len(aliases) > 0 {
 		names := map[string]bool{}
 		for _, h := range hosts {
 			for _, n := range facts[h].names {
@@ -572,12 +662,12 @@ func (c *recallCache) newRecallIndex(ni *notesIndex, hosts []*Host) *recallIndex
 		}
 		for _, a := range aliases {
 			a = strings.ToLower(a)
-			if r := ni.ssh.resolve(a); len(ix.hostAddr[r]) > 0 || ni.machines[r] || names[machineName(a)] || names[a] {
-				ix.known[a] = true
+			if len(mx.hostAddr[ssh.resolve(a)]) > 0 || names[machineName(a)] || names[a] {
+				mx.shared[a] = true
 			}
 		}
 	}
-	return ix
+	return mx
 }
 
 // factsOf works out a machine's facts.
@@ -594,8 +684,8 @@ func factsOf(h *Host) *hostFacts {
 	return f
 }
 
-// of reports facts worked out from h as it is now (Record adds aliases
-// to a record before it writes it).
+// of reports facts worked out from h as it is now (a record may change
+// where it is kept).
 func (f *hostFacts) of(h *Host) bool {
 	if f.address != h.Address || f.ct != h.CT || f.key != h.Key || len(f.aliases) != len(h.Aliases) {
 		return false
@@ -619,15 +709,36 @@ func addIndex(list []int32, i int) []int32 {
 // resolve is a name as machines are compared through the ssh config.
 func (ix *recallIndex) resolve(name string) string { return ix.ssh.resolve(name) }
 
+// noteBefore orders two notes of a recall's hits as they come in one list
+// of yours and the project's: newest first (newer), yours first when two
+// are as new (the same time and id). Each part's list is in that order.
+func (ix *recallIndex) noteBefore(a, b named) bool {
+	if a.p == b.p {
+		return a.i < b.i
+	}
+	x, y := ix.parts[a.p].notes[a.i].note, ix.parts[b.p].notes[b.i].note
+	if newer(*x, *y) {
+		return true
+	}
+	if newer(*y, *x) {
+		return false
+	}
+	return a.p == 0
+}
+
 // nextStamp is a new mark for markNotes and markHosts.
 func (ix *recallIndex) nextStamp() uint32 {
 	c := ix.c
 	c.stamp++
 	if c.stamp == 0 { // after 4 billion keys: no mark left from before
 		for _, x := range c.byProject {
-			clear(x.hostMark)
-			if x.notesIndex != nil {
-				clear(x.noteMark)
+			if x.machinesIndex != nil {
+				clear(x.hostMark)
+			}
+			for _, ni := range x.parts {
+				if ni != nil {
+					clear(ni.noteMark)
+				}
 			}
 		}
 		c.stamp = 1
@@ -636,12 +747,12 @@ func (ix *recallIndex) nextStamp() uint32 {
 }
 
 // markNotes adds the notes of list that st has not marked yet, said
-// named them.
-func (ix *recallIndex) markNotes(out []named, st uint32, list []int32, said string) []named {
+// named them; p is the part's place in the index.
+func (ni *notesIndex) markNotes(out []named, p int, st uint32, list []int32, said string) []named {
 	for _, j := range list {
-		if ix.noteMark[j] != st {
-			ix.noteMark[j] = st
-			out = append(out, named{j, said})
+		if ni.noteMark[j] != st {
+			ni.noteMark[j] = st
+			out = append(out, named{j, uint8(p), said})
 		}
 	}
 	return out
@@ -651,7 +762,7 @@ func (ix *recallIndex) markHosts(out []named, st uint32, list []int32, said stri
 	for _, j := range list {
 		if ix.hostMark[j] != st {
 			ix.hostMark[j] = st
-			out = append(out, named{j, said})
+			out = append(out, named{j, 0, said})
 		}
 	}
 	return out
@@ -772,7 +883,7 @@ type scanner struct {
 	cur     int  // tok[cur] is the word being read
 	pending bool // tok[cur^1] waits for the next word
 
-	subjects  []int32
+	subjects  [2][]int32 // of each part
 	subjWords map[string]bool
 	buf       []byte
 }
@@ -795,13 +906,14 @@ type knownWord struct {
 
 var login = []byte("login")
 
-// scan reads a message: its keys, and the notes whose strong subject's
-// first word it holds (some maybe twice).
-func (ix *recallIndex) scan(t string) ([]key, []int32) {
+// scan reads a message: its keys, and the notes of each part whose strong
+// subject's first word it holds (some maybe twice).
+func (ix *recallIndex) scan(t string) ([]key, [2][]int32) {
 	sc := &scanner{t: t, ix: ix, seen: map[string]bool{}}
+	// The subjects' first words, yours and the project's.
+	subjOn := len(ix.parts[0].subjects)+len(ix.parts[1].subjects) > 0
 	keysOn := true                              // till maxKeys addresses are found
 	namesOn := len(ix.known) > 0                // user@name and words
-	subjOn := len(ix.subjects) > 0              // subjects' first words
 	ipPos, ip6Pos, ctPos, userPos := 0, 0, 0, 0 // where each expression's next match may start
 	pStart, pASCII := -1, true                  // the phrase word being read
 	wStart, wLow, wASCII := -1, 0, true         // the word being read
@@ -938,33 +1050,34 @@ func (sc *scanner) add(keys []key, k key) []key {
 	return append(keys, k)
 }
 
-func (sc *scanner) subjectsFound() []int32 {
-	if len(sc.ix.subjAny) == 0 {
-		return sc.subjects
+func (sc *scanner) subjectsFound() [2][]int32 {
+	for p, ni := range sc.ix.parts {
+		sc.subjects[p] = append(sc.subjects[p], ni.subjAny...)
 	}
-	return append(sc.subjects, sc.ix.subjAny...)
+	return sc.subjects
 }
 
 // phraseWord looks a word of the message (as phrase reads words) up among
-// the strong subjects' first words.
+// the strong subjects' first words, yours and the project's.
 func (sc *scanner) phraseWord(w string, ascii bool) {
-	var list []int32
+	user, proj := sc.ix.parts[0], sc.ix.parts[1]
+	var u, p []int32
 	if ascii {
 		c := w[0]
 		if 'A' <= c && c <= 'Z' {
 			c += 'a' - 'A'
 		}
-		if sc.ix.firstWords[c]&(1<<min(len(w), 63)) == 0 {
+		if (user.firstWords[c]|proj.firstWords[c])&(1<<min(len(w), 63)) == 0 {
 			return // no first word starts so and is so long
 		}
 		sc.buf = appendLower(sc.buf[:0], w)
-		if list = sc.ix.subjects[string(sc.buf)]; len(list) == 0 || sc.subjWords[string(sc.buf)] {
+		if u, p = user.subjects[string(sc.buf)], proj.subjects[string(sc.buf)]; len(u)+len(p) == 0 || sc.subjWords[string(sc.buf)] {
 			return
 		}
 		w = string(sc.buf)
 	} else {
 		w = strings.ToLower(w)
-		if list = sc.ix.subjects[w]; len(list) == 0 || sc.subjWords[w] {
+		if u, p = user.subjects[w], proj.subjects[w]; len(u)+len(p) == 0 || sc.subjWords[w] {
 			return
 		}
 	}
@@ -972,7 +1085,8 @@ func (sc *scanner) phraseWord(w string, ascii bool) {
 		sc.subjWords = map[string]bool{}
 	}
 	sc.subjWords[w] = true
-	sc.subjects = append(sc.subjects, list...)
+	sc.subjects[0] = append(sc.subjects[0], u...)
+	sc.subjects[1] = append(sc.subjects[1], p...)
 }
 
 // word reads a word (reWord's) of the message, t[start:end], at
