@@ -317,7 +317,12 @@ func memSave(env *Env, args map[string]any) Result {
 	kind := strings.ToLower(strings.TrimSpace(str(args, "kind")))
 	n := memory.Note{Text: text, Subject: str(args, "subject"), Kind: kind, Hosts: memList(args, "hosts"), Scope: scope,
 		Project: memProject(env), Source: "model", Session: memSession(env)}
-	if n.Scope == "" && (kind == "user" || kind == "host") {
+	moved := false
+	if kind == "user" || kind == "host" {
+		// About the user or a machine: for every project, whatever scope
+		// the call gave, so another project's conversation finds it (a
+		// host note kept as one project's is never recalled elsewhere).
+		moved = n.Scope == memory.Project
 		n.Scope = memory.User
 	} else if n.Scope == "" {
 		n.Scope = memory.Project
@@ -338,6 +343,9 @@ func memSave(env *Env, args map[string]any) Result {
 	where := "this project's"
 	if res.Note.Scope == memory.User {
 		where = "yours, every project"
+	}
+	if moved {
+		where += ": a " + kind + " note is for every project"
 	}
 	out = fmt.Sprintf("Saved %s (%s).", ref, where)
 	if res.Similar != nil {

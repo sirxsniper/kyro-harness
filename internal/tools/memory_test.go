@@ -359,3 +359,33 @@ func TestSessionSearchAllCapped(t *testing.T) {
 		t.Fatalf("%d files, capped %v", len(files), capped)
 	}
 }
+
+// A note about a machine or the user is for every project, whatever scope
+// the call gave: the RC live run's M1 model saved its host note on CT 132
+// with scope project, and M2's conversation in another project never had
+// it recalled (and M4's correction went to a second, project's note).
+func TestHostAndUserNotesAreForEveryProject(t *testing.T) {
+	env := memEnv(t)
+	m := MemoryTool{}
+	for _, kind := range []string{"host", "user"} {
+		r := run(t, env, m, map[string]any{"action": "save", "kind": kind, "scope": "project", "subject": "charades LXC " + kind, "text": "The charades page runs in LXC CT 132 at 192.0.2.50 on the Proxmox host 192.0.2.4.", "hosts": []any{"192.0.2.4", "CT 132"}})
+		if r.IsError || !strings.HasPrefix(r.Content, "Saved u-") || !strings.Contains(r.Content, "(yours, every project: a "+kind+" note is for every project)") {
+			t.Fatalf("%s note with scope project: %+v", kind, r)
+		}
+	}
+	if got := env.Memory.Notes(memory.Project, memSlug); len(got) != 0 {
+		t.Fatalf("kept as the project's: %+v", got)
+	}
+	// Another project's conversation has it recalled.
+	other := memory.Ref(env.Memory.Notes(memory.User, "")[0], "blockwood-9f8e7d6c")
+	if hits := env.Memory.Recall("is nginx still up on CT 132?", "blockwood-9f8e7d6c", map[string]bool{}); len(hits) == 0 {
+		t.Fatalf("not recalled in another project (%s)", other)
+	}
+	// Any other kind keeps the scope it is given.
+	if r := run(t, env, m, map[string]any{"action": "save", "kind": "decision", "scope": "project", "text": "We deploy the charades page with rsync."}); !strings.HasPrefix(r.Content, "Saved p-") || strings.Contains(r.Content, "every project") {
+		t.Fatalf("a decision: %+v", r)
+	}
+	if r := run(t, env, m, map[string]any{"action": "save", "kind": "host", "text": "The NAS is 192.0.2.9."}); !strings.HasSuffix(r.Content, "(yours, every project).") {
+		t.Fatalf("a host note with no scope: %+v", r)
+	}
+}
