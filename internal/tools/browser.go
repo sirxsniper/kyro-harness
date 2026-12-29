@@ -1337,6 +1337,9 @@ func (v pageAnswer) picture(p Pic, full bool) Pic {
 	p.PageH = v.Height
 	if v.View > 0 {
 		p.PageH = v.Height * p.H / v.View
+		if !full {
+			p.Top = v.Top * p.H / v.View
+		}
 	}
 	p.Full = full || v.Height <= v.View+1 // all of it, or it fits the view
 	p.Layout = v.Tight

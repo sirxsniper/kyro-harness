@@ -506,3 +506,31 @@ func TestBrowserNeverRunsAnOldCopyOfAFile(t *testing.T) {
 	mu.Unlock()
 	u.do("open", list("url", s.URL+"/page"), "script version 3")
 }
+
+// kd-014: every picture of what was in view said "top 800 of N px" and
+// "no proof: it shows the top 800 px", wherever the page was scrolled; the
+// model repeated "only the top" in its reply. A picture says where it is.
+func TestBrowserPictureSaysWhereThePageWas(t *testing.T) {
+	u := newBrowserUser(t, nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/long", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><title>Long</title><style>body{margin:0}</style><div style="height:16000px;background:linear-gradient(#fff,#99c)">Top</div>`)
+	})
+	s := pageServer(mux)
+	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
+	u.do("open", list("url", s.URL+"/long"))
+	r := u.try("screenshot")
+	if r.IsError || !strings.Contains(r.Images[0].Note, ", top 800 of 16000 px") || !strings.Contains(r.Content, "It shows the top 800 px of the page's 16000") {
+		t.Fatalf("at the top: %s | %s", r.Images[0].Note, r.Content)
+	}
+	u.do("scroll", list("direction", "down", "amount", 9915), "Scrolled down 9915 px")
+	r = u.try("screenshot")
+	if r.IsError || !strings.Contains(r.Images[0].Note, ", px 9915–10715 of 16000") || !strings.Contains(r.Content, "It shows px 9915–10715 of the page's 16000") || strings.Contains(r.Content, "top 800") {
+		t.Fatalf("scrolled: %s | %s", r.Images[0].Note, r.Content)
+	}
+	pics := u.env.State.Pictures(time.Time{})
+	if last := pics[len(pics)-1]; last.NoProof != "it shows px 9915–10715 of the page's 16000" {
+		t.Fatalf("its record: %+v", last)
+	}
+}

@@ -360,7 +360,7 @@ K.scroll = (to, id, px, anchor) => {
 // game).
 K.view = () => {
   const root = document.scrollingElement || document.documentElement, W = innerWidth, H = innerHeight;
-  const res = {...at(), height: Math.round(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0)), view: H, across: W};
+  const res = {...at(), height: Math.round(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0)), view: H, across: W, top: Math.round(root.scrollTop)};
   const layer = el => {
     let found = null;
     for (let n = el; n && n.nodeType === 1 && n !== document.body && n !== document.documentElement; n = n.parentElement || (n.getRootNode().host || null)) {
