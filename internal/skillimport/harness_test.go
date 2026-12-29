@@ -1,7 +1,10 @@
 package skillimport
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -134,5 +137,50 @@ func TestWellKnownMarketplaces(t *testing.T) {
 	}
 	if _, _, _, err := env.e.resolveMarketplace(Link{Kind: "marketplace-entry", Repo: "no-such-market", Pick: []string{"x"}}); Code(err) != "E1" {
 		t.Errorf("an unknown marketplace: %v", err)
+	}
+}
+
+// linkDir makes link a link to the folder target: a symlink, or on Windows
+// without the right to make one, a junction. It skips the test when
+// neither can be made.
+func linkDir(t *testing.T, target, link string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink(target, link); err == nil {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err == nil {
+			return
+		} else {
+			t.Logf("mklink: %v %s", err, out)
+		}
+	}
+	t.Skip("no link can be made here")
+}
+
+// A skill that another app's folder holds as a link (the skills CLI links
+// them into ~/.claude/skills; a junction on Windows) is imported as kyro
+// skill find lists it: by its harness name and by its path; links inside
+// it stay out.
+func TestLinkedSkillFolderImports(t *testing.T) {
+	env := newEnv(t)
+	target := filepath.Join(env.user, ".agents", "skills", "linked")
+	writeAll(t, target, map[string]string{"SKILL.md": skillMD("linked", "A skill kept in .agents and linked into Claude Code.", "Use it.")})
+	link := filepath.Join(env.user, ".claude", "skills", "linked")
+	linkDir(t, target, link)
+	res, err := env.add(Request{Source: "claude:linked", Yes: true}, nil)
+	if err != nil {
+		t.Fatalf("claude:linked: %v\n%s", err, env.said())
+	}
+	if !exists(filepath.Join(res.Dir, "SKILL.md")) && !exists(filepath.Join(res.Dir, "skills", "linked", "SKILL.md")) {
+		t.Fatalf("nothing copied: %v", leftovers(res.Dir))
+	}
+	res, err = env.add(Request{Source: link, Yes: true, Name: "by-path"}, nil)
+	if err != nil {
+		t.Fatalf("the link's path: %v\n%s", err, env.said())
+	}
+	if len(res.Skills) != 1 || res.Skills[0] != "linked" {
+		t.Fatalf("by its path: %+v", res)
 	}
 }

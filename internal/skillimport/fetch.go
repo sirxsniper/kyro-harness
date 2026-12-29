@@ -190,7 +190,18 @@ func (st *stage) fetchLocal(dir string) error {
 		base = "folder"
 	}
 	st.path, st.top = base, base
-	skipped, err := CopyTree(dir, st.root(), lim.MaxFiles, lim.MaxBytes)
+	// A folder that is a link (a skill the skills CLI linked into another
+	// app's folder, a junction): its target is copied; links inside it
+	// are still left out.
+	real := dir
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode().Type() != fs.ModeDir {
+		if r, err := filepath.EvalSymlinks(dir); err == nil && r != dir {
+			real = r
+		} else {
+			real = dir + string(filepath.Separator) // a junction: read through it
+		}
+	}
+	skipped, err := CopyTree(real, st.root(), lim.MaxFiles, lim.MaxBytes)
 	var big *tooBig
 	if errors.As(err, &big) {
 		return errTooBig(dir, "", "")
@@ -200,7 +211,7 @@ func (st *stage) fetchLocal(dir string) error {
 	}
 	st.links = skipped
 	st.kind, st.source = "folder", dir
-	st.commit, st.date = st.folderCommit(dir)
+	st.commit, st.date = st.folderCommit(real)
 	return nil
 }
 

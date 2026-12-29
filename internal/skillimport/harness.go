@@ -272,6 +272,20 @@ func (e *Engine) records(dir string) []Record {
 	return out
 }
 
+// dirEntryIsDir reports a folder, also one that is a link to a folder (the
+// skills CLI links skills into ~/.claude/skills; a junction on Windows),
+// as kyro skill find lists it.
+func dirEntryIsDir(en os.DirEntry, p string) bool {
+	if en.IsDir() {
+		return true
+	}
+	if en.Type()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+		return false
+	}
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
 // resolveHarness finds harness:name in that app's folders: one of its
 // skills, or one of its plugins (Claude Code).
 func (e *Engine) resolveHarness(l Link, root string) (Link, string, string, error) {
@@ -287,7 +301,7 @@ func (e *Engine) resolveHarness(l Link, root string) (Link, string, string, erro
 		entries, _ := os.ReadDir(dir)
 		for _, en := range entries {
 			p := filepath.Join(dir, en.Name())
-			if en.IsDir() {
+			if dirEntryIsDir(en, p) {
 				if _, err := os.Stat(filepath.Join(p, "SKILL.md")); err != nil {
 					continue
 				}
