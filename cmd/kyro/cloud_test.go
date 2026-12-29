@@ -584,3 +584,33 @@ func TestHeadlessSaveAsFolderWritesNothing(t *testing.T) {
 		t.Fatalf("sent %v; the model was told: %.600s", sent, second)
 	}
 }
+
+// A run without the screen starts on the kept state when it is fresh, as
+// the screen does, so a slow console never holds it up; with nothing kept
+// it must wait for the console; with no sign-in there is nothing to ask.
+func TestCloudKeptForHeadless(t *testing.T) {
+	cloudHome(t)
+	f := newCloudFake(t)
+	s := f.settings()
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if c, ok := cloudKept(s, root); !ok || c.st.On {
+		t.Fatalf("signed out: nothing to ask, off: %+v %v", c.st, ok)
+	}
+	f.signIn(t, "kyro")
+	if _, ok := cloudKept(s, root); ok {
+		t.Fatal("nothing kept yet: the run must wait for the console")
+	}
+	on := cloudService(context.Background(), s, root) // the console answered once
+	f.statusDelay = 3 * time.Second
+	start := time.Now()
+	kept, ok := cloudKept(s, root)
+	if !ok || !kept.st.On || kept.svc == nil || !bytes.Equal(mustJSON(kept.caps), mustJSON(on.caps)) {
+		t.Fatalf("kept: %+v %v", kept.st, ok)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("waited %v for a slow console", took)
+	}
+}

@@ -262,6 +262,23 @@ func cloudCached(s *config.Settings, root string) cloudStart {
 	return cloudOf(svc, cached.State, cached.Caps, s, root)
 }
 
+// cloudKept is a start's Kyro Cloud from the state last answered, when it
+// is fresh (under cloudCacheLife, for the same sign-in), or when there is
+// nothing to ask (no console, a key, signed out): a run without the screen
+// starts on it as the screen does, and the console's answer, asked beside
+// the run, is kept for the next start. False: a start must wait for it.
+func cloudKept(s *config.Settings, root string) (cloudStart, bool) {
+	p, ok, _ := cloudConsole(s)
+	if !ok || signInID(p.Name) == "" {
+		return cloudService(context.Background(), s, root), true // asks nothing
+	}
+	cached, have := readCloudCache(p.Name)
+	if !have || cached.Account != signInID(p.Name) || time.Since(cached.At) >= cloudCacheLife {
+		return cloudStart{}, false
+	}
+	return cloudOf(cloudServiceFor(p, s), cached.State, cached.Caps, s, root), true
+}
+
 // cloudServiceFor is the service through console p, on its sign-in.
 func cloudServiceFor(p config.Provider, s *config.Settings) *cloud.Service {
 	base := strings.TrimRight(p.BaseURL, "/") + "/cloud"

@@ -656,8 +656,9 @@ func start(f *startFlags) (err error) {
 		ref = parseModelFlag(*modelFlag, s)
 	}
 	// Kyro Cloud: a run without the screen asks the console beside
-	// connecting the model (3 s at most; no answer takes the state last
-	// answered); the screen starts on that state and asks right after.
+	// connecting the model (3 s at most), and waits for it only when no
+	// fresh state is kept; the screen starts on the kept state and asks
+	// right after.
 	cloudAsked := make(chan cloudStart, 1)
 	if headless {
 		go func() {
@@ -990,7 +991,15 @@ func start(f *startFlags) (err error) {
 	webClient := web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})
 	var cloudNow cloudStart
 	if headless {
-		cloudNow = <-cloudAsked
+		// The state last answered, when it is fresh, as the screen starts
+		// on it: a slow or unreachable console never holds up a run whose
+		// model is elsewhere. Only with nothing kept does the run wait
+		// (3 s at most) for the console's answer.
+		if kept, ok := cloudKept(s, root); ok {
+			cloudNow = kept
+		} else {
+			cloudNow = <-cloudAsked
+		}
 	} else {
 		cloudNow = cloudCached(s, root)
 	}
