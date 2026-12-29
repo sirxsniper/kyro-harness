@@ -10,6 +10,7 @@
   import { getApp } from "./app.svelte";
   import { toggleSidebar } from "./actions";
   import { crashWords, mark, sameFolder, sessionName, working } from "./session";
+  import { focusBox } from "../composer/draft.svelte";
 
   let { compact = false }: { compact?: boolean } = $props();
   const app = getApp();
@@ -102,12 +103,17 @@
   /** A row's click: a running session is shown; one that ended as it was
    * asked to (idle, its trust question's no) opens again with its
    * conversation (ARCHITECTURE 2: "reopened on a click"); a crash is shown
-   * first, with why in its bar and "Open it again". */
-  function pick(r: Row, g: Group) {
+   * first, with why in its bar and "Open it again". The chat's keys go to
+   * the chat picked (Page Up, Home, Ctrl ↑): the row lets the focus go and
+   * the message box takes it (an ended one's cannot; the keys work from
+   * nowhere too), also when the row was the one on screen already. */
+  function pick(r: Row, g: Group, e?: MouseEvent) {
     const s = r.session;
     if (s && ended(s) && !crashWords(s.info.why)) void app.reopen(s);
     else if (s) app.show(s.id);
     else if (r.conversation) void app.openConversation(g.project.folder, r.conversation.path, r.conversation.session);
+    (e?.currentTarget as HTMLElement | null | undefined)?.blur();
+    focusBox.n += 1;
   }
 
   function showMenu(e: MouseEvent, label: string, items: MenuItem[]) {
@@ -235,7 +241,7 @@
     <Button variant="icon" icon="search" label="All sessions" onclick={() => app.openView("sessions")} />
     <div class="dots">
       {#each groups as g (g.project.folder)}
-        <button type="button" class="pdot" aria-label={g.project.name} {@attach tooltip(g.project.name)} onclick={() => (g.rows[0] ? pick(g.rows[0], g) : app.newSession(g.project.folder))}>
+        <button type="button" class="pdot" aria-label={g.project.name} {@attach tooltip(g.project.name)} onclick={(e) => (g.rows[0] ? pick(g.rows[0], g, e) : app.newSession(g.project.folder))}>
           {g.project.name.slice(0, 1).toUpperCase()}
           {#if g.working}<span class="wdot" aria-label="working"></span>{/if}
         </button>
@@ -318,7 +324,7 @@
       {const m = $derived(mark(r.session))}
       {const sel = $derived(!!r.session && r.session.id === app.sessions.activeId)}
       <div class={["srow", { sel }]}>
-        <button type="button" class="session" aria-current={sel ? "page" : undefined} onclick={() => pick(r, g)} ondblclick={() => r.session && (app.ui.rename = r.session.id)} oncontextmenu={(e) => context(e, r.title, rowMenu(r, g))}>
+        <button type="button" class="session" aria-current={sel ? "page" : undefined} onclick={(e) => pick(r, g, e)} ondblclick={() => r.session && (app.ui.rename = r.session.id)} oncontextmenu={(e) => context(e, r.title, rowMenu(r, g))}>
           {#if sel}<span class="pill" aria-hidden="true"></span>{/if}
           <span class="stitle">{r.title}</span>
           <span class="smark">
