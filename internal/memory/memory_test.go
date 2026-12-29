@@ -797,14 +797,28 @@ func TestRecallUnder5ms(t *testing.T) {
 		{"a message naming nothing", "please tidy the README intro and fix the typo in the second paragraph"},
 		{"a 200 KB pasted log", "why does this fail?\n" + log.String()},
 	} {
-		start := time.Now()
-		const n = 20
-		for i := 0; i < n; i++ {
-			s.Recall(c.msg, proj, map[string]bool{})
+		// The CPU time the recalls take, the best of three rounds: what
+		// recall costs, not how busy the computer is. The RC round's whole
+		// run measured the clock while another job held the CPU at 96%,
+		// and the pasted log took 21.7 ms (alone: 17 to 19 ms then, 8.4
+		// ms idle); with every CPU busy the clock gave 22 to 44 ms.
+		const n, rounds = 40, 3
+		per, wall := time.Duration(1<<62), time.Duration(1<<62)
+		for r := 0; r < rounds; r++ {
+			c0, cpu := cpuTime()
+			w0 := time.Now()
+			for i := 0; i < n; i++ {
+				s.Recall(c.msg, proj, map[string]bool{})
+			}
+			w := time.Since(w0) / n
+			wall = min(wall, w)
+			if c1, _ := cpuTime(); cpu {
+				w = (c1 - c0) / n
+			}
+			per = min(per, w)
 		}
-		per := time.Since(start) / n
-		t.Logf("recall with 2,000 notes, 200 machines and 60 ssh hosts, %s: %v", c.what, per)
-		if per > 5*time.Millisecond*4 { // a busy CI runner gets four times the budget
+		t.Logf("recall with 2,000 notes, 200 machines and 60 ssh hosts, %s: %v CPU (%v by the clock)", c.what, per, wall)
+		if per > 5*time.Millisecond*4 { // a slow CI runner gets four times the budget
 			t.Errorf("recall of %s takes %v", c.what, per)
 		}
 	}
@@ -856,5 +870,41 @@ func TestPlainNotesCountedOnce(t *testing.T) {
 	}
 	if n := PlainNotesOnce(filepath.Join(t.TempDir(), "none")); n != 0 {
 		t.Fatalf("no memory: %d", n)
+	}
+}
+
+// Resolve gives the same answers asked again (it keeps them: each recall
+// resolves every machine its notes name, against every Host block), and a
+// changed file, read into a new config, gives the new ones.
+func TestSSHResolveKeepsItsAnswers(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config")
+	os.WriteFile(path, []byte("Host pve proxmox\n  HostName 192.0.2.4\nHost *.lan\n  User admin\nHost box\n  HostName %h.example.net\n"), 0o600)
+	c := ReadSSHConfig(path)
+	want := map[string]string{"pve": "192.0.2.4", "PVE": "192.0.2.4", "root@proxmox": "192.0.2.4", "nas.lan": "nas.lan", "192.0.2.50": "192.0.2.50", "box": "box.example.net", "": ""}
+	for round := 0; round < 2; round++ {
+		for in, out := range want {
+			if got := c.Resolve(in); got != out {
+				t.Fatalf("round %d: Resolve(%q) = %q, want %q", round, in, got, out)
+			}
+		}
+	}
+	var nilCfg *SSHConfig
+	if nilCfg.Resolve("pve") != "pve" {
+		t.Fatal("no config resolves nothing")
+	}
+	os.WriteFile(path, []byte("Host pve\n  HostName 192.0.2.40\n"), 0o600)
+	if got := ReadSSHConfig(path).Resolve("pve"); got != "192.0.2.40" {
+		t.Fatalf("the changed file: %q", got)
+	}
+	if got := c.Resolve("pve"); got != "192.0.2.4" {
+		t.Fatalf("the config read before: %q", got)
+	}
+	// Many names: it keeps a bounded number, and answers right past it.
+	for i := 0; i < resolvedMax+10; i++ {
+		c.Resolve(fmt.Sprintf("host-%d", i))
+	}
+	if len(c.resolved) > resolvedMax || c.Resolve("pve") != "192.0.2.4" {
+		t.Fatalf("%d kept, pve %q", len(c.resolved), c.Resolve("pve"))
 	}
 }

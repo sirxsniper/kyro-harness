@@ -5,11 +5,25 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // SSHConfig is what ~/.ssh/config says of its hosts (read only).
-type SSHConfig struct{ Hosts []SSHHost }
+type SSHConfig struct {
+	Hosts []SSHHost
+
+	// resolved are Resolve's answers so far: a config does not change once
+	// read (a changed file is read into a new one), and each recall
+	// resolves every machine its notes name, each against every Host
+	// block's patterns (60 hosts: most of a recall's time).
+	mu       sync.Mutex
+	resolved map[string]string
+}
+
+// resolvedMax caps the answers kept: the names of a long session's
+// messages are resolved too.
+const resolvedMax = 8192
 
 // SSHHost is one Host block.
 type SSHHost struct {
@@ -198,10 +212,26 @@ func (c *SSHConfig) Aliases() []string {
 
 // Resolve is the address an ssh alias stands for (its HostName), or name.
 func (c *SSHConfig) Resolve(name string) string {
-	if hn, _, _, found := c.Lookup(machineName(name)); found && hn != "" {
-		return hn
+	if c == nil {
+		return name
 	}
-	return name
+	c.mu.Lock()
+	r, ok := c.resolved[name]
+	c.mu.Unlock()
+	if ok {
+		return r
+	}
+	r = name
+	if hn, _, _, found := c.Lookup(machineName(name)); found && hn != "" {
+		r = hn
+	}
+	c.mu.Lock()
+	if c.resolved == nil || len(c.resolved) >= resolvedMax {
+		c.resolved = map[string]string{}
+	}
+	c.resolved[name] = r
+	c.mu.Unlock()
+	return r
 }
 
 // Same reports whether two names are one machine, an alias the same as
