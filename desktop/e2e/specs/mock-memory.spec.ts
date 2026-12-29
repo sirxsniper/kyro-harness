@@ -272,5 +272,15 @@ test("Settings › Memory at the design's most: a page of notes and machines, Sh
   const first = machines.locator(".host-row").first();
   await first.getByRole("button", { name: /Show what was done/ }).click();
   await expect(first.getByRole("list", { name: /What was done on/ }).locator("li")).toHaveCount(30);
+  // read again (memory changed elsewhere): a machine left open still shows every visit
+  await page.evaluate(async () => {
+    const b = (window as unknown as { kdApp: { backend: { memory: (r: unknown) => Promise<unknown> } } }).kdApp.backend;
+    await b.memory({ action: "add", text: "The NAS also keeps a weekly copy.", subject: "nas weekly", scope: "user" });
+  });
+  await page.waitForTimeout(3100);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(notes.locator(".item.note").filter({ hasText: "nas weekly" })).toBeVisible();
+  await expect(first.getByRole("list", { name: /What was done on/ }).locator("li")).toHaveCount(30);
+  await expect(first).not.toContainText("earlier visits");
   expect(errors).toEqual([]);
 });

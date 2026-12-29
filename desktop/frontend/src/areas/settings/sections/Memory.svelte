@@ -65,8 +65,10 @@
       const r = await backend.memory(req);
       if (n === reading) {
         mem = r;
-        visits = {};
         error = "";
+        // a machine left open shows its visits as they are now
+        visits = {};
+        for (const h of r.hosts) if (open[h.key] && h.activities > h.activity.length) void readVisits(h);
       }
     } catch (e) {
       if (n === reading) error = message(e);
@@ -92,9 +94,11 @@
   }
 
   /** A machine opened: all its visits, when the list has only its newest few. */
-  async function openMachine(h: MemoryHost) {
+  function openMachine(h: MemoryHost) {
     open[h.key] = !open[h.key];
-    if (!open[h.key] || visits[h.key] || h.activities <= h.activity.length) return;
+    if (open[h.key] && !visits[h.key] && h.activities > h.activity.length) void readVisits(h);
+  }
+  async function readVisits(h: MemoryHost) {
     try {
       const r = await backend.memory({ action: "hosts", id: h.key, folder });
       const all = r.hosts.find((x) => x.key === h.key);
