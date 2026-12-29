@@ -1142,6 +1142,7 @@
             {/if}
             <textarea
               id={ids.text}
+              data-message-box
               bind:this={ta}
               bind:value={draft.text}
               rows="1"
