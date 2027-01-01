@@ -146,7 +146,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `try_checks` | Runs commands as checks in the project, a clean copy of the last commit or a copy under the scratch folder, and reports each exit code; it verifies nothing. Reviewers use it to see a plan's checks fail before the change. Each command is judged as it runs in that folder. | run |
 | `screenshot` | Opens a page in a headless browser and looks at it, at desktop and phone widths; the picture shows in the conversation in kitty, Ghostty, WezTerm, iTerm2 and Windows Terminal ([docs/pictures.md](docs/pictures.md)). | web |
 | `browser` | Uses a page in the same headless browser to test it: opens it, reads it, clicks, types and reports console errors. Acting on a site that is not on this machine asks in Ask ([docs/browser.md](docs/browser.md)). | web |
-| `web_search` | Searches the web through Exa. No key needed. | web |
+| `web_search` | Searches the web: your Kyro console's free search (SearXNG) first, then `KYRO_SEARXNG_URL`, Exa only as the fallback. No key needed. | web |
 | `web_fetch` | Reads a web page as clean text. | web |
 | `todo_write` | Keeps the task list for a small job of 2 to 6 steps. | helper |
 | `workflow` | Builds an approved plan file through build (with its tests, until they pass), critique, review, fix and final checks, with the plan's checks (and any given at its start) run on every verify. It does not start without an approved plan. | helper |
@@ -360,7 +360,7 @@ Pictures go to the model at most 2000 pixels on the long edge ([docs/picture-siz
 
 **Weekly limits.** A server that gives an account a weekly allowance, as the Kyro console does, shows on the status bar: `Kyro 42% · resets Mon 09:00`, red from 90%. The request that reaches 100% is the week's last turn: Kyro shows its reply and ends the turn there, with no checks, reminders, compaction or new agents after it, stops any background agents, and says `Weekly limit reached · resets Mon 09:00`. Until the reset, a message gets the server's own answer as a calm line, never an error. Servers without a weekly limit show nothing and behave as before.
 
-API keys live in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager) or in environment variables; where there is no key store (Linux without `secret-tool`), or it refuses a key, they go in `~/.kyro/keys.json`, readable only by you. `kyro doctor` names the place. Never in settings files. Nothing leaves your machine except calls to the model you chose, web search and page reads through Exa, Kyro Cloud's calls when you are signed in with a Kyro account, the skills and plugins you add from a link, and the check for a new version on GitHub, which `/settings` → Updates turns off ([privacy policy](docs/PRIVACY.md)).
+API keys live in the system key store (macOS Keychain, Linux Secret Service, Windows Credential Manager) or in environment variables; where there is no key store (Linux without `secret-tool`), or it refuses a key, they go in `~/.kyro/keys.json`, readable only by you. `kyro doctor` names the place. Never in settings files. Nothing leaves your machine except calls to the model you chose, web searches (to your Kyro console or SearXNG first, Exa only as the fallback) and page reads, Kyro Cloud's calls when you are signed in with a Kyro account, the skills and plugins you add from a link, and the check for a new version on GitHub, which `/settings` → Updates turns off ([privacy policy](docs/PRIVACY.md)).
 
 ## Code intelligence
 

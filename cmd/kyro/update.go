@@ -678,7 +678,7 @@ func runDoctor() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	for _, r := range connections(ctx, s, web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})) {
+	for _, r := range connections(ctx, s, web.New(webOptions(s))) {
 		if r.OK {
 			tui.Say("ok", fmt.Sprintf("%s · %s · %s · %s", r.Name, r.Address, r.Account, r.Ping))
 		} else {

@@ -395,10 +395,23 @@ func TestSearchErrors(t *testing.T) {
 	}
 }
 
+// blockDirect makes every direct read fail as a site that refuses the
+// connection would, so Fetch goes on to Exa (and nothing reaches the net).
+func blockDirect(c *Client) {
+	c.directHTTP = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	})}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestFetchThroughExa(t *testing.T) {
 	page := "# Example Domain\nURL: https://example.com/\n\nThis domain is for use in examples."
 	f := &fakeExa{fetchText: page}
 	c := newWithExa(t, f, "")
+	blockDirect(c)
 	text, source, err := c.Fetch(tctx(t), "https://example.com/#frag", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -430,58 +443,60 @@ func TestFetchThroughExa(t *testing.T) {
 	}
 }
 
-func TestFetchFallsBackToDirect(t *testing.T) {
+func TestFetchReadsDirectFirst(t *testing.T) {
 	web := site(t)
-	cases := []struct {
-		name string
-		f    *fakeExa
-	}{
-		{"429", &fakeExa{status: http.StatusTooManyRequests}},
-		{"403", &fakeExa{status: http.StatusForbidden}},
-		{"empty content", &fakeExa{fetchText: "# Title\nURL: https://x/\n\n   "}},
-		{"error result", &fakeExa{fetchText: "could not crawl", fetchIsError: true}},
-		{"timeout", &fakeExa{fetchText: "late", delay: 2 * time.Second}},
+	f := &fakeExa{fetchText: "# from Exa\nURL: https://x/\n\nExa's copy"}
+	c := newWithExa(t, f, "")
+	text, source, err := c.Fetch(tctx(t), web.URL+"/page", 0)
+	if err != nil || source != "direct" {
+		t.Fatalf("direct: %s %v", source, err)
 	}
-	for _, tc := range cases {
-		c := newWithExa(t, tc.f, "")
-		c.exaFetchTimeout = 200 * time.Millisecond
-		text, source, err := c.Fetch(tctx(t), web.URL+"/page", 0)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		if source != "direct" {
-			t.Fatalf("%s: source = %s", tc.name, source)
-		}
-		want := "# Direct page\n\nHello from the site (" + web.URL + "/other)."
-		if text != want {
-			t.Fatalf("%s: text = %q", tc.name, text)
-		}
-		if tc.f.postCount() == 0 {
-			t.Fatalf("%s: Exa was not tried first", tc.name)
-		}
+	if want := "# Direct page\n\nHello from the site (" + web.URL + "/other)."; text != want {
+		t.Fatalf("text = %q", text)
+	}
+	if f.postCount() != 0 {
+		t.Fatal("Exa was asked for a page the site served")
 	}
 
-	// After a 429, later fetches go straight to the site for a while.
-	f := &fakeExa{status: http.StatusTooManyRequests}
-	c := newWithExa(t, f, "")
-	if _, _, err := c.Fetch(tctx(t), web.URL+"/page", 0); err != nil {
-		t.Fatal(err)
+	// A site that refuses us, rate-limits us or sends a bot check: Exa.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/blocked", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusForbidden) })
+	mux.HandleFunc("/limited", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "slow down", http.StatusTooManyRequests) })
+	mux.HandleFunc("/check", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><head><title>Just a moment...</title></head><body><p>Enable JavaScript and cookies to continue</p></body></html>`)
+	})
+	mux.HandleFunc("/gone", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+	odd := httptest.NewServer(mux)
+	t.Cleanup(odd.Close)
+	for _, p := range []string{"/blocked", "/limited", "/check"} {
+		text, source, err := c.Fetch(tctx(t), odd.URL+p, 0)
+		if err != nil || source != "exa" || !strings.Contains(text, "Exa's copy") {
+			t.Fatalf("%s: %q %s %v", p, text, source, err)
+		}
 	}
+	// A page that is not there: its own 404, Exa not asked.
 	n := f.postCount()
-	if _, src, err := c.Fetch(tctx(t), web.URL+"/plain", 0); err != nil || src != "direct" {
-		t.Fatalf("second fetch: %s %v", src, err)
+	if _, _, err := c.Fetch(tctx(t), odd.URL+"/gone", 0); err == nil || !strings.Contains(err.Error(), "HTTP 404") {
+		t.Fatalf("404: %v", err)
 	}
 	if f.postCount() != n {
-		t.Fatal("Exa was asked again inside the 429 back-off")
+		t.Fatal("Exa was asked for a page that is not there")
 	}
 
-	// Exa unreachable: the address refuses connections.
-	dead := httptest.NewServer(http.NotFoundHandler())
-	deadURL := dead.URL
-	dead.Close()
-	c = New(Options{ExaURL: deadURL})
-	if _, src, err := c.Fetch(tctx(t), web.URL+"/page", 0); err != nil || src != "direct" {
-		t.Fatalf("unreachable Exa: %s %v", src, err)
+	// Exa failing too: the site's error with Exa's; after Exa's 429 it is
+	// not asked again for a while.
+	f2 := &fakeExa{status: http.StatusTooManyRequests}
+	c = newWithExa(t, f2, "")
+	if _, _, err := c.Fetch(tctx(t), odd.URL+"/check", 0); err == nil || !strings.Contains(err.Error(), "Exa could not read it either") {
+		t.Fatalf("both failing: %v", err)
+	}
+	n = f2.postCount()
+	if _, _, err := c.Fetch(tctx(t), odd.URL+"/check", 0); err == nil {
+		t.Fatal("a bot check read as a page")
+	}
+	if f2.postCount() != n {
+		t.Fatal("Exa was asked again inside the 429 back-off")
 	}
 }
 

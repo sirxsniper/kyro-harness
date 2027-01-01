@@ -1,8 +1,10 @@
-// Package web gives the agent web search and page fetching. Both go through
-// Exa's hosted MCP server (web_search_exa and web_fetch_exa), which works
-// without a key at a free rate limit over a direct IPv4 connection. Fetch
-// falls back to a direct GET when Exa cannot serve the page; Search has no
-// fallback and explains what to do instead.
+// Package web gives the agent web search and page fetching. Search goes to
+// the Kyro console the user is signed in to (its free, SearXNG-first search),
+// then to a SearXNG set up here, and only then to Exa's hosted MCP server
+// (web_search_exa, with the user's key or its free keyless access at a rate
+// limit over a direct IPv4 connection); see free.go. Fetch reads the page
+// itself first and asks Exa (web_fetch_exa) only for a page it could not
+// read: blocked, a bot check, not text, or unreachable.
 package web
 
 import (
@@ -52,6 +54,16 @@ type Options struct {
 	ExaURL    string // default DefaultExaURL
 	ExaKey    string // optional; sent as x-api-key
 	UserAgent string // default DefaultUserAgent
+
+	// ConsoleURL is the /v1 address of the Kyro console searches go to first
+	// (its POST /v1/kyro/web/search); "" for none. ConsoleHTTP carries its
+	// sign-in (nil: a plain client), ConsoleKey its API key when it uses one.
+	ConsoleURL  string
+	ConsoleKey  string
+	ConsoleHTTP *http.Client
+	// SearxngURL is a SearXNG (its JSON API) searched when the console is not
+	// there or did not answer; "" for none.
+	SearxngURL string
 }
 
 // Client runs web searches and fetches. It is safe for concurrent use.
@@ -70,6 +82,10 @@ type Client struct {
 	// reach them and must not be told of them. A field so tests can serve
 	// pages on this machine through Exa.
 	local func(ctx context.Context, host string) bool
+
+	console *consoleSource // nil: no Kyro console to search through
+	sx      *sxSource      // nil: no SearXNG set up
+	cache   searchCache
 
 	mu           sync.Mutex
 	mc           *mcp.Client         // created on first use
@@ -98,6 +114,16 @@ func New(o Options) *Client {
 	c.exaHTTP = &http.Client{Transport: exaTransport(c.exaKey != "")}
 	direct := http.DefaultTransport.(*http.Transport).Clone()
 	c.directHTTP = &http.Client{Transport: direct, CheckRedirect: checkRedirect}
+	if u := strings.TrimRight(strings.TrimSpace(o.ConsoleURL), "/"); u != "" {
+		hc := o.ConsoleHTTP
+		if hc == nil {
+			hc = &http.Client{}
+		}
+		c.console = &consoleSource{url: u + "/kyro/web/search", key: strings.TrimSpace(o.ConsoleKey), http: hc}
+	}
+	if u := strings.TrimSpace(o.SearxngURL); u != "" {
+		c.sx = newSxSource(u)
+	}
 	return c
 }
 
@@ -187,24 +213,11 @@ func (c *Client) exaTool(ctx context.Context, name string, alt ...string) (mcp.T
 }
 
 // Search returns a compact Markdown list of up to num results (default 5,
-// at most 10): "1. Title\n   url\n   snippet…", under about 6,000
-// characters in all.
+// at most 10), under about 6,000 characters in all, from the first source
+// that answers (SearchSource).
 func (c *Client) Search(ctx context.Context, query string, num int) (string, error) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return "", errors.New("web search needs a query")
-	}
-	if num <= 0 {
-		num = defaultResults
-	}
-	if num > maxResults {
-		num = maxResults
-	}
-	raw, err := c.searchRaw(ctx, query, num)
-	if err != nil {
-		return "", err
-	}
-	return formatSearch(raw, num), nil
+	out, _, err := c.SearchSource(ctx, query, num)
+	return out, err
 }
 
 // searchRaw calls web_search_exa and returns its text unformatted.
@@ -229,11 +242,12 @@ func (c *Client) searchRaw(ctx context.Context, query string, num int) (string, 
 
 // Fetch returns the page at rawURL as readable Markdown/text, cut to maxChars
 // (default 20,000) with a "[cut: N more characters]" note, and the source
-// that served it: "exa" or "direct". Exa is tried first; on 401/403, 429, a
-// network error, a timeout (8 s), an error result or empty content the page
-// is fetched directly. A page on this machine or the local network is
-// always fetched directly. A page that answers with an error status gives
-// a *StatusError holding its text.
+// that served it: "direct" or "exa". The page is read directly first; Exa
+// is asked only when that fails in a way Exa may get past (the site refused
+// or rate-limited us, sent a bot check, is not a text page, had no text, or
+// could not be reached) and Exa is not in a back-off. A page on this
+// machine or the local network is only ever read directly. A page that
+// answers with another error status gives a *StatusError holding its text.
 func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (text string, source string, err error) {
 	u, err := checkURL(rawURL)
 	if err != nil {
@@ -242,25 +256,44 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (text s
 	if maxChars <= 0 {
 		maxChars = defaultMaxChars
 	}
-	var exaErr error
-	if c.exaFetchAllowed() && (c.local == nil || !c.local(ctx, u.Hostname())) {
-		text, err := c.exaFetch(ctx, u.String(), maxChars)
-		if err == nil {
-			return text, "exa", nil
-		}
-		if ctx.Err() != nil {
-			return "", "", ctx.Err()
-		}
-		exaErr = err
-	}
 	text, err = c.directFetch(ctx, u, maxChars)
-	if err != nil {
-		if exaErr != nil {
-			return "", "", &plainError{msg: fmt.Sprintf("%v (Exa could not read it either: %s)", err, describeExa(exaErr)), err: err}
-		}
+	if err == nil {
+		return text, "direct", nil
+	}
+	if ctx.Err() != nil {
+		return "", "", ctx.Err()
+	}
+	if !exaMayHelp(err) || !c.exaFetchAllowed() || (c.local != nil && c.local(ctx, u.Hostname())) {
 		return "", "", err
 	}
-	return text, "direct", nil
+	et, exaErr := c.exaFetch(ctx, u.String(), maxChars)
+	if exaErr == nil {
+		return et, "exa", nil
+	}
+	if ctx.Err() != nil {
+		return "", "", ctx.Err()
+	}
+	var se *StatusError
+	if errors.As(err, &se) {
+		return "", "", err // the page's own answer, as it said it
+	}
+	return "", "", &plainError{msg: fmt.Sprintf("%v (Exa could not read it either: %s)", err, describeExa(exaErr)), err: err}
+}
+
+// exaMayHelp reports a direct failure Exa's crawler may get past: the site
+// refused or rate-limited the request, sent a bot check, is no text page,
+// had no text, or could not be reached; not a page that is not there.
+func exaMayHelp(err error) bool {
+	var se *StatusError
+	if errors.As(err, &se) {
+		switch se.Code {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable,
+			http.StatusNotAcceptable, 520, 521, 522, 523, 524, 525, 526:
+			return true
+		}
+		return false
+	}
+	return true
 }
 
 var errEmptyPage = errors.New("Exa returned no content for the page")

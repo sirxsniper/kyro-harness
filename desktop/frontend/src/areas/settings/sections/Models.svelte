@@ -460,7 +460,7 @@
       <Row
         label="Web search key (Exa)"
         labelFor="kds-exa"
-        desc="For web search and fetch. Empty uses Exa's free access."
+        desc="Optional. Web search goes through your Kyro console's free search first; Exa is only the fallback. Empty uses Exa's free access."
         note="Applies from the next start."
         said={engine.said.exa}>
         <form

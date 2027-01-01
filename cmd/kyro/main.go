@@ -988,7 +988,7 @@ func start(f *startFlags) (err error) {
 		}()
 	}
 
-	webClient := web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})
+	webClient := web.New(webOptions(s))
 	var cloudNow cloudStart
 	if headless {
 		// The state last answered, when it is fresh, as the screen starts
@@ -1730,13 +1730,16 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 		}
 		rows = append(rows, row)
 	}
+	// Web search: the console's free search first, Exa only as the fallback.
+	rows = append(rows, tui.ConnRow{Name: "Web search", Kind: "free, Exa only as the fallback", Address: strings.Join(w.Sources(), " → "),
+		Account: "no key needed", OK: true, Ping: "—", Detail: "pages are read directly; Exa only for a page that will not load"})
 	state, ping, err := w.Status(ctx)
-	er := tui.ConnRow{Name: "Exa", Kind: "web search, fetch", Address: web.DefaultExaURL, Account: state, OK: err == nil}
+	er := tui.ConnRow{Name: "Exa", Kind: "web search and fetch fallback", Address: web.DefaultExaURL, Account: state, OK: err == nil}
 	if err == nil {
 		er.Ping = fmt.Sprintf("%d ms", ping.Milliseconds())
 	} else {
 		er.Ping = "—"
-		er.Detail = "web_fetch still works by reading pages directly"
+		er.Detail = "search and web_fetch still work without it"
 	}
 	return append(rows, er)
 }

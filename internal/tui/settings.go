@@ -298,7 +298,7 @@ func (m *model) settingsSections() []settingsSection {
 	if s.ContextLimit > 0 {
 		ctxLimit = fmt.Sprintf("at most %dk tokens", s.ContextLimit/1000)
 	}
-	exa := "free, no key"
+	exa := "not needed: only the fallback"
 	if k := config.GetKey(s.ExaKeyName, "EXA_API_KEY"); k != "" {
 		exa = "key " + config.Mask(k)
 	}
@@ -669,7 +669,7 @@ func (m *model) configItem(key string) tea.Cmd {
 	case "plugins":
 		return m.configPlugins()
 	case "exa":
-		m.input = &inputState{label: "Exa API key", hint: "Leave empty to use Exa's free access with no key. The key goes to " + config.KeyStore() + ".", mask: true,
+		m.input = &inputState{label: "Exa API key (optional)", hint: "Web search goes through your Kyro console's free search (or KYRO_SEARXNG_URL) first; Exa is only the fallback. Leave empty to use Exa's free access. The key goes to " + config.KeyStore() + ".", mask: true,
 			onSubmit: func(v string) tea.Cmd {
 				if v == "" {
 					if s.ExaKeyName != "" {

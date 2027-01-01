@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -62,7 +63,25 @@ func (c *Client) directFetch(ctx context.Context, u *url.URL, maxChars int) (str
 	if text == "" {
 		return "", fmt.Errorf("fetch %s: the page has no readable text", u)
 	}
+	if isHTML(mediaType) && challengePage(text) {
+		return "", fmt.Errorf("fetch %s: the site sent a bot check instead of the page", u)
+	}
 	return cutText(text, maxChars, false), nil
+}
+
+var (
+	reChallengeTitle = regexp.MustCompile(`(?i)^#?\s*(just a moment|attention required|please wait|access denied|are you a robot|security check|ddos-guard|checking your browser|verify you are human)`)
+	reChallengeText  = regexp.MustCompile(`(?i)(enable javascript and cookies to continue|checking (if the site connection is secure|your browser)|verify(ing)? you are (a )?human|captcha-delivery|press (and|&) hold|unusual traffic from your (computer )?network)`)
+)
+
+// challengePage reports an access challenge (Cloudflare, DDoS-Guard, a
+// CAPTCHA wall) in place of the page: a short text that says so.
+func challengePage(text string) bool {
+	if runeLen(text) > 3000 {
+		return false
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return reChallengeTitle.MatchString(first) || reChallengeText.MatchString(text)
 }
 
 // StatusError is a page that answered with an error status. Text is what

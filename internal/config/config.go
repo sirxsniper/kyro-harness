@@ -120,6 +120,9 @@ type Settings struct {
 	Permissions    Rules  `json:"permissions,omitempty"`
 	ExaKeyName     string `json:"exa_key_name,omitempty"`
 	AllowDisasters bool   `json:"allow_disasters_in_full,omitempty"`
+	// SearxngURL is a SearXNG (its JSON API) web search goes to when no Kyro
+	// console answers, before Exa; KYRO_SEARXNG_URL wins. "" for none.
+	SearxngURL string `json:"searxng_url,omitempty"`
 	// Sandbox is whether the system holds the commands the model runs to
 	// the folders they may write to: "off" (the default) or "on".
 	// SandboxWrite are more folders they may write to. Both are only ever

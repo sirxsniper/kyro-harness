@@ -12,7 +12,7 @@ Last changed 29 December 2026. Changes to this page are in the repository's hist
 - Neither app has telemetry, analytics, usage statistics, crash reporting, advertising or an install ID. Nothing about you or your work is sent to the project or its author.
 - Your messages, code, files and pictures go only to the model servers you set up, and to the services you choose to use: a Kyro account sign-in and its Kyro Cloud, remote control, MCP servers, plugins and skills you add from a link.
 - On its own, each app does one thing over the network: it asks GitHub whether a newer version is out. The request carries no personal data, and you can turn it off.
-- When the model searches the web, the search goes through Exa. In Ask mode you are asked first, and a rule turns it off for good.
+- When the model searches the web, the search goes to the Kyro console you are signed in to (its own SearXNG), then to a SearXNG you set up, and to Exa only when neither answers. In Ask mode you are asked first, and a rule turns it off for good.
 
 ## What is sent, where and when
 
@@ -52,8 +52,8 @@ What a provider does with what you send it is up to that provider and your agree
 
 ### Web search and web pages (when the model uses them)
 
-- **Where:** Exa's hosted service (`https://mcp.exa.ai/mcp`), and the sites the model reads.
-- **What:** for `web_search`, the search words; for `web_fetch`, the address of the page, which Exa reads and returns as text. If Exa cannot read it, Kyro reads the page directly from your computer. Pages on this computer or your local network are always read directly and never named to Exa. With an Exa key you saved, the key goes too. The `User-Agent` is `kyro-harness`.
+- **Where:** for `web_search`, first the Kyro console you are signed in to (or set up with a key), which searches its owner's SearXNG; then the SearXNG that `KYRO_SEARXNG_URL` or `searxng_url` in your settings names; Exa's hosted service (`https://mcp.exa.ai/mcp`) only when neither answers or finds anything relevant. For `web_fetch`, the site itself, and Exa only for a page the site would not give Kyro (refused, rate-limited, a bot check, not text, unreachable).
+- **What:** for `web_search`, the search words (to the console with your sign-in or key, as its own requests go); for `web_fetch`, the address of the page. Pages on this computer or your local network are always read directly and never named to Exa. With an Exa key you saved, the key goes to Exa too. The `User-Agent` is `kyro-harness`.
 - **When:** only when the model calls one of these tools for your task. In **Ask** mode you are asked before each one, unless you told Kyro not to ask again about web searches and pages in this project; in Auto and Bypass they run without asking. `kyro doctor`, `/connect` and Kyro Desktop's **Check this setup** open a connection to Exa to say whether it answers, with no search.
 - **Turn it off:** add a deny rule to your settings file, `~/.kyro/settings.json` for Kyro Code or `%APPDATA%\Kyro Desktop\settings.json` for Kyro Desktop:
 

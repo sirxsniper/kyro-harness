@@ -418,6 +418,15 @@ func formatSearch(raw string, num int) string {
 		}
 		return cutText(t, searchBudget-60, false)
 	}
+	return formatResults(results, num)
+}
+
+// formatResults is the compact list Search returns: numbered results, each
+// its title, URL (and date) and snippet, under about 6,000 characters.
+func formatResults(results []searchResult, num int) string {
+	if len(results) == 0 {
+		return "No results."
+	}
 	if len(results) > num {
 		results = results[:num]
 	}

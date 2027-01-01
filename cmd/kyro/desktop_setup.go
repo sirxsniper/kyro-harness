@@ -544,7 +544,7 @@ func deskDoctor(raw json.RawMessage) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	for _, c := range connections(ctx, s, web.New(web.Options{ExaKey: config.GetKey(s.ExaKeyName, "EXA_API_KEY")})) {
+	for _, c := range connections(ctx, s, web.New(webOptions(s))) {
 		detail := strings.Join(slices.DeleteFunc([]string{c.Address, c.Account, map[bool]string{true: c.Ping, false: c.Detail}[c.OK]}, func(x string) bool { return x == "" }), " · ")
 		add("Servers", map[bool]string{true: "ok", false: "warn"}[c.OK], c.Name, detail)
 	}

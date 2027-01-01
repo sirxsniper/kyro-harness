@@ -31,12 +31,21 @@ func (WebSearch) Run(ctx context.Context, env *Env, args map[string]any) Result 
 	if q == "" {
 		return errResult("query is required")
 	}
-	out, err := env.Web.Search(ctx, q, num(args, "num_results", 5))
+	var out string
+	var err error
+	via := "web"
+	if ss, ok := env.Web.(interface {
+		SearchSource(ctx context.Context, query string, num int) (string, string, error)
+	}); ok {
+		out, via, err = ss.SearchSource(ctx, q, num(args, "num_results", 5))
+	} else {
+		out, err = env.Web.Search(ctx, q, num(args, "num_results", 5))
+	}
 	if err != nil {
 		return errResult("%v", err)
 	}
 	n := strings.Count(out, "\n   http")
-	return Result{Content: out, Display: fmt.Sprintf("%q · %d results · Exa", q, max(n, strings.Count(out, "\n1.")))}
+	return Result{Content: out, Display: fmt.Sprintf("%q · %d results · %s", q, max(n, strings.Count(out, "\n1.")), searchVia(via))}
 }
 
 type WebFetch struct{}
@@ -130,6 +139,21 @@ func cutChars(s string, n int) string {
 		i++
 	}
 	return s
+}
+
+// searchVia names where a search was answered: "Kyro console", "SearXNG",
+// "Exa" (", cached" when it came from the cache).
+func searchVia(s string) string {
+	cached := strings.HasPrefix(s, "cache: ")
+	s = strings.TrimPrefix(s, "cache: ")
+	name := map[string]string{"console": "Kyro console", "searxng": "SearXNG", "exa": "Exa"}[s]
+	if name == "" {
+		name = "web"
+	}
+	if cached {
+		name += ", cached"
+	}
+	return name
 }
 
 func sourceName(s string) string {
