@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Kyro Desktop.app's Info.plist. desktop/scripts/package-macos.sh puts the
+  version in (@VERSION@ as built, e.g. 0.1.4-dev; @SHORT_VERSION@ its
+  numbers, 0.1.4) and checks the result with plutil. The identifier is the
+  app's single-instance ID (internal/ui/paths.go, InstanceID), and the
+  executable the window (Contents/MacOS/kyro-desktop), which finds its
+  session core beside it (kyro-desktop-core). macOS 13 or later: the page
+  needs the Popover API, which the system's WebKit has from Safari 17 (an
+  update every macOS 13 gets); its menus are placed with CSS anchor
+  positioning, from Safari 26 (macOS 14 and later, updated), and shown in
+  the middle of the window before it.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Kyro Desktop</string>
+	<key>CFBundleName</key>
+	<string>Kyro Desktop</string>
+	<key>CFBundleExecutable</key>
+	<string>kyro-desktop</string>
+	<key>CFBundleIdentifier</key>
+	<string>uk.skynest.kyro.desktop</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@SHORT_VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@SHORT_VERSION@</string>
+	<key>CFBundleGetInfoString</key>
+	<string>Kyro Desktop @VERSION@</string>
+	<key>CFBundleIconFile</key>
+	<string>icons</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSRequiresAquaSystemAppearance</key>
+	<false/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Kyro Desktop, the Kyro coding agent on your desktop</string>
+	<!-- What macOS says when a session first reads one of these folders. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Kyro Desktop's sessions read and change the projects you open, in the folders you open them from.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Kyro Desktop's sessions read and change the projects you open, in the folders you open them from.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Kyro Desktop's sessions read and change the projects you open, in the folders you open them from.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Kyro Desktop's sessions read and change the projects you open, in the folders you open them from.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Kyro Desktop's sessions read and change the projects you open, in the folders you open them from.</string>
+</dict>
+</plist>
