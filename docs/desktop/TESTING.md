@@ -558,6 +558,16 @@ updater does, and checks that the shortcut stays and points at the app, the
 uninstall entry and the window say the new version, and the uninstaller
 removes it all. Nothing is ever installed for real by a test.
 
+## macOS (`desktop/scripts/package-macos.sh`)
+
+"Kyro Desktop.app" is built on a Mac, by `.github/workflows/macos-build.yml`
+on a GitHub-hosted one: the frontend's tests, the Mac's own Go tests
+(`go test -run 'Mac|Darwin|LoginPath' ./internal/ui`: the login shell's
+PATH, the editors, Quit), the app (universal, signed ad hoc), and a start
+of 15 s with a throwaway home, still running at the end, with a picture of
+its window. Kyro Code's `kyro-darwin-arm64` and `-amd64` are built, signed
+and started there too. Installing and opening them: [MACOS.md](MACOS.md).
+
 ## Known issues the tests found
 
 The tests mark a fault known and reported: core tests skip at the point

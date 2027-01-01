@@ -400,4 +400,4 @@ marker for Kyro Code's own start screen, and one model-facing line in
 | `kyro -p`, `--output`, `--rpc`, `--rc` from a shell | Not offered | Headless modes for programs: that is Kyro Code's job |
 | The worktree question in the terminal after the screen closes | A dialog in the window (S6) | No terminal after the session |
 | Kyro Code's self-updater | Kyro Desktop's own updater | Its own releases |
-| Linux and macOS builds | Later | The design is the same (WebKitGTK; the core needs no hidden console there) |
+| Linux builds | Later | The design is the same (WebKitGTK; the core needs no hidden console there). macOS is built, signed ad hoc, by `macos-build.yml` (MACOS.md) |
