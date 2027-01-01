@@ -171,7 +171,7 @@ jobs:
           NAME: ${{ steps.meta.outputs.name }}
         run: |
           {
-            echo "### Kyro Code ${VERSION:-(the source's version)} for macOS"
+            echo "### Kyro Code ${VERSION:-(the version in the source)} for macOS"
             echo
             echo "Built from \`$REF\` ($(git rev-parse HEAD)) with $(go version | cut -d' ' -f3), signed ad hoc."
             echo
@@ -212,7 +212,8 @@ jobs:
             echo "ref=$ref"
             echo "version=$version"
           } >> "$GITHUB_OUTPUT"
-          echo "Building $ref as Kyro Desktop ${version:-(the frontend's version, -dev)}"
+          # (macOS's bash 3.2 takes a quote inside ${...} for a quote: none there)
+          echo "Building $ref as Kyro Desktop ${version:-(the version of the frontend, -dev)}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
