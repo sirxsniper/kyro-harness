@@ -7,7 +7,9 @@
   import Segmented from "../ui/Segmented.svelte";
   import Toggle from "../ui/Toggle.svelte";
 
-  const { engine, prefs } = settings();
+  const { engine, prefs, app } = settings();
+  // A Mac's notifications are macOS's, and it has no taskbar.
+  const mac = $derived(app.platform === "darwin");
 
   // The engine's words (bell and notification, bell only, off) as the window says them.
   const alerts = $derived.by(() => {
@@ -40,7 +42,9 @@
     {/if}
     <Row
       label="Notifications"
-      desc="Windows' own notifications, titled as Kyro says (“Kyro needs you · kyro-console”); a click shows the session."
+      desc={mac
+        ? "macOS's own notifications, titled as Kyro says (“Kyro needs you · kyro-console”); a click shows the session. macOS asks once whether to allow them."
+        : "Windows' own notifications, titled as Kyro says (“Kyro needs you · kyro-console”); a click shows the session."}
       said={prefs.said.notify}>
       <Segmented
         label="Notifications"
@@ -52,12 +56,14 @@
         value={prefs.p.notify}
         onchange={(v) => prefs.set({ notify: v })} />
     </Row>
-    <Row
-      label="Taskbar progress"
-      desc="The taskbar button shows progress while Kyro works and turns yellow while a card needs you; it flashes when the window is in the background."
-      said={prefs.said.taskbarProgress}>
-      <span class="state-word">{prefs.p.taskbarProgress !== false ? "On" : "Off"}</span>
-      <Toggle label="Taskbar progress" checked={prefs.p.taskbarProgress !== false} onchange={(v) => prefs.set({ taskbarProgress: v })} />
-    </Row>
+    {#if !mac}
+      <Row
+        label="Taskbar progress"
+        desc="The taskbar button shows progress while Kyro works and turns yellow while a card needs you; it flashes when the window is in the background."
+        said={prefs.said.taskbarProgress}>
+        <span class="state-word">{prefs.p.taskbarProgress !== false ? "On" : "Off"}</span>
+        <Toggle label="Taskbar progress" checked={prefs.p.taskbarProgress !== false} onchange={(v) => prefs.set({ taskbarProgress: v })} />
+      </Row>
+    {/if}
   </div>
 </div>
