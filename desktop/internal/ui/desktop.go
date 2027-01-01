@@ -156,6 +156,9 @@ func (d *Desktop) Boot() (api.BootInfo, error) {
 		Prefs: d.prefs.Get(), Window: d.windowInfo(nil), Projects: projects, Sessions: sessions,
 		FirstRun: len(projects) == 0, Open: open,
 	}
+	// A page that calls here has loaded and reaches the app (macos-build.yml's
+	// start of the app waits for this line).
+	d.log.info("a window's page started (Kyro Desktop %s on %s/%s)", Version, runtime.GOOS, runtime.GOARCH)
 	return info, nil
 }
 

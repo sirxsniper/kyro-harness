@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -166,4 +168,18 @@ func TestMacQuitWithStopDoesNotAsk(t *testing.T) {
 		t.Fatal("the app's own quit was refused")
 	}
 	time.Sleep(50 * time.Millisecond)
+}
+
+// A window's page that reached the app says so in desktop.log: the Mac
+// build's start in macos-build.yml waits for the line.
+func TestMacStartBootLine(t *testing.T) {
+	d := testDesktop(t, nil)
+	if _, err := d.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	d.log.close()
+	b, _ := os.ReadFile(filepath.Join(d.Paths.Logs, "desktop.log"))
+	if !strings.Contains(string(b), "INFO a window's page started (Kyro Desktop ") {
+		t.Fatalf("desktop.log: %s", b)
+	}
 }
