@@ -32,7 +32,13 @@ func Report(r *RunResult, cmp *Comparison) string {
 	if r.Codemode {
 		fmt.Fprintf(&b, ", codemode on (%s, %s in them)", countWords(t.Scripts, "script", "scripts"), countWords(t.ScriptCalls, "tool call", "tool calls"))
 	}
+	if r.Skills != "" {
+		fmt.Fprintf(&b, ", skills %s", r.Skills)
+	}
 	b.WriteString(".\n\n")
+	if line := toolsLine(r.Tasks); line != "" {
+		b.WriteString(line + "\n\n")
+	}
 
 	b.WriteString("| Passed | Ended verified (of runs that changed files) | Steps | Tool calls | Tool errors | Read from text | Bad JSON | Gate prompts | Timed out | Prompt tokens | Completion tokens | Cached tokens | Agent time |\n")
 	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
@@ -259,4 +265,48 @@ func dur(ms int64) string {
 	}
 	s := (ms + 500) / 1000
 	return fmt.Sprintf("%d min %d s", s/60, s%60)
+}
+
+// toolsLine says which tools the runs called and how often, most used
+// first, and the skills they loaded: "" for runs with no calls recorded.
+func toolsLine(rs []TaskResult) string {
+	count := map[string]int{}
+	skills := map[string]int{}
+	for _, r := range rs {
+		for _, c := range r.Calls {
+			count[c.Tool]++
+		}
+		for _, s := range r.Skills {
+			skills[s]++
+		}
+	}
+	if len(count) == 0 {
+		return ""
+	}
+	line := "Tools called: " + countList(count) + "."
+	if len(skills) > 0 {
+		line += " Skills loaded: " + countList(skills) + "."
+	} else {
+		line += " No skill loaded."
+	}
+	return line
+}
+
+// countList writes counts as "read_file 12, edit 3", most first, then by name.
+func countList(m map[string]int) string {
+	names := make([]string, 0, len(m))
+	for k := range m {
+		names = append(names, k)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		if m[a] != m[b] {
+			return m[b] - m[a]
+		}
+		return strings.Compare(a, b)
+	})
+	parts := make([]string, len(names))
+	for i, n := range names {
+		parts[i] = fmt.Sprintf("%s %d", n, m[n])
+	}
+	return strings.Join(parts, ", ")
 }

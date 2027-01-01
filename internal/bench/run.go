@@ -21,6 +21,7 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/commands"
 	"github.com/sirxsniper/kyro-harness/internal/config"
+	"github.com/sirxsniper/kyro-harness/internal/ext"
 	"github.com/sirxsniper/kyro-harness/internal/permission"
 	"github.com/sirxsniper/kyro-harness/internal/session"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
@@ -50,6 +51,11 @@ type Options struct {
 
 	GuidesOff bool // run without guidance notes, to compare
 	Codemode  bool // give the model the codemode tool, to compare
+	// Skills gives the model the skill tool with Kyro's built-in skills
+	// (git, create-skill and the rest), as every session has them, and
+	// the system prompt's list of them; none of the user's own, so a run
+	// is the same on every computer.
+	Skills bool
 }
 
 // Run runs the tasks and returns the results in task order. With Repeat, every
@@ -71,6 +77,9 @@ func Run(ctx context.Context, tasks []*Task, o Options) (*RunResult, error) {
 		res.Guidance = "off"
 	}
 	res.Codemode = o.Codemode
+	if o.Skills {
+		res.Skills = SkillsBuiltIn
+	}
 	repeat := max(o.Repeat, 1)
 	if repeat > 1 {
 		res.Repeat = repeat
@@ -165,6 +174,9 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		// Results get shared: no server address, key or local folder in them.
 		r.Error = hideDir(redact(r.Error, o.Redact), dir)
 		r.CheckOutput = hideDir(redact(r.CheckOutput, o.Redact), dir)
+		for i := range r.Calls {
+			r.Calls[i].What = hideDir(redact(r.Calls[i].What, o.Redact), dir)
+		}
 		if r.Pass && !o.Keep {
 			os.RemoveAll(dir)
 		}
@@ -184,6 +196,12 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 	shell := tools.DefaultShell()
 	notesName, notes, _ := agent.ProjectNotes(work, "")
 	rules := config.ProjectRules(work)
+	system := taskSystem(work, shell, notesName, notes)
+	ex := builtInSkills(o.Skills, work, dir, shell)
+	if ex != nil {
+		defer ex.Close()
+		system += ex.Skills.Prompt()
+	}
 	cfg := agent.Config{
 		Root: work, Main: o.Model, Subagent: o.Subagent, Effort: o.Effort,
 		Mode:     t.Mode(),
@@ -193,7 +211,8 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		Log:      log,
 		Commands: commands.Load("", filepath.Join(work, ".kyro", "commands")),
 		Headless: true,
-		System:   taskSystem(work, shell, notesName, notes),
+		System:   system,
+		Ext:      ex,
 		Checks:   agent.ChecksFromNotes(notes),
 		MemDir:   filepath.Join(dir, "memory"),
 		TmpDir:   filepath.Join(dir, "tmp"),
@@ -330,6 +349,32 @@ type collector struct {
 	r    *TaskResult
 	text strings.Builder
 	last string
+	// started are the calls begun and not yet ended, by callKey: their
+	// place in r.Calls and the skill each loads ("" for none).
+	started map[string]startedCall
+}
+
+type startedCall struct {
+	at    int
+	skill string
+}
+
+// callKey tells a call from every other of the run: ids are the
+// server's, so a subagent's may be the same as the main conversation's.
+func callKey(e agent.Event) string { return fmt.Sprintf("%d/%s/%s", e.Run, e.Sub, e.CallID) }
+
+// callWhat is a call's line in the results: what Kyro says it does, with
+// the path as the model was told it, cut at 100 characters.
+func callWhat(e agent.Event) string {
+	s := e.ModelSummary
+	if s == "" {
+		s = e.Summary
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 100 {
+		s = string(r[:100]) + "…"
+	}
+	return s
 }
 
 func (c *collector) Event(e agent.Event) {
@@ -348,12 +393,37 @@ func (c *collector) Event(e agent.Event) {
 			}
 			c.text.Reset()
 		}
+	case agent.EvToolStart:
+		if e.Auto {
+			return
+		}
+		if c.started == nil {
+			c.started = map[string]startedCall{}
+		}
+		sc := startedCall{at: len(c.r.Calls)}
+		if e.Tool == "skill" {
+			if name, _ := e.Args["name"].(string); strings.TrimSpace(name) != "" {
+				sc.skill = strings.TrimSpace(name)
+			}
+		}
+		c.started[callKey(e)] = sc
+		c.r.Calls = append(c.r.Calls, CallRecord{Tool: e.Tool, What: callWhat(e), Sub: e.Sub})
 	case agent.EvToolEnd:
 		if e.Auto { // Kyro's own check, not a call of the model's
 			if e.Tool == "verify" && !e.IsError {
 				c.r.VerifyPasses++
 			}
 			return
+		}
+		if sc, ok := c.started[callKey(e)]; ok && e.CallID != "" {
+			delete(c.started, callKey(e))
+			c.r.Calls[sc.at].Error = e.IsError
+			if sc.skill != "" && !e.IsError {
+				c.r.Skills = append(c.r.Skills, sc.skill)
+			}
+		} else {
+			// Ended before it began: not valid JSON, no such tool, refused.
+			c.r.Calls = append(c.r.Calls, CallRecord{Tool: e.Tool, What: e.Display, Sub: e.Sub, Error: e.IsError})
 		}
 		c.r.ToolCalls++
 		if e.IsError {
@@ -731,6 +801,21 @@ func short(n int) string {
 // script on Windows named it with forward slashes.
 func hideDir(s, dir string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, dir, "$RUN_DIR"), filepath.ToSlash(dir), "$RUN_DIR")
+}
+
+// SkillsBuiltIn is RunResult.Skills for a run with Kyro's built-in skills.
+const SkillsBuiltIn = "built-in"
+
+// builtInSkills are the extensions of a run with skills on: Kyro's built-in
+// skills and nothing else, no MCP server, hook or plugin (nil with skills
+// off).
+func builtInSkills(on bool, work, dir, shell string) *ext.Extensions {
+	if !on {
+		return nil
+	}
+	ex := ext.New(work, filepath.Join(dir, "logs"), shell)
+	ex.Skills.Load("", "")
+	return ex
 }
 
 // taskSystem is a bench task's system prompt: Kyro's own for the task's

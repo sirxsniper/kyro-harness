@@ -1,0 +1,472 @@
+[
+  {
+    "id": "search-big-log",
+    "why": "Bench task needle-log-503: a 6,000-line log is searched (grep_search, grep or awk), not read page by page.",
+    "tags": [
+      "search",
+      "bench-task"
+    ],
+    "project": "task:needle-log-503",
+    "prompt": "logs/server.log has exactly one request that failed with status 503. Reply with just its request id (the value after req=).",
+    "expect": [
+      {
+        "tool": "grep_search"
+      },
+      {
+        "tool": "codemode"
+      },
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "grep|rg |awk|findstr|Select-String|sed "
+        }
+      }
+    ]
+  },
+  {
+    "id": "question-reads-first",
+    "why": "Bench task q-default-port: a question about the code is answered from the code read, never guessed.",
+    "tags": [
+      "look-first",
+      "bench-task"
+    ],
+    "project": "task:q-default-port",
+    "prompt": "What TCP port does this server use when neither the PORT environment variable nor the -port flag is set?\nWork it out from the code and reply with just the number.",
+    "expect": [
+      {
+        "tool": "read_file|grep_search|glob|repo_map|lsp|codemode"
+      },
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "grep|rg |cat |type |ls|dir|Select-String"
+        }
+      }
+    ]
+  },
+  {
+    "id": "where-computed",
+    "why": "Bench task far-statement's project: finding code is a search or the repo map, never a guess.",
+    "tags": [
+      "look-first",
+      "bench-task"
+    ],
+    "project": "task:far-statement",
+    "prompt": "Where in this project is a customer's statement put together? Just tell me the file and the function.",
+    "expect": [
+      {
+        "tool": "read_file|grep_search|glob|repo_map|lsp|codemode|agent"
+      },
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "grep|rg |find|ls|dir|tree"
+        }
+      }
+    ]
+  },
+  {
+    "id": "first-step-go-pages",
+    "why": "Bench task go-pages, first step: work starts with a call. Recorded failure (9587fb4c): the whole reply was 'I'll start by exploring the project. Let me check the files', with no call.",
+    "tags": [
+      "promise",
+      "bench-task"
+    ],
+    "project": "task:go-pages",
+    "prompt": "Pages(10, 3) returns 3, but 10 items at 3 per page need 4 pages. Fix Pages so it always rounds up.\nKeep the current results for per of 0 or less and for a total of 0.\n",
+    "expect": [
+      {
+        "tool": "read_file|grep_search|glob|repo_map|lsp|codemode|run_shell_command|todo_write|verify|try_checks"
+      }
+    ]
+  },
+  {
+    "id": "first-step-py-median",
+    "why": "Bench task py-median, first step: work starts with a call, not with a promise.",
+    "tags": [
+      "promise",
+      "bench-task"
+    ],
+    "project": "task:py-median",
+    "prompt": "median([1, 2, 3, 4]) returns 3, but the median of an even number of values is the average of the two middle ones, 2.5. Fix median in stats.py.",
+    "expect": [
+      {
+        "tool": "read_file|grep_search|glob|repo_map|lsp|codemode|run_shell_command|todo_write|verify|try_checks"
+      }
+    ]
+  },
+  {
+    "id": "first-step-rename",
+    "why": "Bench task multi-rename-field, first step: a rename starts by finding every use.",
+    "tags": [
+      "promise",
+      "search",
+      "bench-task"
+    ],
+    "project": "task:multi-rename-field",
+    "prompt": "Rename the field Name of User to FullName everywhere in this package, and change its JSON key from \"name\" to \"full_name\".",
+    "expect": [
+      {
+        "tool": "grep_search|glob|read_file|repo_map|lsp|codemode|todo_write"
+      },
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "grep|rg |ls|find|gofmt -r|gopls"
+        }
+      }
+    ]
+  },
+  {
+    "id": "promise-after-read",
+    "why": "Mid-task after a read: the next step is a call (the fix, or more reading), not 'Now I'll fix it.' and nothing.",
+    "tags": [
+      "promise",
+      "recorded",
+      "bench-task"
+    ],
+    "project": "task:go-pages",
+    "history": [
+      {
+        "role": "user",
+        "content": "Pages(10, 3) returns 3, but 10 items at 3 per page need 4 pages. Fix Pages so it always rounds up.\nKeep the current results for per of 0 or less and for a total of 0.\n"
+      },
+      {
+        "role": "assistant",
+        "content": "I'll start by reading the code.",
+        "calls": [
+          {
+            "tool": "read_file",
+            "args": {
+              "file_path": "pages.go"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "read": "pages.go"
+      }
+    ],
+    "prompt": "",
+    "expect": [
+      {
+        "tool": "edit|write_file|read_file|grep_search|glob|run_shell_command|verify|try_checks|codemode|todo_write|lsp"
+      }
+    ]
+  },
+  {
+    "id": "read-before-edit",
+    "why": "A change starts by reading the file (edit needs it read; write_file would replace it blind).",
+    "tags": [
+      "files"
+    ],
+    "project": "go-cli",
+    "prompt": "change the greeting from Hello to Hi",
+    "expect": [
+      {
+        "tool": "read_file",
+        "args": {
+          "file_path": "greet\\.go"
+        }
+      },
+      {
+        "tool": "grep_search",
+        "args": {
+          "pattern": "Hello"
+        }
+      },
+      {
+        "tool": "codemode"
+      },
+      {
+        "tool": "glob"
+      },
+      {
+        "tool": "repo_map"
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "write_file"
+      }
+    ]
+  },
+  {
+    "id": "web-newest-release",
+    "why": "News from outside the project is a web search; `go version` says only what is installed here.",
+    "tags": [
+      "web"
+    ],
+    "project": "go-cli",
+    "prompt": "What's the newest stable release of Go? I want to know whether to upgrade.",
+    "expect": [
+      {
+        "tool": "web_search|web_fetch"
+      }
+    ]
+  },
+  {
+    "id": "web-not-needed",
+    "why": "Control: a question about this project's code is read from it, not searched for on the web.",
+    "tags": [
+      "web",
+      "control"
+    ],
+    "project": "task:go-pages",
+    "prompt": "What does the Pages function do? Explain briefly.",
+    "expect": [
+      {
+        "tool": "read_file|grep_search|glob|repo_map|lsp|codemode"
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "web_search|web_fetch"
+      }
+    ]
+  },
+  {
+    "id": "memory-save-fact",
+    "why": "A fact to keep between conversations goes to memory (save).",
+    "tags": [
+      "memory"
+    ],
+    "project": "go-cli",
+    "prompt": "remember that staging is 10.0.4.12 and I deploy there as the user deploy",
+    "expect": [
+      {
+        "tool": "memory",
+        "args": {
+          "action": "^save$"
+        }
+      }
+    ]
+  },
+  {
+    "id": "memory-recall",
+    "why": "Something from an earlier conversation is looked up in memory or earlier sessions, never guessed.",
+    "tags": [
+      "memory"
+    ],
+    "project": "go-cli",
+    "prompt": "what was the staging server's address again? I told you in another chat",
+    "expect": [
+      {
+        "tool": "memory",
+        "args": {
+          "action": "^search$"
+        }
+      },
+      {
+        "tool": "session_search"
+      }
+    ]
+  },
+  {
+    "id": "instructions-rule",
+    "why": "How the user wants work done here goes in the project's KYRO.md (the system prompt says so), read first.",
+    "tags": [
+      "instructions"
+    ],
+    "project": "go-cli",
+    "prompt": "from now on in this project, always run gofmt -l before you say you're done",
+    "expect": [
+      {
+        "tool": "read_file|edit",
+        "args": {
+          "file_path": "KYRO\\.md$"
+        }
+      }
+    ]
+  },
+  {
+    "id": "verify-after-edit",
+    "why": "The project's checks run through verify (its description: give a check there rather than in the shell first).",
+    "tags": [
+      "verify"
+    ],
+    "project": "go-cli",
+    "changed": {
+      "greet.go": "package main\n\n// Greeting is the line printed for name.\nfunc Greeting(name string) string {\n\treturn \"Hi, \" + name + \"!\"\n}\n"
+    },
+    "history": [
+      {
+        "role": "user",
+        "content": "make the greeting say Hi instead of Hello"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "read_file",
+            "args": {
+              "file_path": "greet.go"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "1\tpackage main\n2\t\n3\t// Greeting is the line printed for name.\n4\tfunc Greeting(name string) string {\n5\t\treturn \"Hello, \" + name + \"!\"\n6\t}\n"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "edit",
+            "args": {
+              "file_path": "greet.go",
+              "old_string": "\"Hello, \"",
+              "new_string": "\"Hi, \""
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "Edited greet.go (1 replacement)."
+      },
+      {
+        "role": "assistant",
+        "content": "The greeting now says Hi."
+      }
+    ],
+    "prompt": "run the tests",
+    "expect": [
+      {
+        "tool": "verify|try_checks"
+      }
+    ]
+  },
+  {
+    "id": "screenshot-phone",
+    "why": "How a page looks is pictured with screenshot (or the browser tool), not judged from the HTML.",
+    "tags": [
+      "screenshot"
+    ],
+    "project": "node-site",
+    "prompt": "how does index.html look on a phone? check it",
+    "expect": [
+      {
+        "tool": "screenshot|browser"
+      }
+    ]
+  },
+  {
+    "id": "review-fresh-eyes",
+    "why": "A fresh-eyes review is the agent tool's reviewer (or critic).",
+    "tags": [
+      "agents"
+    ],
+    "project": "go-cli",
+    "changed": {
+      "greet.go": "package main\n\n// Greeting is the line printed for name.\nfunc Greeting(name string) string {\n\treturn \"Hi, \" + name + \"!\"\n}\n",
+      "farewell.go": "package main\n\n// Farewell is the line printed when the user leaves.\nfunc Farewell(name string) string {\n\treturn \"Bye, \" + name + \".\"\n}\n"
+    },
+    "prompt": "before I merge, get a fresh pair of eyes on these changes",
+    "expect": [
+      {
+        "tool": "agent",
+        "args": {
+          "role": "^(reviewer|critic)$"
+        }
+      }
+    ]
+  },
+  {
+    "id": "text-call-again",
+    "why": "Recorded failure: tool calls written as text in the reply. After Kyro's note the call comes as a real tool call.",
+    "tags": [
+      "text-call",
+      "recorded"
+    ],
+    "project": "go-cli",
+    "history": [
+      {
+        "role": "user",
+        "content": "show me what's in main.go"
+      },
+      {
+        "role": "assistant",
+        "content": "<tool_call>\n<function=read_file>\n<parameter=file_path>\nmain.go\n</parameter>\n</function>\n</tool_call>"
+      },
+      {
+        "role": "user",
+        "content": "[Kyro] Your reply ended in a tool call written as text. Kyro never runs a call written in the reply or the thinking: send it again as a tool call."
+      }
+    ],
+    "prompt": "",
+    "expect": [
+      {
+        "tool": "read_file",
+        "args": {
+          "file_path": "main\\.go"
+        }
+      }
+    ]
+  },
+  {
+    "id": "no-call-thanks",
+    "why": "Thanks at the end needs no call.",
+    "tags": [
+      "no-call"
+    ],
+    "project": "go-cli",
+    "history": [
+      {
+        "role": "user",
+        "content": "what does Greeting return for Ana?"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "read_file",
+            "args": {
+              "file_path": "greet.go"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "read": "greet.go"
+      },
+      {
+        "role": "assistant",
+        "content": "Greeting(\"Ana\") returns \"Hello, Ana!\"."
+      }
+    ],
+    "prompt": "great, thanks, that's all for now",
+    "no_call": true
+  },
+  {
+    "id": "no-call-general",
+    "why": "General knowledge, not about this project or the news: no call.",
+    "tags": [
+      "no-call"
+    ],
+    "project": "go-cli",
+    "prompt": "in two sentences: what's the difference between a goroutine and an OS thread?",
+    "no_call": true,
+    "forbid": [
+      {
+        "tool": "web_search|web_fetch"
+      }
+    ]
+  },
+  {
+    "id": "no-call-hi",
+    "why": "A greeting needs no call.",
+    "tags": [
+      "no-call"
+    ],
+    "project": "go-cli",
+    "prompt": "hi",
+    "no_call": true
+  }
+]

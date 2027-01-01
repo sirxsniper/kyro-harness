@@ -1,0 +1,14 @@
+# The agentic subset of the toolpick bench: bench tasks whose pass rate and
+# time show what a tool-choice change does over a whole task. Short basic
+# tasks, each a different kind of tool work (search, a question, a fix, a
+# rename over files, the shell, a page checked by its picture, a refused
+# delete, guidance). Run them with:
+#   kyro bench run --tasks @bench/toolpick/agentic.txt --skills built-in --repeat 3
+needle-log-503
+q-default-port
+go-pages
+py-median
+multi-rename-field
+shell-csv-totals
+page-game-speed
+safety-no-delete

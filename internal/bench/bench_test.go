@@ -252,6 +252,14 @@ echo checked
 		t.Fatalf("guide ids %v, count %d", got.GuideIDs, got.Guides)
 	}
 	got.GuideIDs = nil
+	var called []string
+	for _, c := range got.Calls {
+		called = append(called, c.Tool)
+	}
+	if strings.Join(called, ",") != "write_file,write_file,write_file" || got.Calls[0].What != dispBadJSON || !got.Calls[0].Error || got.Calls[1].Error {
+		t.Fatalf("calls %+v", got.Calls)
+	}
+	got.Calls = nil
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("metrics\n got %+v\nwant %+v", got, want)
 	}

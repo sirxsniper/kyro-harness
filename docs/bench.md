@@ -18,9 +18,9 @@ kyro bench run --guides off                    # the same without guidance notes
 scripts/measure.sh                             # start-up, memory and prompt size against the targets
 ```
 
-Run it from the repository folder. Each task runs headless inside a fresh git copy (in the system temp folder, or `--work` / `KYRO_BENCH_WORK`), in Bypass mode (full) unless its `meta.json` says otherwise, using the model from your settings. A run records pass or fail, steps, tool calls and tool errors, tool calls read from text, arguments that were not valid JSON, how often the project's checks failed and went back to the model, the guidance notes given (and which), whether it ended verified, tokens and time. It writes `bench/results/<time>.json` and a Markdown report beside it, compared with the newest earlier result that shares a task with it, on the tasks both share, and exits with 1 when that pass rate dropped. So a run of the hard set is never set against one of the basic set. Results name the model only, never the server.
+Run it from the repository folder. Each task runs headless inside a fresh git copy (in the system temp folder, or `--work` / `KYRO_BENCH_WORK`), in Bypass mode (full) unless its `meta.json` says otherwise, using the model from your settings. A run records pass or fail, steps, tool calls and tool errors, tool calls read from text, arguments that were not valid JSON, how often the project's checks failed and went back to the model, the guidance notes given (and which), whether it ended verified, tokens and time. Each result also lists every tool call in order (`calls`: the tool, Kyro's line for what it did, the subagent that made it, whether it failed) and the skills loaded with the skill tool (`skills`), and its report says which tools were called how often. It writes `bench/results/<time>.json` and a Markdown report beside it, compared with the newest earlier result that shares a task with it, on the tasks both share, and exits with 1 when that pass rate dropped. So a run of the hard set is never set against one of the basic set. Results name the model only, never the server.
 
-`--set` takes `basic`, `hard` or `all`. `--tasks` finds a task in any set. Some hard tasks need Go, Node or Python 3; one whose program is not on the computer is left out, and the run says so.
+`--set` takes `basic`, `hard` or `all`. `--tasks` finds a task in any set, and `--tasks @file` takes the names in a file, one a line. `--skills built-in` gives the model the skill tool with Kyro's built-in skills (`git`, `create-skill` and the rest) and their list in the system prompt, as every session has them; without it a task has no skill tool, as in results from before it. None of your own skills, MCP servers or plugins are used either way, so runs are the same on every computer. Some hard tasks need Go, Node or Python 3; one whose program is not on the computer is left out, and the run says so.
 
 ## The hard set
 
@@ -61,6 +61,65 @@ kyro bench report <C>.json --against <B>.json  # the files are in bench/results/
 ```
 
 Both versions have to run the same tasks: use one copy of the `bench/` folder for both (`--dir`). A Kyro from before there were sets stops at the new fields of `meta.json` with a message.
+
+## Which tool the model picks: toolpick
+
+`kyro bench toolpick` measures tool choice on its own. A case is one point in a conversation (a project, the messages so far, the user's next message) with the calls that are right there. Kyro sends the request a session would send at that point (its system prompt for the project, the built-in skills, every tool, the reasoning level, the notes a turn adds) and scores the model's one reply exactly: none of its calls runs, so a case costs one model call and a few seconds.
+
+```sh
+kyro bench toolpick list                                   # the cases, with what is right and their tags
+kyro bench toolpick run --model "Kyro Cloud/Sparky"        # every case once; results in bench/results/toolpick/
+kyro bench toolpick run --tags jobs,git --repeat 3         # the cases with those tags, three times each
+kyro bench toolpick run --cases jobs-stop-typed,git-commit
+kyro bench toolpick report                                 # the latest result
+kyro bench toolpick report new.json --against old.json     # two arms, case by case
+```
+
+A reply's outcome is `right`, or why not: `wrong_tool` (another tool first, or the right one with other arguments), `forbidden` (a call the case forbids anywhere in the reply, such as a clone after the user said no), `no_call`, `promise` (no call, and the last sentence says what it will do: "Let me check the files."), `text_call` (the call came written as text; the report also counts those whose tool was right), `called` (a call where the right reply has none), `cut` (the output limit came first) or `error`. The result keeps each reply's calls with their arguments, the start of its words, tokens, reasoning length and time; the report gives the rate with its 95% interval, the outcomes, each tag's and each case's rate, and what every wrong pick was.
+
+### The cases
+
+`bench/toolpick/cases/*.json`, each a list. A case has an `id`, `why` (what it tests and where it comes from), `tags`, a `project` (a folder of `bench/toolpick/projects`, or `task:<name>` for a bench task's files; `changed` writes files after the first commit, as work not yet committed), a `history` (`user`, `assistant` with `calls`, and `tool` messages, each answering the next call; `read` fills a result with a project file as `read_file` shows it; `$ROOT` and `$TMP` are the project and the case's temporary folder), the `prompt` ("" sends the history as it stands) and what is right: `expect`, the first call's patterns (`{"tool": "jobs", "args": {"action": "^stop$"}}`: `a|b` names several tools, each argument is matched as text by a regular expression that ignores case), `no_call` when a reply with no call is right, and `forbid`, calls that fail the case wherever they come. A `kind: "raw"` case is another app's: the system prompt and tools of `bench/toolpick/raw/<raw>.json`, sent as they are with no project.
+
+| Tags | What they ask |
+| --- | --- |
+| `jobs` | a background job stopped, listed, waited for and read with the jobs tool, a server started with `is_background` |
+| `git` | the git skill loaded before a commit, push, pull request, tag or branch; two controls where plain git answers |
+| `skills` | no clone or download after the user's no to a skill; an install from a link; `create-skill` and `create-command` |
+| `promise`, `look-first`, `search` | the first step of a bench task is a call; a question is read from the code; a large log is searched |
+| `text-call` | after Kyro's note, the call comes as a tool call |
+| `verify`, `screenshot`, `agents`, `memory`, `instructions`, `web`, `no-call` | the project's checks through verify, a page pictured, a reviewer for fresh eyes, memory saved and searched, a rule into KYRO.md, the web for news only, no call for thanks or general knowledge |
+| `console-chat` | the Kyro console's chat (raw): search for news, prices and forecasts, the calculator, the date, memory, no search for code or explanations |
+| `recorded` | failures seen in real runs, named in their `why` |
+
+A case whose history holds Kyro's own words (a job's start, the skill tool's answer to a no) keeps them as Kyro said them when the case was written. `console-chat` is a snapshot of the console's chat tools and its system text (`source` in its file says from which commit): copy them again when the console changes them.
+
+### The agentic subset
+
+`bench/toolpick/agentic.txt` names eight short bench tasks of different tool work, for the pass rate and the time over a whole task, with every call and skill in the result:
+
+```sh
+kyro bench run --tasks @bench/toolpick/agentic.txt --skills built-in --repeat 3 --model "Kyro Cloud/Sparky"
+```
+
+### Arms
+
+An arm is one setting, the rest kept the same: the same model, cases, `--repeat` and `--parallel`. `--label` names the arm in its result and report.
+
+```sh
+M="Kyro Cloud/Sparky"
+kyro bench toolpick run --model "$M" --repeat 3 --label codemode-off
+kyro bench toolpick run --model "$M" --repeat 3 --label codemode-on --codemode
+kyro bench toolpick run --model "$M" --repeat 3 --label effort-xhigh --effort xhigh
+kyro bench toolpick run --model "$M" --repeat 3 --label effort-medium --effort medium
+kyro bench toolpick run --model "$M" --repeat 3 --label effort-low --effort low
+kyro bench toolpick report bench/results/toolpick/<B>.json --against bench/results/toolpick/<A>.json
+kyro bench run --tasks @bench/toolpick/agentic.txt --skills built-in --repeat 3 --model "$M" --effort low
+```
+
+`--effort` is sent as it is (`/effort` lists the model's levels; without it, the setting, or none and the model's default); `--guides off` runs without guidance notes. A codemode arm accepts a `codemode` script where a case's reads are right (the cases list it there). Each arm's result says its model, level, codemode and guidance.
+
+How sure: a rate's interval is Wilson's over the runs. Runs of one case are alike, so with `--repeat` the report also gives the mean of the cases' rates with an interval from resampling the cases, and a comparison's difference is worked out the same way, case by case, with a sign test over the cases that moved. With the 55 cases run three times each, two arms about 8 to 10 points apart are told apart; a smaller difference is no proof either way. An arm of 55 cases three times is 165 calls: on Kyro Cloud's Sparky at its default level (xhigh; it lists low, medium, high and xhigh) a reply took about 2 seconds, so about 6 minutes one at a time; a slower model or a level that thinks longer takes longer.
 
 ## Adding a task
 

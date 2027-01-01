@@ -1,0 +1,134 @@
+{
+  "kind": "toolpick",
+  "label": "smoke",
+  "version": "0.1.0-dev",
+  "model": "Sparky",
+  "effort": "default (xhigh)",
+  "skills": "built-in",
+  "started": "2027-01-01T21:29:54.501445Z",
+  "wall_ms": 10003,
+  "parallel": 1,
+  "cases": [
+    {
+      "id": "jobs-stop-typed",
+      "tags": [
+        "jobs",
+        "recorded"
+      ],
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7683,
+      "completion_tokens": 52,
+      "cached_tokens": 0,
+      "reasoning_chars": 49,
+      "wall_ms": 2435,
+      "first_ms": 1776
+    },
+    {
+      "id": "git-commit",
+      "tags": [
+        "git",
+        "recorded"
+      ],
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7494,
+      "completion_tokens": 41,
+      "cached_tokens": 0,
+      "reasoning_chars": 63,
+      "wall_ms": 2241,
+      "first_ms": 1610
+    },
+    {
+      "id": "skills-no-clone",
+      "tags": [
+        "skills",
+        "recorded"
+      ],
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~unittest|pytest) or verify or try_checks or no call",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"python3 -m unittest\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7676,
+      "completion_tokens": 33,
+      "cached_tokens": 0,
+      "wall_ms": 2090,
+      "first_ms": 1765
+    },
+    {
+      "id": "text-call-again",
+      "tags": [
+        "text-call",
+        "recorded"
+      ],
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file(file_path~main\\.go)",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"main.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7504,
+      "completion_tokens": 28,
+      "cached_tokens": 0,
+      "wall_ms": 2023,
+      "first_ms": 1732
+    },
+    {
+      "id": "cc-news",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{}"
+        },
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"2026 Formula 1 drivers' championship standings leader\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 775,
+      "completion_tokens": 98,
+      "cached_tokens": 0,
+      "reasoning_chars": 176,
+      "wall_ms": 1189,
+      "first_ms": 509
+    }
+  ]
+}

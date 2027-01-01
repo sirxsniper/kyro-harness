@@ -419,6 +419,10 @@ type Agent struct {
 
 	files review.History // what each turn did to the files, for /diff (guarded by mu)
 
+	// replyProbe takes the main conversation's next reply for FirstReply,
+	// which ends the turn there (nil: none waits; guarded by mu).
+	replyProbe func(*provider.Result)
+
 	inboxMu sync.Mutex
 	words   []string               // what the user wrote this turn (guarded by inboxMu)
 	inbox   []string               // what the user wrote during the turn, unread
@@ -2065,6 +2069,9 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		}
 		if res.TextToolCall {
 			a.cfg.Log.Event("text_tool_call", len(res.ToolCalls))
+		}
+		if a.takeProbe(res) {
+			return nil // FirstReply's: no call runs, nothing follows
 		}
 		end.Tools += len(res.ToolCalls)
 		if draft != "" {

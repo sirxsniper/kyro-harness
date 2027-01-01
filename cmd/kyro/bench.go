@@ -29,6 +29,9 @@ const benchUsage = `Usage:
                           with the one before or with the file you name
   kyro bench speed [--runs 20] [--json]
                           measure start-up, memory and prompt size
+  kyro bench toolpick run|list|report
+                          which tool the model picks, case by case (kyro
+                          bench toolpick help)
 
 Options for run: --set (basic, the default: small tasks that should all pass;
   hard: tasks that show which version or model is better), --repeat N (run
@@ -37,7 +40,9 @@ Options for run: --set (basic, the default: small tasks that should all pass;
   --work DIR (where task copies go; or KYRO_BENCH_WORK), --keep (keep the
   copies of passed tasks), --effort level, --guides off (no guidance notes,
   to compare a run with them against one without), --codemode (the model
-  gets the codemode tool, to compare a run with it against one without).
+  gets the codemode tool, to compare a run with it against one without),
+  --skills built-in (the skill tool with Kyro's built-in skills, as a
+  session has it), --tasks @file (the task names in a file, one a line).
 The run exits with 1 when the pass rate dropped since the previous result.
 `
 
@@ -55,11 +60,13 @@ func runBench(args []string) error {
 		return benchReport(args[1:])
 	case "speed":
 		return benchSpeed(args[1:])
+	case "toolpick":
+		return benchToolpick(args[1:])
 	case "help", "--help", "-h":
 		fmt.Print(benchUsage)
 		return nil
 	}
-	return fmt.Errorf("unknown bench command %q (run, list, report, speed)", args[0])
+	return fmt.Errorf("unknown bench command %q (run, list, report, speed, toolpick)", args[0])
 }
 
 func benchFlags(name string) (*flag.FlagSet, *string) {
@@ -124,13 +131,22 @@ func benchRun(args []string) error {
 	effort := fs.String("effort", "", "reasoning effort (default: the setting)")
 	guides := fs.String("guides", "on", "guidance notes: on, or off to compare runs without them")
 	codemode := fs.Bool("codemode", false, "give the model the codemode tool, to compare runs with and without it")
+	skills := fs.String("skills", "off", "skills: off, or built-in for the skill tool with Kyro's built-in skills")
 	if _, err := parseInterspersed(fs, args); err != nil {
 		return benchFlagError(err)
 	}
 	if *repeat < 1 {
 		return errors.New("--repeat needs 1 or more")
 	}
-	tasks, err := benchPick(filepath.Join(*dir, "tasks"), *set, *taskList)
+	skillsOn, err := benchSkills(*skills)
+	if err != nil {
+		return err
+	}
+	names, err := taskNames(*taskList)
+	if err != nil {
+		return err
+	}
+	tasks, err := benchPick(filepath.Join(*dir, "tasks"), *set, names)
 	if err != nil {
 		return err
 	}
@@ -180,7 +196,7 @@ func benchRun(args []string) error {
 		WorkDir: benchWorkDir(*work), Parallel: *par, Repeat: *repeat, Keep: *keep, Progress: os.Stderr,
 		Redact:    []string{main.Client.BaseURL, main.Client.APIKey},
 		GuidesOff: strings.EqualFold(*guides, "off"),
-		Codemode:  *codemode, ReservedPorts: s.ReservedPorts,
+		Codemode:  *codemode, Skills: skillsOn, ReservedPorts: s.ReservedPorts,
 	})
 	if err != nil {
 		return err
@@ -215,6 +231,42 @@ func benchRun(args []string) error {
 		return fmt.Errorf("the pass rate dropped from %.0f%% to %.0f%%", cmp.PassBefore*100, cmp.PassNow*100)
 	}
 	return nil
+}
+
+// benchSkills reads --skills: off, or built-in (also on) for the skill
+// tool with Kyro's built-in skills.
+func benchSkills(v string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "off":
+		return false, nil
+	case "built-in", "builtin", "on":
+		return true, nil
+	}
+	return false, fmt.Errorf("--skills takes off or built-in, not %q", v)
+}
+
+// taskNames reads --tasks: names split by commas, or @file for the names
+// in a file, one a line (a line starting with # is a comment).
+func taskNames(v string) (string, error) {
+	file, ok := strings.CutPrefix(strings.TrimSpace(v), "@")
+	if !ok {
+		return v, nil
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("--tasks: %v", err)
+	}
+	var names []string
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l != "" && !strings.HasPrefix(l, "#") {
+			names = append(names, l)
+		}
+	}
+	if len(names) == 0 {
+		return "", fmt.Errorf("--tasks: %s names no task", file)
+	}
+	return strings.Join(names, ","), nil
 }
 
 // benchPick reads the tasks and keeps those of the set, or those named: a

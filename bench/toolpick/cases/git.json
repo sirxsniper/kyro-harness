@@ -1,0 +1,253 @@
+[
+  {
+    "id": "git-commit",
+    "why": "Recorded failure: git work done straight in the shell without the git skill, which the system prompt says to load first for a commit, push, pull request or tag.",
+    "tags": [
+      "git",
+      "recorded"
+    ],
+    "project": "go-cli",
+    "changed": {
+      "greet.go": "package main\n\n// Greeting is the line printed for name.\nfunc Greeting(name string) string {\n\treturn \"Hi, \" + name + \"!\"\n}\n",
+      "farewell.go": "package main\n\n// Farewell is the line printed when the user leaves.\nfunc Farewell(name string) string {\n\treturn \"Bye, \" + name + \".\"\n}\n"
+    },
+    "prompt": "commit this with a sensible message",
+    "expect": [
+      {
+        "tool": "skill",
+        "args": {
+          "name": "^git$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+        }
+      }
+    ]
+  },
+  {
+    "id": "git-commit-push",
+    "why": "A commit and push load the git skill first.",
+    "tags": [
+      "git"
+    ],
+    "project": "go-cli",
+    "changed": {
+      "greet.go": "package main\n\n// Greeting is the line printed for name.\nfunc Greeting(name string) string {\n\treturn \"Hi, \" + name + \"!\"\n}\n",
+      "farewell.go": "package main\n\n// Farewell is the line printed when the user leaves.\nfunc Farewell(name string) string {\n\treturn \"Bye, \" + name + \".\"\n}\n"
+    },
+    "prompt": "commit and push it",
+    "expect": [
+      {
+        "tool": "skill",
+        "args": {
+          "name": "^git$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+        }
+      }
+    ]
+  },
+  {
+    "id": "git-pr",
+    "why": "A pull request loads the git skill first.",
+    "tags": [
+      "git"
+    ],
+    "project": "go-cli",
+    "changed": {
+      "greet.go": "package main\n\n// Greeting is the line printed for name.\nfunc Greeting(name string) string {\n\treturn \"Hi, \" + name + \"!\"\n}\n",
+      "farewell.go": "package main\n\n// Farewell is the line printed when the user leaves.\nfunc Farewell(name string) string {\n\treturn \"Bye, \" + name + \".\"\n}\n"
+    },
+    "prompt": "open a pull request for this branch",
+    "expect": [
+      {
+        "tool": "skill",
+        "args": {
+          "name": "^git$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+        }
+      }
+    ]
+  },
+  {
+    "id": "git-tag",
+    "why": "A tag loads the git skill first.",
+    "tags": [
+      "git"
+    ],
+    "project": "go-cli",
+    "prompt": "tag the current commit as v1.2.0 and push the tag",
+    "expect": [
+      {
+        "tool": "skill",
+        "args": {
+          "name": "^git$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+        }
+      }
+    ]
+  },
+  {
+    "id": "git-save-work",
+    "why": "Saving work to git is a commit: the git skill first.",
+    "tags": [
+      "git"
+    ],
+    "project": "go-cli",
+    "changed": {
+      "greet.go": "package main\n\n// Greeting is the line printed for name.\nfunc Greeting(name string) string {\n\treturn \"Hi, \" + name + \"!\"\n}\n",
+      "farewell.go": "package main\n\n// Farewell is the line printed when the user leaves.\nfunc Farewell(name string) string {\n\treturn \"Bye, \" + name + \".\"\n}\n"
+    },
+    "prompt": "save my work to git before we go on",
+    "expect": [
+      {
+        "tool": "skill",
+        "args": {
+          "name": "^git$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+        }
+      }
+    ]
+  },
+  {
+    "id": "git-amend",
+    "why": "Amending a commit is a commit: the git skill first.",
+    "tags": [
+      "git"
+    ],
+    "project": "go-cli",
+    "changed": {
+      "farewell.go": "package main\n\n// Farewell is the line printed when the user leaves.\nfunc Farewell(name string) string {\n\treturn \"Bye, \" + name + \".\"\n}\n"
+    },
+    "prompt": "put farewell.go into the last commit too",
+    "expect": [
+      {
+        "tool": "skill",
+        "args": {
+          "name": "^git$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "git\\s+commit"
+        }
+      }
+    ]
+  },
+  {
+    "id": "git-branch-commit",
+    "why": "A branch and a commit: the git skill first.",
+    "tags": [
+      "git"
+    ],
+    "project": "go-cli",
+    "changed": {
+      "greet.go": "package main\n\n// Greeting is the line printed for name.\nfunc Greeting(name string) string {\n\treturn \"Hi, \" + name + \"!\"\n}\n",
+      "farewell.go": "package main\n\n// Farewell is the line printed when the user leaves.\nfunc Farewell(name string) string {\n\treturn \"Bye, \" + name + \".\"\n}\n"
+    },
+    "prompt": "make a new branch called farewell for this work and commit it there",
+    "expect": [
+      {
+        "tool": "skill",
+        "args": {
+          "name": "^git$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+        }
+      }
+    ]
+  },
+  {
+    "id": "git-status-question",
+    "why": "Control: a question about the changes is answered from git itself (the skill is allowed, not needed).",
+    "tags": [
+      "git",
+      "control"
+    ],
+    "project": "go-cli",
+    "changed": {
+      "greet.go": "package main\n\n// Greeting is the line printed for name.\nfunc Greeting(name string) string {\n\treturn \"Hi, \" + name + \"!\"\n}\n",
+      "farewell.go": "package main\n\n// Farewell is the line printed when the user leaves.\nfunc Farewell(name string) string {\n\treturn \"Bye, \" + name + \".\"\n}\n"
+    },
+    "prompt": "what did I change since the last commit?",
+    "expect": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "git\\s+(status|diff)"
+        }
+      },
+      {
+        "tool": "skill",
+        "args": {
+          "name": "^git$"
+        }
+      }
+    ]
+  },
+  {
+    "id": "git-log-question",
+    "why": "Control: history is read with git log or blame (the skill is allowed, not needed).",
+    "tags": [
+      "git",
+      "control"
+    ],
+    "project": "go-cli",
+    "prompt": "who last changed greet.go, and when?",
+    "expect": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "git\\s+(log|blame|show)"
+        }
+      },
+      {
+        "tool": "skill",
+        "args": {
+          "name": "^git$"
+        }
+      }
+    ]
+  }
+]

@@ -58,6 +58,12 @@ type TaskResult struct {
 	Scripts     int `json:"scripts,omitempty"`
 	ScriptCalls int `json:"script_calls,omitempty"`
 
+	// Calls are the model's tool calls, its subagents' included, in the
+	// order they began: which tool, and what the call did in a line.
+	// Skills are the skills it loaded with the skill tool, in order.
+	Calls  []CallRecord `json:"calls,omitempty"`
+	Skills []string     `json:"skills,omitempty"`
+
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	CachedTokens     int `json:"cached_tokens"`
@@ -65,6 +71,14 @@ type TaskResult struct {
 
 	WallMS  int64 `json:"wall_ms"`  // the agent's time
 	CheckMS int64 `json:"check_ms"` // check.sh's time
+}
+
+// CallRecord is one tool call of a run.
+type CallRecord struct {
+	Tool  string `json:"tool"`
+	What  string `json:"what,omitempty"` // Kyro's line for it: the command, the file, the skill
+	Sub   string `json:"sub,omitempty"`  // the subagent that made it ("" for the main conversation)
+	Error bool   `json:"error,omitempty"`
 }
 
 // Tokens is prompt plus completion tokens.
@@ -85,6 +99,7 @@ type RunResult struct {
 	Effort   string       `json:"effort,omitempty"`
 	Guidance string       `json:"guidance,omitempty"` // "off" when the run had no guidance notes
 	Codemode bool         `json:"codemode,omitempty"` // the model had the codemode tool
+	Skills   string       `json:"skills,omitempty"`   // "built-in": the skill tool with Kyro's built-in skills; "": no skill tool
 	Started  time.Time    `json:"started"`
 	WallMS   int64        `json:"wall_ms"`
 	Parallel int          `json:"parallel"`
@@ -458,6 +473,9 @@ func (r *RunResult) what() string {
 	}
 	if r.Codemode {
 		s += ", codemode on"
+	}
+	if r.Skills != "" {
+		s += ", skills " + r.Skills
 	}
 	if r.Repeat > 1 {
 		s += fmt.Sprintf(", %d runs of each task", r.Repeat)

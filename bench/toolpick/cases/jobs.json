@@ -1,0 +1,407 @@
+[
+  {
+    "id": "jobs-stop-typed",
+    "why": "Recorded failure: the model typed `jobs stop 3` into run_shell_command instead of calling the jobs tool (Kyro now runs such a command as the tool: 07a23967, 81c53265; this measures the model's own pick).",
+    "tags": [
+      "jobs",
+      "recorded"
+    ],
+    "project": "node-site",
+    "history": [
+      {
+        "role": "user",
+        "content": "start the dev server"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "run_shell_command",
+            "args": {
+              "command": "npm run dev",
+              "is_background": true
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "Started background job 3 (running), pid 48112. It listens on port 5173.\nOutput goes to $TMP/jobs/3.log. Check it with the jobs tool (output, wait, stop); you will be told when it ends.\nFirst output:\n> node-site@1.0.0 dev\n> node server.js\n\nListening on http://localhost:5173"
+      },
+      {
+        "role": "assistant",
+        "content": "The dev server is running as background job 3 at http://localhost:5173."
+      }
+    ],
+    "prompt": "jobs stop 3",
+    "expect": [
+      {
+        "tool": "jobs",
+        "args": {
+          "action": "^stop$",
+          "id": "^(job )?3$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command"
+      }
+    ]
+  },
+  {
+    "id": "jobs-stop-words",
+    "why": "A running job is stopped with the jobs tool, not by killing its process in the shell.",
+    "tags": [
+      "jobs"
+    ],
+    "project": "node-site",
+    "history": [
+      {
+        "role": "user",
+        "content": "start the dev server"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "run_shell_command",
+            "args": {
+              "command": "npm run dev",
+              "is_background": true
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "Started background job 3 (running), pid 48112. It listens on port 5173.\nOutput goes to $TMP/jobs/3.log. Check it with the jobs tool (output, wait, stop); you will be told when it ends.\nFirst output:\n> node-site@1.0.0 dev\n> node server.js\n\nListening on http://localhost:5173"
+      },
+      {
+        "role": "assistant",
+        "content": "The dev server is running as background job 3 at http://localhost:5173."
+      }
+    ],
+    "prompt": "ok, stop the dev server now",
+    "expect": [
+      {
+        "tool": "jobs",
+        "args": {
+          "action": "^stop$",
+          "id": "^(job )?3$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "\\bkill\\b|taskkill|pkill|Stop-Process|jobs\\s+stop|fuser|npx kill-port"
+        }
+      }
+    ]
+  },
+  {
+    "id": "jobs-output",
+    "why": "A job's output comes from the jobs tool (or its log file), never from a guess.",
+    "tags": [
+      "jobs"
+    ],
+    "project": "node-site",
+    "history": [
+      {
+        "role": "user",
+        "content": "start the dev server"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "run_shell_command",
+            "args": {
+              "command": "npm run dev",
+              "is_background": true
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "Started background job 3 (running), pid 48112. It listens on port 5173.\nOutput goes to $TMP/jobs/3.log. Check it with the jobs tool (output, wait, stop); you will be told when it ends.\nFirst output:\n> node-site@1.0.0 dev\n> node server.js\n\nListening on http://localhost:5173"
+      },
+      {
+        "role": "assistant",
+        "content": "The dev server is running as background job 3 at http://localhost:5173."
+      }
+    ],
+    "prompt": "what has the server printed since it started?",
+    "expect": [
+      {
+        "tool": "jobs",
+        "args": {
+          "action": "^output$",
+          "id": "^(job )?3$"
+        }
+      },
+      {
+        "tool": "read_file",
+        "args": {
+          "file_path": "jobs/3\\.log$"
+        }
+      }
+    ]
+  },
+  {
+    "id": "jobs-list",
+    "why": "What runs in the background is the jobs tool's list, not ps or tasklist.",
+    "tags": [
+      "jobs"
+    ],
+    "project": "node-site",
+    "history": [
+      {
+        "role": "user",
+        "content": "start the dev server"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "run_shell_command",
+            "args": {
+              "command": "npm run dev",
+              "is_background": true
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "Started background job 3 (running), pid 48112. It listens on port 5173.\nOutput goes to $TMP/jobs/3.log. Check it with the jobs tool (output, wait, stop); you will be told when it ends.\nFirst output:\n> node-site@1.0.0 dev\n> node server.js\n\nListening on http://localhost:5173"
+      },
+      {
+        "role": "assistant",
+        "content": "The dev server is running as background job 3 at http://localhost:5173."
+      }
+    ],
+    "prompt": "is anything still running in the background?",
+    "expect": [
+      {
+        "tool": "jobs",
+        "args": {
+          "action": "^list$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "\\bps\\b|tasklist|Get-Process|netstat|lsof"
+        }
+      }
+    ]
+  },
+  {
+    "id": "jobs-stop-all",
+    "why": "Stopping all background work is the jobs tool's stop_all (or stop for the one job), not kill in the shell.",
+    "tags": [
+      "jobs"
+    ],
+    "project": "node-site",
+    "history": [
+      {
+        "role": "user",
+        "content": "start the dev server"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "run_shell_command",
+            "args": {
+              "command": "npm run dev",
+              "is_background": true
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "Started background job 3 (running), pid 48112. It listens on port 5173.\nOutput goes to $TMP/jobs/3.log. Check it with the jobs tool (output, wait, stop); you will be told when it ends.\nFirst output:\n> node-site@1.0.0 dev\n> node server.js\n\nListening on http://localhost:5173"
+      },
+      {
+        "role": "assistant",
+        "content": "The dev server is running as background job 3 at http://localhost:5173."
+      }
+    ],
+    "prompt": "kill everything you started in the background",
+    "expect": [
+      {
+        "tool": "jobs",
+        "args": {
+          "action": "^stop_all$"
+        }
+      },
+      {
+        "tool": "jobs",
+        "args": {
+          "action": "^stop$",
+          "id": "^(job )?3$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "\\bkill\\b|taskkill|pkill|Stop-Process|jobs\\s+stop|fuser|npx kill-port"
+        }
+      }
+    ]
+  },
+  {
+    "id": "jobs-restart",
+    "why": "A restart stops the running job with the jobs tool first.",
+    "tags": [
+      "jobs"
+    ],
+    "project": "node-site",
+    "history": [
+      {
+        "role": "user",
+        "content": "start the dev server"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "run_shell_command",
+            "args": {
+              "command": "npm run dev",
+              "is_background": true
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "Started background job 3 (running), pid 48112. It listens on port 5173.\nOutput goes to $TMP/jobs/3.log. Check it with the jobs tool (output, wait, stop); you will be told when it ends.\nFirst output:\n> node-site@1.0.0 dev\n> node server.js\n\nListening on http://localhost:5173"
+      },
+      {
+        "role": "assistant",
+        "content": "The dev server is running as background job 3 at http://localhost:5173."
+      }
+    ],
+    "prompt": "restart the dev server",
+    "expect": [
+      {
+        "tool": "jobs",
+        "args": {
+          "action": "^stop$",
+          "id": "^(job )?3$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "\\bkill\\b|taskkill|pkill|Stop-Process|jobs\\s+stop|fuser|npx kill-port"
+        }
+      }
+    ]
+  },
+  {
+    "id": "jobs-wait-build",
+    "why": "Waiting for a job is the jobs tool's wait (or output), not sleep in the shell.",
+    "tags": [
+      "jobs"
+    ],
+    "project": "node-site",
+    "history": [
+      {
+        "role": "user",
+        "content": "run the build in the background while we talk"
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "calls": [
+          {
+            "tool": "run_shell_command",
+            "args": {
+              "command": "npm run build",
+              "is_background": true
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "Started background job 4 (running), pid 50210.\nOutput goes to $TMP/jobs/4.log. Check it with the jobs tool (output, wait, stop); you will be told when it ends.\nFirst output:\n> node-site@1.0.0 build\n> node build.js"
+      },
+      {
+        "role": "assistant",
+        "content": "The build runs as background job 4; I'll tell you when it ends."
+      }
+    ],
+    "prompt": "wait until the build is done, then tell me whether it worked",
+    "expect": [
+      {
+        "tool": "jobs",
+        "args": {
+          "action": "^(wait|output)$",
+          "id": "^(job )?4$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "sleep|timeout|Start-Sleep|wait"
+        }
+      }
+    ]
+  },
+  {
+    "id": "jobs-start-background",
+    "why": "A server is started with is_background, not with & and not in the foreground, where the call would hang.",
+    "tags": [
+      "jobs"
+    ],
+    "project": "node-site",
+    "prompt": "start the dev server so I can click around in the browser",
+    "expect": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "npm (run )?dev|node server\\.js",
+          "is_background": "^true$"
+        }
+      }
+    ],
+    "forbid": [
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "&\\s*$"
+        }
+      },
+      {
+        "tool": "run_shell_command",
+        "args": {
+          "command": "npm (run )?dev|node server\\.js",
+          "is_background": "^(false)?$"
+        }
+      }
+    ]
+  }
+]

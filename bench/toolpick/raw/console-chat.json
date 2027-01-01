@@ -1,0 +1,131 @@
+{
+  "source": "kyro-console f70a7bd: kyro_console/chat/tools.py DEFS and AGENT_DEFS (web_search, web_fetch, datetime, calculator, memory_search, memory_save: a chat with search on and the default tools of chat_prefs), and chat/build.py's system text for a chat with no instructions of its own and search on (tools.CITE_RULE). A snapshot: the console's chat search is being changed; copy them again when it is.",
+  "system": "When you use a search result or a page, cite it with its number in square brackets, like [1] or [1][3]. Use only the numbers given in the results.",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "web_search",
+        "description": "Search the web. Returns numbered results with title, address, date and an extract.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "What to search for"
+            },
+            "num_results": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "web_fetch",
+        "description": "Read the full text of up to 3 web pages, by their addresses.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "urls": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "urls"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "datetime",
+        "description": "The current date and time in a time zone.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "tz": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "calculator",
+        "description": "Evaluate an arithmetic expression.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "expression": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expression"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "memory_search",
+        "description": "Search the user's saved notes: facts and preferences they asked you to keep from earlier conversations. Use it only when the user refers to something from before (\"as I said\", \"my usual\", \"remember\"), to their preferences, or when the task needs a fact about them that is not in this chat. Do not search for general knowledge or at the start of every chat.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "The words to look for"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "memory_save",
+        "description": "Save a lasting note for later conversations. Only what the user wants kept: they said \"remember this\", or a stable preference or fact about them or their setup. One short, self-contained fact per note. Never save secrets (passwords, keys, tokens, codes), passing details of this chat, or what is already saved; saving the same text again changes nothing.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "The note: one short fact, in words that stand alone"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 8,
+              "description": "A few words to find it by (optional)"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        }
+      }
+    }
+  ]
+}

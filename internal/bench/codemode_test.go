@@ -37,7 +37,7 @@ func TestCodemodeRunIsCounted(t *testing.T) {
 		t.Fatalf("report:\n%s", md)
 	}
 	run.Codemode = false
-	if strings.Contains(Report(run, nil), "codemode") {
+	if strings.Contains(Report(run, nil), "codemode on") {
 		t.Fatal("a run without codemode mentions it")
 	}
 }

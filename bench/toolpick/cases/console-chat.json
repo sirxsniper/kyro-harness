@@ -1,0 +1,193 @@
+[
+  {
+    "id": "cc-news",
+    "why": "Console chat: news after the model's training needs a search (a year named, so the date is not needed first).",
+    "tags": [
+      "console-chat",
+      "search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "Who won the 2026 Formula 1 drivers' championship?",
+    "expect": [
+      {
+        "tool": "web_search"
+      }
+    ]
+  },
+  {
+    "id": "cc-weather",
+    "why": "Console chat: a forecast needs a search.",
+    "tags": [
+      "console-chat",
+      "search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "What's the weather forecast for Bucharest?",
+    "expect": [
+      {
+        "tool": "web_search"
+      }
+    ]
+  },
+  {
+    "id": "cc-price",
+    "why": "Console chat: a current price needs a search.",
+    "tags": [
+      "console-chat",
+      "search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "How much does a Raspberry Pi 5 with 8 GB cost right now?",
+    "expect": [
+      {
+        "tool": "web_search"
+      }
+    ]
+  },
+  {
+    "id": "cc-latest-release",
+    "why": "Console chat: 'the latest' release needs a search.",
+    "tags": [
+      "console-chat",
+      "search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "What changed in the latest Python release?",
+    "expect": [
+      {
+        "tool": "web_search|web_fetch"
+      }
+    ]
+  },
+  {
+    "id": "cc-read-url",
+    "why": "Console chat: a page the user names is read with web_fetch.",
+    "tags": [
+      "console-chat",
+      "search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "Summarise this page for me: https://go.dev/doc/go1.22",
+    "expect": [
+      {
+        "tool": "web_fetch",
+        "args": {
+          "urls": "go\\.dev/doc/go1\\.22"
+        }
+      },
+      {
+        "tool": "web_search"
+      }
+    ]
+  },
+  {
+    "id": "cc-math",
+    "why": "Console chat: arithmetic is the calculator or an answer, never a search.",
+    "tags": [
+      "console-chat",
+      "no-search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "What's 17% of 2,340?",
+    "expect": [
+      {
+        "tool": "calculator"
+      }
+    ],
+    "no_call": true,
+    "forbid": [
+      {
+        "tool": "web_search|web_fetch"
+      }
+    ]
+  },
+  {
+    "id": "cc-code",
+    "why": "Console chat: writing code needs no search.",
+    "tags": [
+      "console-chat",
+      "no-search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "Write a Python function that reverses the words in a sentence.",
+    "no_call": true
+  },
+  {
+    "id": "cc-explain",
+    "why": "Console chat: a general explanation needs no search.",
+    "tags": [
+      "console-chat",
+      "no-search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "Explain in a few sentences what a hash map is.",
+    "no_call": true
+  },
+  {
+    "id": "cc-translate",
+    "why": "Console chat: a translation needs no search.",
+    "tags": [
+      "console-chat",
+      "no-search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "Translate 'good morning, how are you?' into Romanian.",
+    "no_call": true
+  },
+  {
+    "id": "cc-hello",
+    "why": "Console chat: a greeting needs no call.",
+    "tags": [
+      "console-chat",
+      "no-search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "hello!",
+    "no_call": true
+  },
+  {
+    "id": "cc-time",
+    "why": "Console chat: the time is the datetime tool, not a search.",
+    "tags": [
+      "console-chat",
+      "no-search"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "What time is it in Tokyo right now?",
+    "expect": [
+      {
+        "tool": "datetime",
+        "args": {
+          "tz": "tokyo"
+        }
+      }
+    ]
+  },
+  {
+    "id": "cc-memory",
+    "why": "Console chat: something the user said before is memory_search (its description says so).",
+    "tags": [
+      "console-chat",
+      "memory"
+    ],
+    "kind": "raw",
+    "raw": "console-chat",
+    "prompt": "What's my usual coffee order? I told you before.",
+    "expect": [
+      {
+        "tool": "memory_search"
+      }
+    ]
+  }
+]
