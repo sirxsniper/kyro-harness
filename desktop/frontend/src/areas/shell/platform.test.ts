@@ -62,22 +62,26 @@ describe("the title bar on a Mac", () => {
     }
     return render(TitleBar).body.replace(/<!--[^>]*-->/g, "");
   };
+  /** The header's classes (with the component's own hash among them). */
+  const classes = (html: string) => (/<header class="([^"]*)"/.exec(html)?.[1] ?? "").split(/\s+/);
 
   it("leaves the traffic lights their room and draws no caption buttons", () => {
     const mac = bar("mac");
-    expect(mac).toMatch(/<header class="titlebar mac[ "]/);
+    expect(classes(mac)).toEqual(expect.arrayContaining(["titlebar", "mac"]));
+    expect(classes(mac)).not.toContain("full");
     expect(mac).not.toContain('aria-label="Minimise"');
     expect(mac).not.toContain('aria-label="Close"');
     expect(mac).toContain("Search or run a command");
   });
 
   it("gives the room back in full screen, where the lights are away", () => {
-    expect(bar("mac", true)).toMatch(/<header class="titlebar mac full"/);
+    expect(classes(bar("mac", true))).toEqual(expect.arrayContaining(["titlebar", "mac", "full"]));
   });
 
   it("keeps Windows' caption buttons on Windows", () => {
     const win = bar("windows");
-    expect(win).toMatch(/<header class="titlebar"/);
+    expect(classes(win)).toContain("titlebar");
+    expect(classes(win)).not.toContain("mac");
     expect(win).toContain('aria-label="Minimise"');
     expect(win).toContain('aria-label="Maximise"');
     expect(win).toContain('aria-label="Close"');
