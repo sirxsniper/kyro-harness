@@ -19,8 +19,8 @@ Nothing is published: each run keeps two artifacts.
 | `KyroDesktop-macos` | `KyroDesktop-macos-universal.zip` ("Kyro Desktop.app", for Apple silicon and Intel Macs; `-arm64` if the Intel build failed, which the run's summary says), `checksums.txt`, `first-start.png` (the window on the runner, when it could take one) |
 | `kyro-code-macos` | `kyro-code-macos-<version>.zip`: `kyro-darwin-arm64`, `kyro-darwin-amd64` and their `checksums.txt` |
 
-Start a build (the workflow must be on `main` for this; a branch is built
-by its push):
+Start a build (`--ref` names the branch or tag whose workflow and source
+are built):
 
 ```sh
 gh workflow run macos-build.yml -R sirxsniper/kyro-harness --ref main
