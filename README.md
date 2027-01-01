@@ -461,7 +461,7 @@ The file name is its name (or `name:` in the front matter). The body is its role
 
 ## MCP tools on demand
 
-Every tool in the model's list is part of every request. When the MCP servers bring many tools (more than 12, or a lot of description), or a server connects after the conversation started, their tools stay out of the list: the model finds them with `mcp_search` and runs them with `mcp_call`, with the same permission questions as a direct call. The list then never changes during a conversation, so the server's cache is kept. `"mcp_tools": "direct"` in settings lists them all as before; `"on_demand"` always keeps them out.
+Every tool in the model's list is part of every request. When the MCP servers bring many tools (more than 12, or a lot of description), or a server connects after the conversation started, their tools stay out of the list: the model finds them with `mcp_search` and runs them with `mcp_call`, with the same permission questions as a direct call. `mcp_search` ranks the tools by the words of its query (BM25 over each tool's name, description and parameters' names, with plurals and verb forms meeting and a few synonyms such as pr for pull request): any of the words finds a tool, and the 20 best come first. The list then never changes during a conversation, so the server's cache is kept. `"mcp_tools": "direct"` in settings lists them all as before; `"on_demand"` always keeps them out.
 
 ## Formatting after edits
 

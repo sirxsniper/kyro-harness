@@ -48,7 +48,9 @@ func (a *Agent) hideMCP(incoming []tools.Tool) bool {
 	return n > mcpDirectMax || size > mcpDirectSchema
 }
 
-// mcpSearch finds MCP tools by words, with their parameters.
+// mcpSearch finds MCP tools by words, with their parameters, the best
+// first (mcprank.go). Its name, description and schema stay as they are:
+// they are part of the start of every request.
 type mcpSearch struct{ reg *tools.Registry }
 
 func (mcpSearch) Name() string { return "mcp_search" }
@@ -63,36 +65,29 @@ func (mcpSearch) Schema() map[string]any {
 
 func (s mcpSearch) Run(ctx context.Context, env *tools.Env, args map[string]any) tools.Result {
 	q, _ := args["query"].(string)
-	words := strings.Fields(strings.ToLower(q))
-	var b strings.Builder
-	n := 0
+	var all []tools.Tool
 	for _, t := range s.reg.All() {
-		if !isMCPTool(t.Name()) {
-			continue
+		if isMCPTool(t.Name()) {
+			all = append(all, t)
 		}
-		hay := strings.ToLower(t.Name() + " " + t.Description())
-		ok := true
-		for _, w := range words {
-			if !strings.Contains(hay, w) {
-				ok = false
-			}
-		}
-		if !ok {
-			continue
-		}
-		n++
-		if n > 20 {
-			continue
-		}
-		params, _ := json.Marshal(t.Schema())
-		fmt.Fprintf(&b, "%s: %s\n  parameters: %s\n", t.Name(), strings.TrimSpace(t.Description()), params)
 	}
+	found := rankMCP(all, q) // mcprank.go
+	n := len(found)
 	if n == 0 {
 		return tools.Result{Content: "No MCP tool matches; mcp_search with an empty query lists them all.", Display: "no match"}
 	}
-	head := fmt.Sprintf("%d MCP tools match. Run one with mcp_call {\"tool\": \"<name>\", \"arguments\": {...}}.", n)
-	if n > 20 {
-		head += " The first 20:"
+	var b strings.Builder
+	for _, t := range found[:min(n, mcpSearchShown)] {
+		params, _ := json.Marshal(t.Schema())
+		fmt.Fprintf(&b, "%s: %s\n  parameters: %s\n", t.Name(), strings.TrimSpace(t.Description()), params)
+	}
+	head := fmt.Sprintf("%d MCP tools match", n)
+	if len(queryWords(q)) > 0 {
+		head += ", the best first"
+	}
+	head += ". Run one with mcp_call {\"tool\": \"<name>\", \"arguments\": {...}}."
+	if n > mcpSearchShown {
+		head += fmt.Sprintf(" The first %d:", mcpSearchShown)
 	}
 	return tools.Result{Content: head + "\n\n" + b.String(), Display: fmt.Sprintf("%d found", n)}
 }
