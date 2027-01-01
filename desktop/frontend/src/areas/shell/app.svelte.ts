@@ -19,6 +19,15 @@ import { folderName } from "../../lib/ui/format";
 import { tidy } from "../../lib/ui/memory";
 import { crashWords, sameFolder, sessionName } from "./session";
 
+export type Platform = "windows" | "mac" | "linux";
+
+/** The window's look for the backend's GOOS (before boot, the browser's
+ * own): macOS is "mac", and every other system not Windows looks as Linux. */
+export function platformOf(goos: string | undefined, userAgent: string): Platform {
+  const p = goos ?? (userAgent.includes("Windows") ? "windows" : /Macintosh|Mac OS X/.test(userAgent) ? "darwin" : "linux");
+  return p === "windows" ? "windows" : p === "darwin" ? "mac" : "linux";
+}
+
 export type View = "conversation" | "work" | "changes" | "sessions" | "pictures" | "settings";
 export type PopoverName = "" | "options" | "attach" | "context" | "history" | "model" | "machine";
 export type RightTab = "work" | "changes" | "pictures" | "session";
@@ -121,9 +130,10 @@ export class App {
     return this.sessions.active;
   }
 
-  get platform(): "windows" | "linux" {
-    const p = this.info?.platform ?? (navigator.userAgent.includes("Windows") ? "windows" : "linux");
-    return p === "windows" ? "windows" : "linux";
+  /** The window's look: Windows 11's title bar, a Mac's (the system's
+   * traffic lights over the page's bar) or GNOME's header bar. */
+  get platform(): Platform {
+    return platformOf(this.info?.platform, typeof navigator === "undefined" ? "" : navigator.userAgent);
   }
 
   /** Listens to the backend and the window, then boots; call once. */

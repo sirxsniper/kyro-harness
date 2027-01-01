@@ -3,6 +3,9 @@
   // app's name and what it shows, the search that opens the palette, and
   // the caption buttons. The bar is the window's drag area (Wails reads
   // --wails-draggable); a double click maximises, as the system's does.
+  // On a Mac the system draws the traffic lights over the bar's left end
+  // (main.go): the bar leaves them room (none in full screen, where they
+  // are away) and draws no caption buttons of its own.
   import { Icon, Kbd, Tile } from "../../lib/ui";
   import { getApp } from "./app.svelte";
   import { openPalette } from "./actions";
@@ -27,10 +30,11 @@
   );
   const word = $derived(state === "working" ? "Working" : state === "needs_you" ? "Needs you" : state === "done" ? "Done" : "");
   const what = $derived(settings ? "" : setup ? "Set up Kyro Desktop" : s ? [app.title(s), app.projectName(s)].filter(Boolean).join(" · ") : "");
+  const mac = $derived(app.platform === "mac");
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<header class="titlebar" style="--wails-draggable: drag" ondblclick={(e) => (e.target as HTMLElement).closest("button,a,input") || app.backend.window("toggle")}>
+<header class={["titlebar", mac && "mac", mac && app.win.fullscreen && "full"]} style="--wails-draggable: drag" ondblclick={(e) => (e.target as HTMLElement).closest("button,a,input") || app.backend.window("toggle")}>
   <div class="left">
     <Tile size={16} />
     {#if settings}
@@ -50,21 +54,23 @@
     </button>
   {/if}
   <div class="right">
-    <div class="caps" style="--wails-draggable: no-drag">
-      <button type="button" aria-label="Minimise" onclick={() => app.backend.window("minimise")}>
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" stroke-width="1" /></svg>
-      </button>
-      <button type="button" aria-label={app.win.maximised ? "Restore" : "Maximise"} onclick={() => app.backend.window("toggle")}>
-        {#if app.win.maximised}
-          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1" /></svg>
-        {:else}
-          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1" /></svg>
-        {/if}
-      </button>
-      <button type="button" class="close" aria-label="Close" onclick={() => app.backend.window("close")}>
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9" stroke="currentColor" stroke-width="1" /></svg>
-      </button>
-    </div>
+    {#if !mac}
+      <div class="caps" style="--wails-draggable: no-drag">
+        <button type="button" aria-label="Minimise" onclick={() => app.backend.window("minimise")}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" stroke-width="1" /></svg>
+        </button>
+        <button type="button" aria-label={app.win.maximised ? "Restore" : "Maximise"} onclick={() => app.backend.window("toggle")}>
+          {#if app.win.maximised}
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1" /></svg>
+          {:else}
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1" /></svg>
+          {/if}
+        </button>
+        <button type="button" class="close" aria-label="Close" onclick={() => app.backend.window("close")}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M.5.5l9 9M9.5.5l-9 9" stroke="currentColor" stroke-width="1" /></svg>
+        </button>
+      </div>
+    {/if}
   </div>
 </header>
 
@@ -141,6 +147,16 @@
     flex: 1 1 0;
     display: flex;
     justify-content: flex-end;
+  }
+  /* a Mac: the traffic lights take the first 70 px or so */
+  .mac .left {
+    padding-left: 80px;
+  }
+  .mac.full .left {
+    padding-left: 12px;
+  }
+  .mac .right {
+    padding-right: 12px;
   }
   .caps {
     display: flex;
