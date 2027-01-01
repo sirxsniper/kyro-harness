@@ -250,6 +250,11 @@ jobs:
         # What only macOS runs (the login shell's PATH, the editors, Quit):
         # the rest of these packages is tested on Windows.
         working-directory: desktop
+        env:
+          # As package-macos.sh builds the window: no linker notes on versions.
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+          CGO_CFLAGS: "-O2 -mmacosx-version-min=13.0"
+          CGO_LDFLAGS: "-mmacosx-version-min=13.0"
         run: go test -count=1 -v -run 'Mac|Darwin|LoginPath' ./internal/ui
 
       - name: Kyro Desktop.app
@@ -261,20 +266,34 @@ jobs:
           desktop/scripts/package-macos.sh "${args[@]}"
 
       - name: It starts
-        # The window with a throwaway home, for 15 seconds: still running,
-        # and a picture of it (not every runner may take one).
+        # The window with a throwaway home: its page loads and reaches the
+        # app (desktop.log says so, ui.Boot), it is still running 15 seconds
+        # on, and a picture of it is taken (not every runner may take one).
         run: |
           app="$GITHUB_WORKSPACE/out/desktop/Kyro Desktop.app"
           "$app/Contents/MacOS/kyro-desktop-core" --version 2>&1
           home="$RUNNER_TEMP/kd-home"
           mkdir -p "$home"
+          log="$home/logs/desktop/desktop.log"
           KYRO_DESKTOP_HOME="$home" "$app/Contents/MacOS/kyro-desktop" > "$RUNNER_TEMP/kyro-desktop.log" 2>&1 &
           pid=$!
+          booted=""
+          for _ in $(seq 1 60); do
+            if grep -q "a window's page started" "$log" 2>/dev/null; then booted=yes; break; fi
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
           sleep 15
           if ! kill -0 "$pid" 2>/dev/null; then
             wait "$pid" || echo "exit code $?"
             echo "::error::Kyro Desktop did not keep running"
-            cat "$RUNNER_TEMP/kyro-desktop.log"
+            cat "$RUNNER_TEMP/kyro-desktop.log" "$log" 2>/dev/null
+            exit 1
+          fi
+          if [ -z "$booted" ]; then
+            echo "::error::The window's page did not start (no line in desktop.log within 60 s)"
+            cat "$RUNNER_TEMP/kyro-desktop.log" "$log" 2>/dev/null
+            kill -9 "$pid" 2>/dev/null || true
             exit 1
           fi
           screencapture -x "$GITHUB_WORKSPACE/out/desktop/first-start.png" 2>/dev/null ||
@@ -284,8 +303,10 @@ jobs:
           kill "$pid"
           for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
           kill -9 "$pid" 2>/dev/null || true
-          echo "--- its log"
+          echo "--- its output"
           cat "$RUNNER_TEMP/kyro-desktop.log"
+          echo "--- desktop.log"
+          cat "$log"
           echo "--- its home"
           find "$home" -maxdepth 3 | head -40
 

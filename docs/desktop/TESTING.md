@@ -564,8 +564,9 @@ removes it all. Nothing is ever installed for real by a test.
 on a GitHub-hosted one: the frontend's tests, the Mac's own Go tests
 (`go test -run 'Mac|Darwin|LoginPath' ./internal/ui`: the login shell's
 PATH, the editors, Quit), the app (universal, signed ad hoc), and a start
-of 15 s with a throwaway home, still running at the end, with a picture of
-its window. Kyro Code's `kyro-darwin-arm64` and `-amd64` are built, signed
+with a throwaway home: its page loads and reaches the app (desktop.log's
+"a window's page started"), it is still running 15 s on, and a picture of
+its window is kept. Kyro Code's `kyro-darwin-arm64` and `-amd64` are built, signed
 and started there too. Installing and opening them: [MACOS.md](MACOS.md).
 
 ## Known issues the tests found

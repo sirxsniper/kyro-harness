@@ -147,5 +147,6 @@ says `-h` for the rest.
 
 The macOS job also runs the frontend's tests and the Mac's own Go tests
 (`go test -run 'Mac|Darwin|LoginPath' ./internal/ui` in `desktop/`), and
-starts the app for 15 seconds with a throwaway home. The Windows builds
+starts the app with a throwaway home: its page has to load and reach the
+app, and the app to keep running. The Windows builds
 (`desktop-release.yml`, `kyro-code-release.yml`) do not change.
