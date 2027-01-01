@@ -317,6 +317,18 @@ func ShouldQuit(d *Desktop) bool {
 	return false
 }
 
+// Reopen answers a click on the Dock's icon (macOS) while the window is in
+// the background or minimised: it comes back as the tray's Show brings it,
+// the tray's icon gone.
+func Reopen(d *Desktop) {
+	d.sys.mu.Lock()
+	hidden := d.sys.hidden
+	d.sys.mu.Unlock()
+	if hidden || d.win != nil && d.win.IsMinimised() {
+		d.showWindow()
+	}
+}
+
 // quitNow ends every session and the app.
 func (d *Desktop) quitNow() {
 	d.mu.Lock()
