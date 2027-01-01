@@ -98,6 +98,10 @@ func main() {
 		appOpts.ShouldQuit = func() bool { return ui.ShouldQuit(svc) }
 	}
 	app := application.New(appOpts)
+	if runtime.GOOS == "darwin" {
+		// The Dock's icon shows a window in the background again.
+		app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { ui.Reopen(svc) })
+	}
 	// Past New, this is the only Kyro Desktop of this home folder (a second
 	// one hands its arguments to the first and exits inside New): with
 	// --quit there is nothing to close.
