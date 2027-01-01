@@ -1,0 +1,319 @@
+# Kyro Code and Kyro Desktop for macOS, built on a GitHub-hosted Mac and
+# signed ad hoc (codesign -s -): no Apple Developer account, no
+# notarisation, and nothing that expires. They are kept as the run's
+# artifacts; nothing is published, and no tag or release is touched.
+#
+#   kyro-code-macos      kyro-code-macos-<version>.zip: kyro-darwin-arm64 and
+#                        kyro-darwin-amd64 (as scripts/release.sh builds
+#                        them, CGO off), with checksums.txt
+#   KyroDesktop-macos    KyroDesktop-macos-<arch>.zip: "Kyro Desktop.app"
+#                        (desktop/scripts/package-macos.sh; universal, or
+#                        arm64 if the Intel window does not build), with
+#                        checksums.txt and a picture of its first start
+#
+# On a Mac, gh run download <run> -n KyroDesktop-macos (files gh downloads
+# carry no quarantine), then ditto -x -k KyroDesktop-macos-*.zip
+# /Applications. docs/desktop/MACOS.md says more, and how to open a copy a
+# browser downloaded.
+#
+# The Windows builds are desktop-release.yml's and kyro-code-release.yml's;
+# this workflow changes nothing of theirs.
+name: macos-build
+
+on:
+  push:
+    # A change to how the Mac builds are made is built on its branch.
+    branches: ["**"]
+    paths:
+      - .github/workflows/macos-build.yml
+      - desktop/macos/**
+      - desktop/scripts/package-macos.sh
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag, branch or commit to build (empty: the one this run is on)"
+        required: false
+        default: ""
+      version:
+        description: "Kyro Desktop's version to stamp (empty: from a desktop-v<version> tag, else the frontend's package.json as -dev)"
+        required: false
+        default: ""
+      code_version:
+        description: "Kyro Code's version to stamp, a tag like v0.1.82 (empty: from a v* tag, else the source's own)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}-${{ inputs.ref }}
+  cancel-in-progress: true
+
+env:
+  # The toolchain the releases are built with (desktop-release.yml's).
+  GO_VERSION: "1.27.5"
+  # The Node the frontend's lockfile was made with.
+  NODE_VERSION: "24.15.0"
+  GOTOOLCHAIN: local
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  kyro-code:
+    name: Kyro Code for macOS (arm64, amd64)
+    runs-on: macos-latest
+    # GitHub counts the wait for a Mac runner in the job's time.
+    timeout-minutes: 90
+    steps:
+      - name: Version and source
+        id: meta
+        env:
+          REF_INPUT: ${{ inputs.ref }}
+          CODE_VERSION_INPUT: ${{ inputs.code_version }}
+        run: |
+          ref="${REF_INPUT:-$GITHUB_REF_NAME}"
+          ref="${ref#refs/tags/}"
+          # release.sh stamps the tag as it is (v0.1.82); other refs keep the
+          # source's own version unless one is given.
+          version=""
+          if [ -n "$CODE_VERSION_INPUT" ]; then
+            version="v${CODE_VERSION_INPUT#v}"
+          elif printf '%s' "$ref" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            version="$ref"
+          fi
+          if [ -n "$version" ] && ! printf '%s' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::not a version: $version"
+            exit 1
+          fi
+          {
+            echo "ref=$ref"
+            echo "version=$version"
+            echo "name=${version:-dev}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $ref as Kyro Code ${version:-(the version in the source)}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          # Built from nothing a cache could have left.
+          cache: false
+
+      - name: kyro-darwin-arm64 and kyro-darwin-amd64
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          go version
+          # As scripts/release.sh builds them.
+          ld="-s -w"
+          [ -n "$VERSION" ] && ld="$ld -X github.com/sirxsniper/kyro-harness/internal/version.Version=$VERSION"
+          mkdir -p out/kyro-code
+          for arch in arm64 amd64; do
+            echo "Building kyro-darwin-$arch"
+            CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath -buildvcs=false -ldflags "$ld" -o "out/kyro-code/kyro-darwin-$arch" ./cmd/kyro
+          done
+
+      - name: Signed ad hoc
+        working-directory: out/kyro-code
+        run: |
+          for f in kyro-darwin-arm64 kyro-darwin-amd64; do
+            codesign --force --sign - --timestamp=none --identifier uk.skynest.kyro.code "$f"
+            codesign --verify --strict --verbose=2 "$f"
+            codesign --display --verbose=2 "$f" 2>&1 | grep -E '^(Identifier|Format|Signature)'
+            file "$f"
+          done
+
+      - name: It starts
+        working-directory: out/kyro-code
+        run: |
+          echo "$(uname -m) Mac, macOS $(sw_vers -productVersion)"
+          ./kyro-darwin-arm64 --version
+          # The Intel program runs under Rosetta, where the runner has it.
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 ./kyro-darwin-amd64 --version
+          else
+            echo "::notice::Rosetta is not on this runner: kyro-darwin-amd64 is built and signed, not started."
+          fi
+
+      - name: Zip and checksums
+        env:
+          NAME: ${{ steps.meta.outputs.name }}
+        working-directory: out
+        run: |
+          # The programs and their checksums in a folder, zipped by ditto,
+          # which keeps their modes and signatures; the zip's checksum beside it.
+          (cd kyro-code && shasum -a 256 kyro-darwin-arm64 kyro-darwin-amd64 > checksums.txt)
+          rm -rf "kyro-code-macos-$NAME" && mv kyro-code "kyro-code-macos-$NAME"
+          ditto -c -k --keepParent "kyro-code-macos-$NAME" "kyro-code-macos-$NAME.zip"
+          shasum -a 256 "kyro-code-macos-$NAME.zip" > checksums.txt
+          cat "kyro-code-macos-$NAME/checksums.txt" checksums.txt
+
+      - name: kyro-code-macos
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kyro-code-macos
+          path: |
+            out/kyro-code-macos-${{ steps.meta.outputs.name }}.zip
+            out/checksums.txt
+          if-no-files-found: error
+
+      - name: Summary
+        env:
+          REF: ${{ steps.meta.outputs.ref }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          NAME: ${{ steps.meta.outputs.name }}
+        run: |
+          {
+            echo "### Kyro Code ${VERSION:-(the source's version)} for macOS"
+            echo
+            echo "Built from \`$REF\` ($(git rev-parse HEAD)) with $(go version | cut -d' ' -f3), signed ad hoc."
+            echo
+            echo '| file | bytes | sha256 |'
+            echo '| --- | ---: | --- |'
+            for f in "out/kyro-code-macos-$NAME"/kyro-darwin-* "out/kyro-code-macos-$NAME.zip"; do
+              echo "| $(basename "$f") | $(stat -f %z "$f") | \`$(shasum -a 256 "$f" | cut -d' ' -f1)\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  kyro-desktop:
+    name: Kyro Desktop for macOS
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - name: Version and source
+        id: meta
+        env:
+          REF_INPUT: ${{ inputs.ref }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          ref="${REF_INPUT:-$GITHUB_REF_NAME}"
+          ref="${ref#refs/tags/}"
+          version=""
+          if [ -n "$VERSION_INPUT" ]; then
+            version="${VERSION_INPUT#v}"
+          else
+            case "$ref" in
+              desktop-v*) version="${ref#desktop-v}" ;;
+            esac
+          fi
+          # Empty: package-macos.sh stamps the frontend's version as -dev.
+          if [ -n "$version" ] && ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::not a version: $version"
+            exit 1
+          fi
+          {
+            echo "ref=$ref"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $ref as Kyro Desktop ${version:-(the frontend's version, -dev)}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: The Mac and its tools
+        run: |
+          echo "$(uname -m) Mac, macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+          xcodebuild -version || true
+          echo "SDK $(xcrun --show-sdk-version) at $(xcrun --show-sdk-path)"
+          clang --version | head -1
+          go version
+          node --version
+
+      - name: The frontend's packages, from the lockfile
+        working-directory: desktop/frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: The frontend's tests
+        working-directory: desktop/frontend
+        run: npx vitest run
+
+      - name: The Mac's own code, tested on a Mac
+        # What only macOS runs (the login shell's PATH, the editors, Quit):
+        # the rest of these packages is tested on Windows.
+        working-directory: desktop
+        run: go test -count=1 -v -run 'Mac|Darwin|LoginPath' ./internal/ui
+
+      - name: Kyro Desktop.app
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          args=(-a universal -o "$GITHUB_WORKSPACE/out/desktop")
+          [ -n "$VERSION" ] && args+=(-v "$VERSION")
+          desktop/scripts/package-macos.sh "${args[@]}"
+
+      - name: It starts
+        # The window with a throwaway home, for 15 seconds: still running,
+        # and a picture of it (not every runner may take one).
+        run: |
+          app="$GITHUB_WORKSPACE/out/desktop/Kyro Desktop.app"
+          "$app/Contents/MacOS/kyro-desktop-core" --version 2>&1
+          home="$RUNNER_TEMP/kd-home"
+          mkdir -p "$home"
+          KYRO_DESKTOP_HOME="$home" "$app/Contents/MacOS/kyro-desktop" > "$RUNNER_TEMP/kyro-desktop.log" 2>&1 &
+          pid=$!
+          sleep 15
+          if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" || echo "exit code $?"
+            echo "::error::Kyro Desktop did not keep running"
+            cat "$RUNNER_TEMP/kyro-desktop.log"
+            exit 1
+          fi
+          screencapture -x "$GITHUB_WORKSPACE/out/desktop/first-start.png" 2>/dev/null ||
+            echo "::notice::No picture of the window: screencapture could not take one on this runner."
+          ps -o pid,rss,command -p "$pid" || true
+          pgrep -fl kyro-desktop || true
+          kill "$pid"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          kill -9 "$pid" 2>/dev/null || true
+          echo "--- its log"
+          cat "$RUNNER_TEMP/kyro-desktop.log"
+          echo "--- its home"
+          find "$home" -maxdepth 3 | head -40
+
+      - name: KyroDesktop-macos
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KyroDesktop-macos
+          path: |
+            out/desktop/KyroDesktop-macos-*.zip
+            out/desktop/checksums.txt
+            out/desktop/first-start.png
+          if-no-files-found: error
+
+      - name: Summary
+        env:
+          REF: ${{ steps.meta.outputs.ref }}
+        run: |
+          app="out/desktop/Kyro Desktop.app"
+          v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleGetInfoString' "$app/Contents/Info.plist")
+          {
+            echo "### $v for macOS"
+            echo
+            echo "Built from \`$REF\` ($(git rev-parse HEAD)) with $(go version | cut -d' ' -f3), Node $(node --version), signed ad hoc."
+            echo
+            echo "Runs on: $(lipo -archs "$app/Contents/MacOS/kyro-desktop") (macOS 13 or later)."
+            echo
+            echo '| file | bytes | sha256 |'
+            echo '| --- | ---: | --- |'
+            for f in out/desktop/KyroDesktop-macos-*.zip; do
+              echo "| $(basename "$f") | $(stat -f %z "$f") | \`$(shasum -a 256 "$f" | cut -d' ' -f1)\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
