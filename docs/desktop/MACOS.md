@@ -90,7 +90,9 @@ After that it opens as any app, for good.
 ### How it differs from Windows
 
 - The window keeps the Mac's traffic lights over its own title bar; Cmd
-  works for every key the app lists with Ctrl, and keycaps show ⌘, ⌥, ⇧.
+  works for every key the app lists with Ctrl (the page has the keys
+  before the Mac's menus: Cmd C, V, X and A that it leaves go to the Edit
+  menu), and keycaps show ⌘, ⌥, ⇧.
 - Quit Kyro Desktop (Cmd Q, the Dock) asks while a session works, as the
   last window's close does (Settings › Behaviour › Closing while Kyro
   works).
@@ -125,8 +127,9 @@ curl -fsSL https://kyro.skynest.uk/kyro-code | sh
 ```sh
 gh run download <run id> -R sirxsniper/kyro-harness -n kyro-code-macos
 ditto -x -k kyro-code-macos-*.zip .
-install -m 755 kyro-code-macos-*/kyro-darwin-$(uname -m | sed 's/x86_64/amd64/') ~/.local/bin/kyro
-kyro --version
+mkdir -p ~/.kyro/bin    # where the install script puts it, on the PATH it sets up
+install -m 755 kyro-code-macos-*/kyro-darwin-$(uname -m | sed 's/x86_64/amd64/') ~/.kyro/bin/kyro
+~/.kyro/bin/kyro --version
 ```
 
 ## Building on a Mac
