@@ -94,6 +94,10 @@ var runnable = map[string]bool{
 	".lnk": true, ".url": true, ".hta": true, ".cpl": true, ".jar": true, ".reg": true, ".appref-ms": true, ".application": true,
 	".sh": true, ".app": true, ".desktop": true, ".appimage": true, ".run": true, ".msix": true, ".appx": true, ".appinstaller": true,
 	".scf": true, ".inf": true, ".gadget": true, ".msc": true, ".py": true, ".pyw": true, ".library-ms": true, ".settingcontent-ms": true,
+	// macOS's: Terminal runs the first three, Automator the next two, and
+	// the rest install something.
+	".command": true, ".tool": true, ".terminal": true, ".workflow": true, ".action": true, ".pkg": true, ".mpkg": true,
+	".prefpane": true, ".saver": true, ".kext": true,
 }
 
 // runs reports a file the system would run rather than show.
@@ -174,8 +178,13 @@ var editorKnown = []struct {
 	{[]string{"notepad++"}, func(f string, l int) []string { return []string{"-n" + strconv.Itoa(max(l, 1)), f} }},
 }
 
-// editorPlaces are where the known editors install on Windows, by name.
+// editorPlaces are where the known editors install on Windows and macOS,
+// by name.
 func editorPlaces(name string) []string {
+	if runtime.GOOS == "darwin" {
+		home, _ := os.UserHomeDir()
+		return macEditorPlaces(name, home)
+	}
 	local, prog, prog86 := os.Getenv("LOCALAPPDATA"), os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")
 	switch name {
 	case "code":
@@ -190,6 +199,28 @@ func editorPlaces(name string) []string {
 	return nil
 }
 
+// macEditorPlaces are the known editors' command line programs inside
+// their apps, in /Applications or ~/Applications: there when the editor's
+// "Install the shell command" was never run.
+func macEditorPlaces(name, home string) []string {
+	var in string
+	switch name {
+	case "code":
+		in = "Visual Studio Code.app/Contents/Resources/app/bin/code"
+	case "cursor":
+		in = "Cursor.app/Contents/Resources/app/bin/cursor"
+	case "zed":
+		in = "Zed.app/Contents/MacOS/cli"
+	default:
+		return nil
+	}
+	places := []string{"/Applications/" + in}
+	if home != "" {
+		places = append(places, home+"/Applications/"+in)
+	}
+	return places
+}
+
 // findEditor is the first known editor on this computer: its program and
 // how it takes a file at a line.
 func findEditor() (string, func(string, int) []string) {
@@ -198,7 +229,7 @@ func findEditor() (string, func(string, int) []string) {
 			if p, err := exec.LookPath(n); err == nil {
 				return p, e.line
 			}
-			if runtime.GOOS == "windows" {
+			if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 				for _, p := range editorPlaces(n) {
 					if _, err := os.Stat(p); err == nil {
 						return p, e.line
@@ -212,8 +243,9 @@ func findEditor() (string, func(string, int) []string) {
 
 // openEditor opens a file at a line (or a folder) in the user's editor:
 // prefs.editor, else the first known editor, else the file's own app (or
-// Notepad for a program or script, which is never run, and for a settings
-// or notes file, which often has no app of its own: KYRO.md, settings.json).
+// Notepad, on macOS TextEdit, for a program or script, which is never run,
+// and for a settings or notes file, which often has no app of its own:
+// KYRO.md, settings.json).
 func (d *Desktop) openEditor(p string, line int, dir bool) error {
 	if tmpl := strings.TrimSpace(d.prefs.Get().Editor); tmpl != "" {
 		args := splitCommand(tmpl)
@@ -244,6 +276,9 @@ func (d *Desktop) openEditor(p string, line int, dir bool) error {
 	if runs(p) || runtime.GOOS != "windows" && line > 0 || plainText[strings.ToLower(filepath.Ext(p))] {
 		if runtime.GOOS == "windows" {
 			return startHidden(notepad(), p)
+		}
+		if runtime.GOOS == "darwin" {
+			return startHidden("open", "-t", p) // the default text editor (TextEdit)
 		}
 	}
 	return openDefault(p)
@@ -411,6 +446,10 @@ func editorCommand() []string {
 	if runtime.GOOS == "windows" {
 		return []string{notepad()}
 	}
+	if runtime.GOOS == "darwin" {
+		// TextEdit, one of its own (-n), waited on until it quits (-W)
+		return []string{"open", "-W", "-n", "-t"}
+	}
 	return []string{"xdg-open"}
 }
 
@@ -520,6 +559,10 @@ func (d *Desktop) watchWindow(w *application.WebviewWindow) {
 	w.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) { d.emit(api.EvWindow, d.windowInfo(w)) })
 	w.OnWindowEvent(events.Common.WindowMaximise, func(*application.WindowEvent) { d.emit(api.EvWindow, d.windowInfo(w)) })
 	w.OnWindowEvent(events.Common.WindowUnMaximise, func(*application.WindowEvent) { d.emit(api.EvWindow, d.windowInfo(w)) })
+	// Full screen (a Mac's green button): the title bar gives the traffic
+	// lights' room back while they are away.
+	w.OnWindowEvent(events.Common.WindowFullscreen, func(*application.WindowEvent) { d.emit(api.EvWindow, d.windowInfo(w)) })
+	w.OnWindowEvent(events.Common.WindowUnFullscreen, func(*application.WindowEvent) { d.emit(api.EvWindow, d.windowInfo(w)) })
 	// Minimised, hidden to the tray or back: the sessions the user looks at
 	// are told, so their alerts call while nobody sees them and their
 	// sampling and frames slow down.
