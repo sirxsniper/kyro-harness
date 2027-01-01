@@ -283,6 +283,40 @@ func (d *Desktop) Quit(force bool) (api.QuitResult, error) {
 	return api.QuitResult{Quitting: true}, nil
 }
 
+// ShouldQuit answers macOS's own Quit (the app menu's Quit Kyro Desktop and
+// its Cmd Q, the Dock's Quit, logging out), which would end the app at
+// once, its sessions with it: it lets the app go once quitNow has ended the
+// sessions, and until then does what closing the last window does. With no
+// session working (or Settings › Closing while Kyro works on Stop) the
+// sessions end first and then the app (quitNow); with some, the window asks
+// (the frontend's question, shown if the window was hidden or minimised).
+func ShouldQuit(d *Desktop) bool {
+	d.mu.Lock()
+	quitting := d.quitting
+	d.mu.Unlock()
+	if quitting {
+		return true
+	}
+	working := d.busySessions()
+	if len(working) == 0 || d.prefs.Get().CloseWhileWorking == "stop" {
+		d.quitNow()
+		return false
+	}
+	// Not on the caller's thread (the system's, waiting for the answer).
+	go func() {
+		d.sys.mu.Lock()
+		hidden := d.sys.hidden
+		d.sys.mu.Unlock()
+		if hidden || d.win != nil && d.win.IsMinimised() {
+			d.showWindow()
+		}
+		info := d.windowInfo(nil)
+		info.Closing, info.Working = true, working
+		d.emit(api.EvWindow, info)
+	}()
+	return false
+}
+
 // quitNow ends every session and the app.
 func (d *Desktop) quitNow() {
 	d.mu.Lock()

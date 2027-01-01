@@ -51,6 +51,7 @@ type Paths struct {
 // NewPaths works the folders out (it makes none).
 func NewPaths() Paths {
 	product.Set(product.KyroDesktop)
+	fixLoginPath()      // a Mac app started from the Finder: the PATH a terminal has
 	env := os.Environ() // as the app started, before a portable home is set
 	isolated := os.Getenv("KYRO_DESKTOP_HOME") != ""
 	exeDir := ""

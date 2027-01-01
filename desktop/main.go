@@ -1,7 +1,8 @@
 // Command kyro-desktop is Kyro Desktop: the desktop app of the Kyro coding
-// agent, for working on a Windows (and later Linux) desktop. It is its own
-// app with its own name, folder and sessions; Kyro Code stays the terminal
-// app. Its window (Wails v3, WebView2 on Windows) shows the sessions; each
+// agent, for working on a Windows desktop or a Mac (and later Linux). It is
+// its own app with its own name, folder and sessions; Kyro Code stays the
+// terminal app. Its window (Wails v3: WebView2 on Windows, the system's
+// WebKit on macOS) shows the sessions; each
 // session runs in a session core of its own (kyro-desktop-core: the same
 // engine as Kyro Code, so every tool, mode, check and setting is the same).
 // docs/desktop/ARCHITECTURE.md says how it fits together.
@@ -17,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -56,7 +58,7 @@ func main() {
 		notes = notifications.New()
 		services = append(services, application.NewService(notes))
 	}
-	app := application.New(application.Options{
+	appOpts := application.Options{
 		Name:        "Kyro Desktop",
 		Description: "The Kyro coding agent on your desktop",
 		Icon:        icon,
@@ -89,7 +91,13 @@ func main() {
 			DisabledFeatures: []string{"SkiaGraphite"},
 		},
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
-	})
+	}
+	if runtime.GOOS == "darwin" {
+		// The app menu's Quit (Cmd Q), the Dock's and logging out end the app
+		// as closing its last window does: asked while sessions work.
+		appOpts.ShouldQuit = func() bool { return ui.ShouldQuit(svc) }
+	}
+	app := application.New(appOpts)
 	// Past New, this is the only Kyro Desktop of this home folder (a second
 	// one hands its arguments to the first and exits inside New): with
 	// --quit there is nothing to close.
@@ -110,6 +118,14 @@ func main() {
 			s, _ := r.Response.UserInfo["session"].(string)
 			ui.NotificationClicked(svc, s)
 		})
+		if runtime.GOOS == "darwin" && prefs.Notify != "never" {
+			// macOS shows an app's notifications once the user allows them:
+			// the system asks once, as the app starts (later starts get the
+			// answer given, without asking).
+			app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+				go notes.RequestNotificationAuthorization()
+			})
+		}
 	}
 	place := prefs.Window
 	opts := windowOptions(prefs.Theme, "main")
@@ -152,17 +168,24 @@ var nextNote atomic.Int64
 
 // windowOptions are a window of the app: frameless (it draws its own title
 // bar, in the app's theme), painted in the theme's background before the
-// page draws so it never flashes.
+// page draws so it never flashes. On macOS the window keeps its frame with
+// the title bar hidden and the page beneath it: the system's traffic
+// lights (and their full screen and keys) over the page's bar, which
+// leaves them room (TitleBar.svelte, platform "mac").
 func windowOptions(theme, name string) application.WebviewWindowOptions {
 	return application.WebviewWindowOptions{
 		Name: name, Title: "Kyro Desktop",
 		Width: 1440, Height: 920, MinWidth: 880, MinHeight: 560,
-		Frameless:        true,
+		Frameless:        runtime.GOOS != "darwin",
 		BackgroundColour: background(theme),
 		URL:              "/",
 		EnableFileDrop:   true,
 		Windows: application.WindowsWindow{
 			Theme: map[string]application.Theme{"dark": application.Dark, "light": application.Light}[theme],
+		},
+		Mac: application.MacWindow{
+			TitleBar:   application.MacTitleBarHidden,
+			Appearance: map[string]application.MacAppearanceType{"dark": application.NSAppearanceNameDarkAqua, "light": application.NSAppearanceNameAqua}[theme],
 		},
 	}
 }

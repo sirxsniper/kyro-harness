@@ -1,0 +1,169 @@
+package ui
+
+import (
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sirxsniper/kyro-harness/desktop/internal/api"
+)
+
+// What a Mac does differently, in the parts every system can run; the
+// macOS job of macos-build.yml runs these (-run Mac|Darwin|LoginPath) with
+// loginpath_darwin_test.go's.
+
+func TestLoginPathBetweenMarks(t *testing.T) {
+	m := "kyro-desktop-path-x1"
+	cases := []struct{ out, want string }{
+		{m + "\n/opt/homebrew/bin:/usr/bin:/bin\n" + m + "\n", "/opt/homebrew/bin:/usr/bin:/bin"},
+		// a profile's greeting and a tool's notice come first
+		{"Welcome back\n[oh-my-zsh] up to date\n" + m + "\n/usr/local/bin:/usr/bin\n" + m + "\nbye\n", "/usr/local/bin:/usr/bin"},
+		{m + "\r\n/usr/bin:/bin\r\n" + m + "\r\n", "/usr/bin:/bin"},
+		{"", ""},
+		{m + "\n/usr/bin\n", ""},                    // cut off before its end
+		{m + "\n" + m + "\n", ""},                   // printed no PATH
+		{m + "\nPATH\n" + m + "\n", ""},             // not a PATH
+		{m + "\n/a\n/b\n" + m + "\n", ""},           // two lines: not the PATH printenv prints
+		{"/usr/bin\n" + m + "-not\n/usr/bin\n", ""}, // no mark of its own
+	}
+	for _, c := range cases {
+		if got := pathBetween(c.out, m); got != c.want {
+			t.Errorf("pathBetween(%q) = %q, want %q", c.out, got, c.want)
+		}
+	}
+}
+
+func TestLoginPathMerge(t *testing.T) {
+	launchd := "/usr/bin:/bin:/usr/sbin:/sbin"
+	usual := macPathUsual("/Users/dc")
+	there := func(d string) bool { return d == "/opt/homebrew/bin" || d == "/Users/dc/go/bin" }
+	// the login shell's PATH, then what it left out of the app's own
+	got := mergePath("/opt/homebrew/bin:/usr/bin:/bin:/Users/dc/.local/bin", launchd, usual, there)
+	if want := "/opt/homebrew/bin:/usr/bin:/bin:/Users/dc/.local/bin:/usr/sbin:/sbin"; got != want {
+		t.Fatalf("with the login shell's PATH: %s, want %s", got, want)
+	}
+	// no answer from the shell: the usual folders that are there, first
+	got = mergePath("", launchd, usual, there)
+	if want := "/opt/homebrew/bin:/Users/dc/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"; got != want {
+		t.Fatalf("without it: %s, want %s", got, want)
+	}
+	if got := mergePath("/a::/b:/a", "", nil, nil); got != "/a:/b" {
+		t.Fatalf("empty and repeated folders: %s", got)
+	}
+	if !slices.Contains(usual, "/Users/dc/.cargo/bin") || slices.Contains(macPathUsual(""), "/.local/bin") {
+		t.Fatalf("usual folders: %v", usual)
+	}
+}
+
+func TestMacEditorPlaces(t *testing.T) {
+	got := macEditorPlaces("code", "/Users/dc")
+	want := []string{"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code", "/Users/dc/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("code: %q", got)
+	}
+	if got := macEditorPlaces("zed", ""); !slices.Equal(got, []string{"/Applications/Zed.app/Contents/MacOS/cli"}) {
+		t.Fatalf("zed: %q", got)
+	}
+	if got := macEditorPlaces("cursor", ""); len(got) != 1 || !strings.HasSuffix(got[0], "/bin/cursor") {
+		t.Fatalf("cursor: %q", got)
+	}
+	if macEditorPlaces("notepad++", "/Users/dc") != nil {
+		t.Fatal("notepad++ has no Mac app")
+	}
+}
+
+// What the Finder runs or installs when it opens it is never opened: it is
+// shown (OpenPath) or opened as text (openEditor).
+func TestMacProgramsNeverRun(t *testing.T) {
+	for _, p := range []string{"build.command", "x.tool", "a.terminal", "Do It.workflow", "b.action", "Setup.pkg", "c.mpkg", "d.prefPane", "e.saver", "f.kext", "Kyro.app"} {
+		if !runs(p) {
+			t.Errorf("%s would be run", p)
+		}
+	}
+}
+
+// macOS's own Quit (the app menu, Cmd Q, the Dock) does what closing the
+// last window does: with a session working the window asks, and once the
+// sessions have ended the app may go.
+func TestMacQuitAsksWhileSessionsWork(t *testing.T) {
+	d := testDesktop(t, nil)
+	var mu sync.Mutex
+	var asked []api.WindowInfo
+	d.emitHook = func(name string, data any) {
+		if name == api.EvWindow {
+			mu.Lock()
+			asked = append(asked, data.(api.WindowInfo))
+			mu.Unlock()
+		}
+	}
+	d.mu.Lock()
+	d.next = 1
+	d.sessions["s1"] = &session{info: api.SessionInfo{ID: "s1", State: "ready"}, state: "working"}
+	d.mu.Unlock()
+	if ShouldQuit(d) {
+		t.Fatal("quit with a session working, without asking")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		n := len(asked)
+		mu.Unlock()
+		if n > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(asked) != 1 || !asked[0].Closing || len(asked[0].Working) != 1 || asked[0].Working[0].ID != "s1" {
+		t.Fatalf("the window was asked %+v", asked)
+	}
+	mu.Unlock()
+	d.mu.Lock()
+	quitting := d.quitting
+	d.mu.Unlock()
+	if quitting {
+		t.Fatal("the sessions were ended before the answer")
+	}
+
+	// Nothing working: the sessions end first, then the app (quitNow's own
+	// Quit, which is let through).
+	d.mu.Lock()
+	d.sessions["s1"].state = "idle"
+	d.mu.Unlock()
+	if ShouldQuit(d) {
+		t.Fatal("the app went before its sessions ended")
+	}
+	d.mu.Lock()
+	quitting = d.quitting
+	d.mu.Unlock()
+	if !quitting {
+		t.Fatal("the sessions were not ended")
+	}
+	if !ShouldQuit(d) {
+		t.Fatal("the app's own quit, after its sessions, was refused")
+	}
+}
+
+// Settings › Closing while Kyro works on Stop: Quit stops them, no question.
+func TestMacQuitWithStopDoesNotAsk(t *testing.T) {
+	d := testDesktop(t, nil)
+	d.prefs.Change(func(p *api.Prefs) { p.CloseWhileWorking = "stop" })
+	d.emitHook = func(name string, data any) {
+		if name == api.EvWindow {
+			t.Errorf("asked: %+v", data)
+		}
+	}
+	d.mu.Lock()
+	d.next = 1
+	d.sessions["s1"] = &session{info: api.SessionInfo{ID: "s1", State: "ready"}, state: "working"}
+	d.mu.Unlock()
+	if ShouldQuit(d) {
+		t.Fatal("the app went before its sessions ended")
+	}
+	if !ShouldQuit(d) {
+		t.Fatal("the app's own quit was refused")
+	}
+	time.Sleep(50 * time.Millisecond)
+}
