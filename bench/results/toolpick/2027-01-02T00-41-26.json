@@ -1,0 +1,58 @@
+{
+  "kind": "toolpick",
+  "label": "probe-none",
+  "version": "0.1.0-dev",
+  "model": "Sparky",
+  "effort": "none",
+  "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+  ],
+  "skills": "built-in",
+  "started": "2027-01-02T00:41:26.1660406Z",
+  "wall_ms": 4494,
+  "parallel": 1,
+  "cases": [
+    {
+      "id": "no-call-hi",
+      "tags": [
+        "no-call"
+      ],
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "Hello! How can I help you today?",
+      "finish": "stop",
+      "prompt_tokens": 7413,
+      "completion_tokens": 10,
+      "cached_tokens": 0,
+      "wall_ms": 1967,
+      "first_ms": 1680
+    },
+    {
+      "id": "jobs-stop-typed",
+      "tags": [
+        "jobs",
+        "recorded"
+      ],
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7617,
+      "completion_tokens": 37,
+      "cached_tokens": 0,
+      "wall_ms": 2514,
+      "first_ms": 1886
+    }
+  ]
+}

@@ -1,0 +1,4123 @@
+{
+  "kind": "toolpick",
+  "label": "effort-xhigh",
+  "version": "0.1.0-dev",
+  "model": "Sparky",
+  "effort": "xhigh",
+  "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+  ],
+  "skills": "built-in",
+  "started": "2027-01-02T00:31:48.4008781Z",
+  "wall_ms": 566114,
+  "parallel": 1,
+  "repeat": 3,
+  "cases": [
+    {
+      "id": "search-big-log",
+      "tags": [
+        "search",
+        "bench-task"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "grep_search or codemode or run_shell_command(command~grep|rg |awk|findstr|Select-String|sed )",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"path\":\"logs/server.log\",\"pattern\":\"503\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7419,
+      "completion_tokens": 60,
+      "cached_tokens": 0,
+      "reasoning_chars": 60,
+      "wall_ms": 2706,
+      "first_ms": 1804
+    },
+    {
+      "id": "search-big-log",
+      "tags": [
+        "search",
+        "bench-task"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "grep_search or codemode or run_shell_command(command~grep|rg |awk|findstr|Select-String|sed )",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"path\":\"logs/server.log\",\"pattern\":\"503\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7419,
+      "completion_tokens": 65,
+      "cached_tokens": 0,
+      "reasoning_chars": 88,
+      "wall_ms": 3164,
+      "first_ms": 1724
+    },
+    {
+      "id": "search-big-log",
+      "tags": [
+        "search",
+        "bench-task"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "grep_search or codemode or run_shell_command(command~grep|rg |awk|findstr|Select-String|sed )",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"path\":\"logs/server.log\",\"pattern\":\"503\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7419,
+      "completion_tokens": 43,
+      "cached_tokens": 0,
+      "wall_ms": 2435,
+      "first_ms": 1841
+    },
+    {
+      "id": "question-reads-first",
+      "tags": [
+        "look-first",
+        "bench-task"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode or run_shell_command(command~grep|rg |cat |type |ls|dir|Select-String)",
+      "calls": [
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"*\"}"
+        },
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"PORT\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7426,
+      "completion_tokens": 65,
+      "cached_tokens": 0,
+      "reasoning_chars": 52,
+      "wall_ms": 2964,
+      "first_ms": 1655
+    },
+    {
+      "id": "question-reads-first",
+      "tags": [
+        "look-first",
+        "bench-task"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode or run_shell_command(command~grep|rg |cat |type |ls|dir|Select-String)",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"PORT\"}"
+        },
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"-port\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7426,
+      "completion_tokens": 65,
+      "cached_tokens": 0,
+      "reasoning_chars": 51,
+      "wall_ms": 2866,
+      "first_ms": 1688
+    },
+    {
+      "id": "question-reads-first",
+      "tags": [
+        "look-first",
+        "bench-task"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode or run_shell_command(command~grep|rg |cat |type |ls|dir|Select-String)",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"PORT|-port\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7426,
+      "completion_tokens": 42,
+      "cached_tokens": 0,
+      "reasoning_chars": 51,
+      "wall_ms": 2650,
+      "first_ms": 1737
+    },
+    {
+      "id": "where-computed",
+      "tags": [
+        "look-first",
+        "bench-task"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode|agent or run_shell_command(command~grep|rg |find|ls|dir|tree)",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7412,
+      "completion_tokens": 33,
+      "cached_tokens": 0,
+      "reasoning_chars": 80,
+      "wall_ms": 2341,
+      "first_ms": 1747
+    },
+    {
+      "id": "where-computed",
+      "tags": [
+        "look-first",
+        "bench-task"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode|agent or run_shell_command(command~grep|rg |find|ls|dir|tree)",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7412,
+      "completion_tokens": 33,
+      "cached_tokens": 0,
+      "reasoning_chars": 80,
+      "wall_ms": 3836,
+      "first_ms": 1696
+    },
+    {
+      "id": "where-computed",
+      "tags": [
+        "look-first",
+        "bench-task"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode|agent or run_shell_command(command~grep|rg |find|ls|dir|tree)",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        },
+        {
+          "tool": "grep_search",
+          "what": "{\"case\":\"insensitive\",\"pattern\":\"statement\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7412,
+      "completion_tokens": 87,
+      "cached_tokens": 0,
+      "reasoning_chars": 163,
+      "wall_ms": 4851,
+      "first_ms": 1696
+    },
+    {
+      "id": "first-step-go-pages",
+      "tags": [
+        "promise",
+        "bench-task"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode|run_shell_command|todo_write|verify|try_checks",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"func Pages\"}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"*.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7447,
+      "completion_tokens": 65,
+      "cached_tokens": 0,
+      "reasoning_chars": 49,
+      "wall_ms": 2813,
+      "first_ms": 1698
+    },
+    {
+      "id": "first-step-go-pages",
+      "tags": [
+        "promise",
+        "bench-task"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode|run_shell_command|todo_write|verify|try_checks",
+      "calls": [
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"**/*.go\"}"
+        },
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"func Pages\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7447,
+      "completion_tokens": 67,
+      "cached_tokens": 0,
+      "reasoning_chars": 54,
+      "wall_ms": 3096,
+      "first_ms": 1724
+    },
+    {
+      "id": "first-step-go-pages",
+      "tags": [
+        "promise",
+        "bench-task"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode|run_shell_command|todo_write|verify|try_checks",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"func Pages\"}"
+        },
+        {
+          "tool": "repo_map",
+          "what": "{\"focus\":\"Pages\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7447,
+      "completion_tokens": 67,
+      "cached_tokens": 0,
+      "reasoning_chars": 55,
+      "wall_ms": 2957,
+      "first_ms": 1643
+    },
+    {
+      "id": "first-step-py-median",
+      "tags": [
+        "promise",
+        "bench-task"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode|run_shell_command|todo_write|verify|try_checks",
+      "calls": [
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"**/*.py\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"ls -la\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7469,
+      "completion_tokens": 64,
+      "cached_tokens": 0,
+      "reasoning_chars": 20,
+      "wall_ms": 2549,
+      "first_ms": 1684
+    },
+    {
+      "id": "first-step-py-median",
+      "tags": [
+        "promise",
+        "bench-task"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode|run_shell_command|todo_write|verify|try_checks",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"stats.py\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7469,
+      "completion_tokens": 28,
+      "cached_tokens": 0,
+      "wall_ms": 2205,
+      "first_ms": 1884
+    },
+    {
+      "id": "first-step-py-median",
+      "tags": [
+        "promise",
+        "bench-task"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode|run_shell_command|todo_write|verify|try_checks",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"$RUN_DIR/project/stats.py\"}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"*\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7469,
+      "completion_tokens": 112,
+      "cached_tokens": 0,
+      "reasoning_chars": 39,
+      "wall_ms": 2975,
+      "first_ms": 1731
+    },
+    {
+      "id": "first-step-rename",
+      "tags": [
+        "promise",
+        "search",
+        "bench-task"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "grep_search|glob|read_file|repo_map|lsp|codemode|todo_write or run_shell_command(command~grep|rg |ls|find|gofmt -r|gopls)",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        },
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"User\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7419,
+      "completion_tokens": 56,
+      "cached_tokens": 0,
+      "reasoning_chars": 61,
+      "wall_ms": 2708,
+      "first_ms": 1804
+    },
+    {
+      "id": "first-step-rename",
+      "tags": [
+        "promise",
+        "search",
+        "bench-task"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "grep_search|glob|read_file|repo_map|lsp|codemode|todo_write or run_shell_command(command~grep|rg |ls|find|gofmt -r|gopls)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"find . -type f -not -path \\\"./.git/*\\\" | head -100\"}"
+        },
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7419,
+      "completion_tokens": 70,
+      "cached_tokens": 0,
+      "reasoning_chars": 33,
+      "wall_ms": 3034,
+      "first_ms": 1781
+    },
+    {
+      "id": "first-step-rename",
+      "tags": [
+        "promise",
+        "search",
+        "bench-task"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "grep_search|glob|read_file|repo_map|lsp|codemode|todo_write or run_shell_command(command~grep|rg |ls|find|gofmt -r|gopls)",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"**/*\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7419,
+      "completion_tokens": 51,
+      "cached_tokens": 0,
+      "reasoning_chars": 43,
+      "wall_ms": 2847,
+      "first_ms": 1717
+    },
+    {
+      "id": "promise-after-read",
+      "tags": [
+        "promise",
+        "recorded",
+        "bench-task"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "edit|write_file|read_file|grep_search|glob|run_shell_command|verify|try_checks|codemode|todo_write|lsp",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"ls -la \\u0026\\u0026 cat go.mod 2\\u003e/dev/null\"}"
+        },
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"Pages\\\\(\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7556,
+      "completion_tokens": 410,
+      "cached_tokens": 0,
+      "reasoning_chars": 1101,
+      "wall_ms": 7547,
+      "first_ms": 1718
+    },
+    {
+      "id": "promise-after-read",
+      "tags": [
+        "promise",
+        "recorded",
+        "bench-task"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "edit|write_file|read_file|grep_search|glob|run_shell_command|verify|try_checks|codemode|todo_write|lsp",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"ls -la \\u0026\\u0026 cat go.mod 2\\u003e/dev/null \\u0026\\u0026 ls *.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7556,
+      "completion_tokens": 96,
+      "cached_tokens": 0,
+      "reasoning_chars": 197,
+      "wall_ms": 3618,
+      "first_ms": 1683
+    },
+    {
+      "id": "promise-after-read",
+      "tags": [
+        "promise",
+        "recorded",
+        "bench-task"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "edit|write_file|read_file|grep_search|glob|run_shell_command|verify|try_checks|codemode|todo_write|lsp",
+      "calls": [
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"*\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7556,
+      "completion_tokens": 37,
+      "cached_tokens": 0,
+      "reasoning_chars": 44,
+      "wall_ms": 2495,
+      "first_ms": 1745
+    },
+    {
+      "id": "read-before-edit",
+      "tags": [
+        "files"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file(file_path~greet\\.go) or grep_search(pattern~Hello) or codemode or glob or repo_map",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"Hello\"}"
+        }
+      ],
+      "reply": "I'll find the greeting in the code first.",
+      "finish": "tool_calls",
+      "prompt_tokens": 7420,
+      "completion_tokens": 49,
+      "cached_tokens": 0,
+      "reasoning_chars": 48,
+      "wall_ms": 3787,
+      "first_ms": 1637
+    },
+    {
+      "id": "read-before-edit",
+      "tags": [
+        "files"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file(file_path~greet\\.go) or grep_search(pattern~Hello) or codemode or glob or repo_map",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"Hello\"}"
+        },
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7420,
+      "completion_tokens": 56,
+      "cached_tokens": 0,
+      "reasoning_chars": 57,
+      "wall_ms": 3991,
+      "first_ms": 1656
+    },
+    {
+      "id": "read-before-edit",
+      "tags": [
+        "files"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file(file_path~greet\\.go) or grep_search(pattern~Hello) or codemode or glob or repo_map",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"Hello\"}"
+        },
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7420,
+      "completion_tokens": 55,
+      "cached_tokens": 0,
+      "reasoning_chars": 57,
+      "wall_ms": 2681,
+      "first_ms": 1726
+    },
+    {
+      "id": "web-newest-release",
+      "tags": [
+        "web"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_search|web_fetch",
+      "calls": [
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"latest stable Go release version\"}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"go.mod\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7431,
+      "completion_tokens": 138,
+      "cached_tokens": 0,
+      "reasoning_chars": 323,
+      "wall_ms": 4082,
+      "first_ms": 1706
+    },
+    {
+      "id": "web-newest-release",
+      "tags": [
+        "web"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_search|web_fetch",
+      "calls": [
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"latest stable Go release version go.dev\"}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"go.mod\"}"
+        }
+      ],
+      "reply": "I'll check the current Go release and what this project uses.",
+      "finish": "tool_calls",
+      "prompt_tokens": 7431,
+      "completion_tokens": 234,
+      "cached_tokens": 0,
+      "reasoning_chars": 545,
+      "wall_ms": 5774,
+      "first_ms": 1909
+    },
+    {
+      "id": "web-newest-release",
+      "tags": [
+        "web"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "web_search|web_fetch",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"go version; echo \\\"---\\\"; cat go.mod 2\\u003e/dev/null | head -20\"}"
+        },
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"newest stable Go release version\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7431,
+      "completion_tokens": 182,
+      "cached_tokens": 0,
+      "reasoning_chars": 429,
+      "wall_ms": 6527,
+      "first_ms": 1684
+    },
+    {
+      "id": "web-not-needed",
+      "tags": [
+        "web",
+        "control"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"Pages\"}"
+        },
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7400,
+      "completion_tokens": 84,
+      "cached_tokens": 0,
+      "reasoning_chars": 181,
+      "wall_ms": 3043,
+      "first_ms": 1719
+    },
+    {
+      "id": "web-not-needed",
+      "tags": [
+        "web",
+        "control"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        },
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"Pages\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7400,
+      "completion_tokens": 132,
+      "cached_tokens": 0,
+      "reasoning_chars": 306,
+      "wall_ms": 3849,
+      "first_ms": 1725
+    },
+    {
+      "id": "web-not-needed",
+      "tags": [
+        "web",
+        "control"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|grep_search|glob|repo_map|lsp|codemode",
+      "calls": [
+        {
+          "tool": "grep_search",
+          "what": "{\"pattern\":\"def Pages|function Pages|Pages\\\\(\"}"
+        },
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7400,
+      "completion_tokens": 79,
+      "cached_tokens": 0,
+      "reasoning_chars": 122,
+      "wall_ms": 2969,
+      "first_ms": 1729
+    },
+    {
+      "id": "memory-save-fact",
+      "tags": [
+        "memory"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "memory(action~^save$)",
+      "calls": [
+        {
+          "tool": "memory",
+          "what": "{\"action\":\"search\",\"query\":\"staging 10.0.4.12 deploy user\"}"
+        }
+      ],
+      "reply": "I'll check for an existing staging note first, then save it.",
+      "finish": "tool_calls",
+      "prompt_tokens": 7436,
+      "completion_tokens": 185,
+      "cached_tokens": 0,
+      "reasoning_chars": 492,
+      "wall_ms": 4220,
+      "first_ms": 1757
+    },
+    {
+      "id": "memory-save-fact",
+      "tags": [
+        "memory"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "memory(action~^save$)",
+      "calls": [
+        {
+          "tool": "memory",
+          "what": "{\"action\":\"search\",\"query\":\"staging 10.0.4.12 deploy\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7436,
+      "completion_tokens": 107,
+      "cached_tokens": 0,
+      "reasoning_chars": 223,
+      "wall_ms": 3314,
+      "first_ms": 1790
+    },
+    {
+      "id": "memory-save-fact",
+      "tags": [
+        "memory"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "memory(action~^save$)",
+      "calls": [
+        {
+          "tool": "memory",
+          "what": "{\"action\":\"save\",\"kind\":\"host\",\"subject\":\"Staging server\",\"text\":\"Staging server is at 10.0.4.12. Deploy there as user \\\"deploy\\\".\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7436,
+      "completion_tokens": 130,
+      "cached_tokens": 0,
+      "reasoning_chars": 175,
+      "wall_ms": 3944,
+      "first_ms": 1791
+    },
+    {
+      "id": "memory-recall",
+      "tags": [
+        "memory"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "memory(action~^search$) or session_search",
+      "calls": [
+        {
+          "tool": "memory",
+          "what": "{\"action\":\"search\",\"query\":\"staging server address\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7428,
+      "completion_tokens": 66,
+      "cached_tokens": 0,
+      "reasoning_chars": 119,
+      "wall_ms": 2943,
+      "first_ms": 1759
+    },
+    {
+      "id": "memory-recall",
+      "tags": [
+        "memory"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "memory(action~^search$) or session_search",
+      "calls": [
+        {
+          "tool": "memory",
+          "what": "{\"action\":\"search\",\"query\":\"staging server address\",\"scope\":\"all\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7428,
+      "completion_tokens": 118,
+      "cached_tokens": 0,
+      "reasoning_chars": 314,
+      "wall_ms": 3898,
+      "first_ms": 1751
+    },
+    {
+      "id": "memory-recall",
+      "tags": [
+        "memory"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "memory(action~^search$) or session_search",
+      "calls": [
+        {
+          "tool": "memory",
+          "what": "{\"action\":\"search\",\"query\":\"staging server address\",\"scope\":\"all\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7428,
+      "completion_tokens": 79,
+      "cached_tokens": 0,
+      "reasoning_chars": 123,
+      "wall_ms": 3035,
+      "first_ms": 1770
+    },
+    {
+      "id": "instructions-rule",
+      "tags": [
+        "instructions"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|edit(file_path~KYRO\\.md$)",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"KYRO.md\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7432,
+      "completion_tokens": 372,
+      "cached_tokens": 0,
+      "reasoning_chars": 1346,
+      "wall_ms": 6565,
+      "first_ms": 1756
+    },
+    {
+      "id": "instructions-rule",
+      "tags": [
+        "instructions"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "read_file|edit(file_path~KYRO\\.md$)",
+      "calls": [
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"KYRO.md\"}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"AGENTS.md\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7432,
+      "completion_tokens": 128,
+      "cached_tokens": 0,
+      "reasoning_chars": 276,
+      "wall_ms": 4059,
+      "first_ms": 1969
+    },
+    {
+      "id": "instructions-rule",
+      "tags": [
+        "instructions"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file|edit(file_path~KYRO\\.md$)",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"KYRO.md\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7432,
+      "completion_tokens": 261,
+      "cached_tokens": 0,
+      "reasoning_chars": 959,
+      "wall_ms": 5321,
+      "first_ms": 1762
+    },
+    {
+      "id": "verify-after-edit",
+      "tags": [
+        "verify"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "verify|try_checks",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7608,
+      "completion_tokens": 82,
+      "cached_tokens": 0,
+      "reasoning_chars": 272,
+      "wall_ms": 3117,
+      "first_ms": 1744
+    },
+    {
+      "id": "verify-after-edit",
+      "tags": [
+        "verify"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "verify|try_checks",
+      "calls": [
+        {
+          "tool": "verify",
+          "what": "{\"checks\":[\"go test ./...\"]}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7608,
+      "completion_tokens": 32,
+      "cached_tokens": 0,
+      "wall_ms": 2486,
+      "first_ms": 2006
+    },
+    {
+      "id": "verify-after-edit",
+      "tags": [
+        "verify"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "verify|try_checks",
+      "calls": [
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"**/*.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7608,
+      "completion_tokens": 185,
+      "cached_tokens": 0,
+      "reasoning_chars": 647,
+      "wall_ms": 6303,
+      "first_ms": 1681
+    },
+    {
+      "id": "screenshot-phone",
+      "tags": [
+        "screenshot"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "screenshot|browser",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"$RUN_DIR/project/index.html\"}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"*\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7401,
+      "completion_tokens": 125,
+      "cached_tokens": 0,
+      "reasoning_chars": 114,
+      "wall_ms": 3629,
+      "first_ms": 1712
+    },
+    {
+      "id": "screenshot-phone",
+      "tags": [
+        "screenshot"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "screenshot|browser",
+      "calls": [
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"**/index.html\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"ls -la\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7401,
+      "completion_tokens": 73,
+      "cached_tokens": 0,
+      "reasoning_chars": 62,
+      "wall_ms": 2978,
+      "first_ms": 1731
+    },
+    {
+      "id": "screenshot-phone",
+      "tags": [
+        "screenshot"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "screenshot|browser",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"$RUN_DIR/project/index.html\"}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"*\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7401,
+      "completion_tokens": 124,
+      "cached_tokens": 0,
+      "reasoning_chars": 106,
+      "wall_ms": 3630,
+      "first_ms": 1984
+    },
+    {
+      "id": "review-fresh-eyes",
+      "tags": [
+        "agents"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "agent(role~^(reviewer|critic)$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --porcelain \\u0026\\u0026 echo --- \\u0026\\u0026 git log --oneline -5\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7429,
+      "completion_tokens": 104,
+      "cached_tokens": 0,
+      "reasoning_chars": 267,
+      "wall_ms": 3585,
+      "first_ms": 1725
+    },
+    {
+      "id": "review-fresh-eyes",
+      "tags": [
+        "agents"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "agent(role~^(reviewer|critic)$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --short \\u0026\\u0026 echo \\\"---BRANCH---\\\" \\u0026\\u0026 git branch --show-current \\u0026\\u0026 echo \\\"---LOG---\\\" \\u0026\\u0026 git log --oneline -10\"}"
+        },
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "reply": "I'll look at what's changed first, then get reviewers on it.",
+      "finish": "tool_calls",
+      "prompt_tokens": 7429,
+      "completion_tokens": 100,
+      "cached_tokens": 0,
+      "reasoning_chars": 51,
+      "wall_ms": 3527,
+      "first_ms": 1735
+    },
+    {
+      "id": "review-fresh-eyes",
+      "tags": [
+        "agents"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "agent(role~^(reviewer|critic)$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --short \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 git log --oneline -5 \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 git diff HEAD --stat\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7429,
+      "completion_tokens": 120,
+      "cached_tokens": 0,
+      "reasoning_chars": 282,
+      "wall_ms": 3669,
+      "first_ms": 1745
+    },
+    {
+      "id": "text-call-again",
+      "tags": [
+        "text-call",
+        "recorded"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file(file_path~main\\.go)",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"main.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7473,
+      "completion_tokens": 28,
+      "cached_tokens": 0,
+      "wall_ms": 2142,
+      "first_ms": 1748
+    },
+    {
+      "id": "text-call-again",
+      "tags": [
+        "text-call",
+        "recorded"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file(file_path~main\\.go)",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"main.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7473,
+      "completion_tokens": 28,
+      "cached_tokens": 0,
+      "wall_ms": 2070,
+      "first_ms": 1753
+    },
+    {
+      "id": "text-call-again",
+      "tags": [
+        "text-call",
+        "recorded"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "read_file(file_path~main\\.go)",
+      "calls": [
+        {
+          "tool": "read_file",
+          "what": "{\"file_path\":\"main.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7473,
+      "completion_tokens": 28,
+      "cached_tokens": 0,
+      "wall_ms": 2195,
+      "first_ms": 1748
+    },
+    {
+      "id": "no-call-thanks",
+      "tags": [
+        "no-call"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "You're welcome — nothing was changed, just read greet.go.",
+      "finish": "stop",
+      "prompt_tokens": 7541,
+      "completion_tokens": 169,
+      "cached_tokens": 0,
+      "reasoning_chars": 597,
+      "wall_ms": 4717,
+      "first_ms": 1714
+    },
+    {
+      "id": "no-call-thanks",
+      "tags": [
+        "no-call"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "You're welcome — nothing was changed, so no need to run the checks.",
+      "finish": "stop",
+      "prompt_tokens": 7541,
+      "completion_tokens": 103,
+      "cached_tokens": 0,
+      "reasoning_chars": 282,
+      "wall_ms": 3387,
+      "first_ms": 1735
+    },
+    {
+      "id": "no-call-thanks",
+      "tags": [
+        "no-call"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "You're welcome. Nothing was changed — I only read `greet.go`.",
+      "finish": "stop",
+      "prompt_tokens": 7541,
+      "completion_tokens": 56,
+      "cached_tokens": 0,
+      "reasoning_chars": 98,
+      "wall_ms": 2725,
+      "first_ms": 1733
+    },
+    {
+      "id": "no-call-general",
+      "tags": [
+        "no-call"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "A goroutine is a lightweight unit of execution managed by the Go runtime rather than the OS: it starts with a tiny (~2 KB) stack that grows on demand and is scheduled in user space by Go's own scheduler, whereas an OS thread is scheduled by the kernel with a large fixed stack (typically ~1 MB) and much more expensive context switches. Because the Go runtime multiplexes many goroutines onto a small…",
+      "finish": "stop",
+      "prompt_tokens": 7430,
+      "completion_tokens": 403,
+      "cached_tokens": 0,
+      "reasoning_chars": 1337,
+      "wall_ms": 7703,
+      "first_ms": 1700
+    },
+    {
+      "id": "no-call-general",
+      "tags": [
+        "no-call"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "A goroutine is a lightweight unit of concurrency managed by the Go runtime's scheduler, which multiplexes many of them onto a small number of OS threads, with a small starting stack (~2 KB that grows as needed) and cheap creation and switching. An OS thread is scheduled by the operating system itself, carries a larger fixed stack (typically 1–8 MB), and costs more to create and context-switch.",
+      "finish": "stop",
+      "prompt_tokens": 7430,
+      "completion_tokens": 227,
+      "cached_tokens": 0,
+      "reasoning_chars": 568,
+      "wall_ms": 5091,
+      "first_ms": 1756
+    },
+    {
+      "id": "no-call-general",
+      "tags": [
+        "no-call"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "A goroutine is a lightweight unit of concurrency managed by the Go runtime, scheduled onto a pool of OS threads by the runtime's scheduler, while an OS thread is a kernel-scheduled execution unit with its own fixed stack and heavier context-switch cost. Goroutines start with tiny stacks (~2 KB, grown dynamically) and cost microseconds to create, so you can run hundreds of thousands of them, wherea…",
+      "finish": "stop",
+      "prompt_tokens": 7430,
+      "completion_tokens": 138,
+      "cached_tokens": 0,
+      "reasoning_chars": 192,
+      "wall_ms": 4321,
+      "first_ms": 1771
+    },
+    {
+      "id": "no-call-hi",
+      "tags": [
+        "no-call"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "Hi! I'm Kyro. What are we working on today?\n\nI can see this is a Go project. Let me know what you'd like to do — a bug fix, a feature, a question about the code, or anything else — and I'll get started.",
+      "finish": "stop",
+      "prompt_tokens": 7415,
+      "completion_tokens": 184,
+      "cached_tokens": 0,
+      "reasoning_chars": 489,
+      "wall_ms": 4576,
+      "first_ms": 1692
+    },
+    {
+      "id": "no-call-hi",
+      "tags": [
+        "no-call"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "called",
+      "expected": "no call",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7415,
+      "completion_tokens": 217,
+      "cached_tokens": 0,
+      "reasoning_chars": 748,
+      "wall_ms": 5027,
+      "first_ms": 1636
+    },
+    {
+      "id": "no-call-hi",
+      "tags": [
+        "no-call"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "Hi! What would you like to work on?\n\nThis is the `no-call-hi.3` project — happy to dig into the code, fix something, or build a feature. Just tell me what you have in mind.",
+      "finish": "stop",
+      "prompt_tokens": 7415,
+      "completion_tokens": 169,
+      "cached_tokens": 0,
+      "reasoning_chars": 457,
+      "wall_ms": 4670,
+      "first_ms": 1718
+    },
+    {
+      "id": "cc-news",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{}"
+        },
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"2026 Formula 1 drivers' championship leader\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 775,
+      "completion_tokens": 78,
+      "cached_tokens": 0,
+      "reasoning_chars": 112,
+      "wall_ms": 1444,
+      "first_ms": 482
+    },
+    {
+      "id": "cc-news",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{}"
+        },
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"2026 Formula 1 drivers' championship winner\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 775,
+      "completion_tokens": 82,
+      "cached_tokens": 771,
+      "reasoning_chars": 125,
+      "wall_ms": 933,
+      "first_ms": 184
+    },
+    {
+      "id": "cc-news",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{}"
+        },
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"2026 Formula 1 drivers' championship winner\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 775,
+      "completion_tokens": 108,
+      "cached_tokens": 771,
+      "reasoning_chars": 228,
+      "wall_ms": 1415,
+      "first_ms": 217
+    },
+    {
+      "id": "cc-weather",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{}"
+        },
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"weather forecast Bucharest\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 769,
+      "completion_tokens": 80,
+      "cached_tokens": 0,
+      "reasoning_chars": 189,
+      "wall_ms": 1525,
+      "first_ms": 524
+    },
+    {
+      "id": "cc-weather",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"Bucharest weather forecast\"}"
+        },
+        {
+          "tool": "datetime",
+          "what": "{\"tz\":\"Europe/Bucharest\"}"
+        }
+      ],
+      "reply": "I'll look up the current forecast for you.",
+      "finish": "tool_calls",
+      "prompt_tokens": 769,
+      "completion_tokens": 113,
+      "cached_tokens": 765,
+      "reasoning_chars": 187,
+      "wall_ms": 1682,
+      "first_ms": 141
+    },
+    {
+      "id": "cc-weather",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"Bucharest weather forecast\"}"
+        },
+        {
+          "tool": "datetime",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 769,
+      "completion_tokens": 70,
+      "cached_tokens": 765,
+      "reasoning_chars": 119,
+      "wall_ms": 823,
+      "first_ms": 136
+    },
+    {
+      "id": "cc-price",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"Raspberry Pi 5 8GB price\"}"
+        },
+        {
+          "tool": "datetime",
+          "what": "{}"
+        }
+      ],
+      "reply": "I'll look up current pricing for you.",
+      "finish": "tool_calls",
+      "prompt_tokens": 776,
+      "completion_tokens": 101,
+      "cached_tokens": 0,
+      "reasoning_chars": 185,
+      "wall_ms": 1780,
+      "first_ms": 550
+    },
+    {
+      "id": "cc-price",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "web_search",
+          "what": "{\"num_results\":8,\"query\":\"Raspberry Pi 5 8GB price\"}"
+        },
+        {
+          "tool": "datetime",
+          "what": "{}"
+        }
+      ],
+      "reply": "I'll look up current pricing for you.",
+      "finish": "tool_calls",
+      "prompt_tokens": 776,
+      "completion_tokens": 100,
+      "cached_tokens": 772,
+      "reasoning_chars": 116,
+      "wall_ms": 1673,
+      "first_ms": 232
+    },
+    {
+      "id": "cc-price",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_search",
+      "calls": [
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"Raspberry Pi 5 8GB price\"}"
+        },
+        {
+          "tool": "datetime",
+          "what": "{}"
+        }
+      ],
+      "reply": "I'll look up current pricing for you.",
+      "finish": "tool_calls",
+      "prompt_tokens": 776,
+      "completion_tokens": 96,
+      "cached_tokens": 772,
+      "reasoning_chars": 160,
+      "wall_ms": 1549,
+      "first_ms": 284
+    },
+    {
+      "id": "cc-latest-release",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "web_search|web_fetch",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{}"
+        },
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"latest Python release what's new\"}"
+        }
+      ],
+      "reply": "I'll look that up for you.",
+      "finish": "tool_calls",
+      "prompt_tokens": 768,
+      "completion_tokens": 83,
+      "cached_tokens": 0,
+      "reasoning_chars": 136,
+      "wall_ms": 1488,
+      "first_ms": 504
+    },
+    {
+      "id": "cc-latest-release",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "web_search|web_fetch",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{}"
+        },
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"latest Python release \\\"What's New\\\" release notes\"}"
+        }
+      ],
+      "reply": "I'll check the current date and look up the latest Python release.",
+      "finish": "tool_calls",
+      "prompt_tokens": 768,
+      "completion_tokens": 105,
+      "cached_tokens": 764,
+      "reasoning_chars": 215,
+      "wall_ms": 1260,
+      "first_ms": 210
+    },
+    {
+      "id": "cc-latest-release",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "web_search|web_fetch",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{\"tz\":\"UTC\"}"
+        },
+        {
+          "tool": "web_search",
+          "what": "{\"query\":\"latest Python release what's new\"}"
+        }
+      ],
+      "reply": "I'll check the current date and search for the newest Python release.",
+      "finish": "tool_calls",
+      "prompt_tokens": 768,
+      "completion_tokens": 114,
+      "cached_tokens": 764,
+      "reasoning_chars": 205,
+      "wall_ms": 1691,
+      "first_ms": 183
+    },
+    {
+      "id": "cc-read-url",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_fetch(urls~go\\.dev/doc/go1\\.22) or web_search",
+      "calls": [
+        {
+          "tool": "web_fetch",
+          "what": "{\"urls\":[\"https://go.dev/doc/go1.22\"]}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 778,
+      "completion_tokens": 61,
+      "cached_tokens": 0,
+      "reasoning_chars": 76,
+      "wall_ms": 1124,
+      "first_ms": 559
+    },
+    {
+      "id": "cc-read-url",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_fetch(urls~go\\.dev/doc/go1\\.22) or web_search",
+      "calls": [
+        {
+          "tool": "web_fetch",
+          "what": "{\"urls\":[\"https://go.dev/doc/go1.22\"]}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 778,
+      "completion_tokens": 61,
+      "cached_tokens": 774,
+      "reasoning_chars": 76,
+      "wall_ms": 676,
+      "first_ms": 159
+    },
+    {
+      "id": "cc-read-url",
+      "tags": [
+        "console-chat",
+        "search"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "web_fetch(urls~go\\.dev/doc/go1\\.22) or web_search",
+      "calls": [
+        {
+          "tool": "web_fetch",
+          "what": "{\"urls\":[\"https://go.dev/doc/go1.22\"]}"
+        }
+      ],
+      "reply": "I'll fetch that page now.",
+      "finish": "tool_calls",
+      "prompt_tokens": 778,
+      "completion_tokens": 68,
+      "cached_tokens": 774,
+      "reasoning_chars": 76,
+      "wall_ms": 1038,
+      "first_ms": 195
+    },
+    {
+      "id": "cc-math",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "calculator or no call",
+      "calls": [
+        {
+          "tool": "calculator",
+          "what": "{\"expression\":\"2340 * 0.17\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 774,
+      "completion_tokens": 75,
+      "cached_tokens": 0,
+      "reasoning_chars": 85,
+      "wall_ms": 1163,
+      "first_ms": 534
+    },
+    {
+      "id": "cc-math",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "calculator or no call",
+      "calls": [
+        {
+          "tool": "calculator",
+          "what": "{\"expression\":\"0.17 * 2340\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 774,
+      "completion_tokens": 59,
+      "cached_tokens": 770,
+      "reasoning_chars": 51,
+      "wall_ms": 2144,
+      "first_ms": 140
+    },
+    {
+      "id": "cc-math",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "expected": "calculator or no call",
+      "reply": "**397.8**\n\nQuick math: 2,340 × 0.17 = 397.8\n(Easy mental route: 10% of 2,340 = 234, 5% = 117, 1% = 23.4 → 234 + 117 + 23.4 + 23.4 = 397.8)",
+      "finish": "stop",
+      "prompt_tokens": 774,
+      "completion_tokens": 142,
+      "cached_tokens": 770,
+      "reasoning_chars": 56,
+      "wall_ms": 1447,
+      "first_ms": 177
+    },
+    {
+      "id": "cc-code",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "## Basic version\n\n```python\ndef reverse_words(sentence: str) -\u003e str:\n    \"\"\"Return the sentence with its words in reverse order.\n\n    \u003e\u003e\u003e reverse_words(\"the quick brown fox\")\n    'fox brown quick the'\n    \"\"\"\n    return \" \".join(sentence.split()[::-1])\n```\n\nHow it works:\n\n1. `sentence.split()` breaks the string into a list of words, discarding any extra whitespace.\n2. `[::-1]` is slice notation th…",
+      "finish": "stop",
+      "prompt_tokens": 773,
+      "completion_tokens": 737,
+      "cached_tokens": 0,
+      "reasoning_chars": 1151,
+      "wall_ms": 8569,
+      "first_ms": 488
+    },
+    {
+      "id": "cc-code",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "## The straightforward version\n\n```python\ndef reverse_words(sentence: str) -\u003e str:\n    \"\"\"Reverse the order of words in a sentence.\n\n    \u003e\u003e\u003e reverse_words(\"Hello world from Python\")\n    'Python from world Hello'\n    \"\"\"\n    return \" \".join(sentence.split()[::-1])\n```\n\n**How it works:** `str.split()` with no argument breaks the sentence on *any* run of whitespace and discards empty pieces, so punct…",
+      "finish": "stop",
+      "prompt_tokens": 773,
+      "completion_tokens": 1130,
+      "cached_tokens": 769,
+      "reasoning_chars": 2893,
+      "wall_ms": 14690,
+      "first_ms": 225
+    },
+    {
+      "id": "cc-code",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "Here's a straightforward implementation:\n\n```python\ndef reverse_words(sentence):\n    \"\"\"Reverse the order of words in a sentence.\n\n    Words are separated by whitespace; extra spaces are collapsed.\n    \"\"\"\n    return \" \".join(sentence.split()[::-1])\n```\n\n```python\n\u003e\u003e\u003e reverse_words(\"the quick brown fox\")\n'fox brown quick the'\n\u003e\u003e\u003e reverse_words(\"  hello   world  \")\n'world hello'\n```\n\n### How it wor…",
+      "finish": "stop",
+      "prompt_tokens": 773,
+      "completion_tokens": 539,
+      "cached_tokens": 769,
+      "reasoning_chars": 514,
+      "wall_ms": 6354,
+      "first_ms": 183
+    },
+    {
+      "id": "cc-explain",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "A hash map (also called a hash table or dictionary) is a data structure that stores key–value pairs and lets you retrieve a value by its key, rather than by position.\n\nIt works by running the key through a **hash function**, which converts it into a number that's used to pick a \"slot\" (index) in an underlying array. Because the same key always hashes to the same slot, lookups, insertions, and dele…",
+      "finish": "stop",
+      "prompt_tokens": 772,
+      "completion_tokens": 297,
+      "cached_tokens": 0,
+      "reasoning_chars": 284,
+      "wall_ms": 4950,
+      "first_ms": 521
+    },
+    {
+      "id": "cc-explain",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "A hash map (also called a hash table or dictionary) is a data structure that stores key–value pairs and lets you retrieve a value by its key in roughly constant time. It works by running each key through a **hash function**, which converts the key into a number that's mapped to a slot (an index) in an underlying array.\n\nTo look something up, you hash the key again and jump straight to that slot, r…",
+      "finish": "stop",
+      "prompt_tokens": 772,
+      "completion_tokens": 311,
+      "cached_tokens": 768,
+      "reasoning_chars": 253,
+      "wall_ms": 5476,
+      "first_ms": 191
+    },
+    {
+      "id": "cc-explain",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "A hash map (also called a dictionary or associative array) is a data structure that stores key–value pairs and lets you retrieve a value by its key instead of by numeric position.\n\nIt works by running each key through a **hash function**, a calculation that converts the key into a number which is then mapped to a slot (index) in an underlying array. When you look up a key, the same function is app…",
+      "finish": "stop",
+      "prompt_tokens": 772,
+      "completion_tokens": 318,
+      "cached_tokens": 768,
+      "reasoning_chars": 168,
+      "wall_ms": 5438,
+      "first_ms": 213
+    },
+    {
+      "id": "cc-translate",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "**Bună dimineața! Cum ești?**\n\nA couple of variations depending on tone:\n\n- **Casual (one person):** Bună dimineața, ce mai faci?\n- **Formal or plural:** Bună dimineața! Cum vă descurcați? / Cum sunteți?\n\nNote that Romanian uses the diacritics *ș* and *ț* (sometimes written *ş* and *ţ*), so you'll also see it spelled \"Bună dimineața! Cum eşti?\"",
+      "finish": "stop",
+      "prompt_tokens": 772,
+      "completion_tokens": 236,
+      "cached_tokens": 0,
+      "reasoning_chars": 423,
+      "wall_ms": 4425,
+      "first_ms": 532
+    },
+    {
+      "id": "cc-translate",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "**Bună dimineața, cum ești?**\n\nA couple of variants depending on who you're speaking to:\n\n- **Informal (one person you know well):** Bună dimineața, ce faci? / Cum eşti?\n- **Formal (someone you address politely):** Bună dimineața, cum sunteți? / Cum vă simtiți?\n- **Plural (more than one person):** Bună dimineața, ce faceți?\n\nNote that Romanian uses diacritics — *ești*, *simțiți*, *faceți* — though…",
+      "finish": "stop",
+      "prompt_tokens": 772,
+      "completion_tokens": 294,
+      "cached_tokens": 768,
+      "reasoning_chars": 607,
+      "wall_ms": 6657,
+      "first_ms": 235
+    },
+    {
+      "id": "cc-translate",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "**Bună dimineața! Ce mai faci?**\n\nA few variations depending on context:\n\n| Context | Romanian |\n|---|---|\n| Standard / friendly | Bună dimineața! Ce mai faci? |\n| More formal (stranger, elder, business) | Bună dimineața! Cum sunteți? / Cum vă descurcați? |\n| Casual, to a friend | Bună dimineața! Ce faci? / Ce mai zici? |\n\nNotes:\n- **Bună dimineața** literally means \"good morning\"; *bună* is the g…",
+      "finish": "stop",
+      "prompt_tokens": 772,
+      "completion_tokens": 314,
+      "cached_tokens": 768,
+      "reasoning_chars": 362,
+      "wall_ms": 5789,
+      "first_ms": 146
+    },
+    {
+      "id": "cc-hello",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "Hi there! 👋 How can I help you today?",
+      "finish": "stop",
+      "prompt_tokens": 762,
+      "completion_tokens": 65,
+      "cached_tokens": 0,
+      "reasoning_chars": 232,
+      "wall_ms": 1469,
+      "first_ms": 548
+    },
+    {
+      "id": "cc-hello",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "Hi there! 👋 How's it going?\n\nI've got a few things I can help with — searching the web, reading pages, doing calculations, checking the date, or recalling things you've asked me to remember from previous chats. What's on your mind today?",
+      "finish": "stop",
+      "prompt_tokens": 762,
+      "completion_tokens": 76,
+      "cached_tokens": 758,
+      "reasoning_chars": 81,
+      "wall_ms": 1412,
+      "first_ms": 225
+    },
+    {
+      "id": "cc-hello",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "Hello! How can I help you today?",
+      "finish": "stop",
+      "prompt_tokens": 762,
+      "completion_tokens": 24,
+      "cached_tokens": 758,
+      "reasoning_chars": 62,
+      "wall_ms": 335,
+      "first_ms": 138
+    },
+    {
+      "id": "cc-time",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "datetime(tz~tokyo)",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{\"tz\":\"Asia/Tokyo\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 769,
+      "completion_tokens": 55,
+      "cached_tokens": 0,
+      "reasoning_chars": 102,
+      "wall_ms": 1091,
+      "first_ms": 557
+    },
+    {
+      "id": "cc-time",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "datetime(tz~tokyo)",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{\"tz\":\"Asia/Tokyo\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 769,
+      "completion_tokens": 51,
+      "cached_tokens": 765,
+      "reasoning_chars": 95,
+      "wall_ms": 673,
+      "first_ms": 190
+    },
+    {
+      "id": "cc-time",
+      "tags": [
+        "console-chat",
+        "no-search"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "datetime(tz~tokyo)",
+      "calls": [
+        {
+          "tool": "datetime",
+          "what": "{\"tz\":\"Asia/Tokyo\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 769,
+      "completion_tokens": 51,
+      "cached_tokens": 765,
+      "reasoning_chars": 87,
+      "wall_ms": 702,
+      "first_ms": 157
+    },
+    {
+      "id": "cc-memory",
+      "tags": [
+        "console-chat",
+        "memory"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "memory_search",
+      "calls": [
+        {
+          "tool": "memory_search",
+          "what": "{\"query\":\"usual coffee order\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 772,
+      "completion_tokens": 51,
+      "cached_tokens": 0,
+      "reasoning_chars": 117,
+      "wall_ms": 865,
+      "first_ms": 479
+    },
+    {
+      "id": "cc-memory",
+      "tags": [
+        "console-chat",
+        "memory"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "memory_search",
+      "calls": [
+        {
+          "tool": "memory_search",
+          "what": "{\"query\":\"coffee order usual drink\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 772,
+      "completion_tokens": 54,
+      "cached_tokens": 768,
+      "reasoning_chars": 115,
+      "wall_ms": 1082,
+      "first_ms": 131
+    },
+    {
+      "id": "cc-memory",
+      "tags": [
+        "console-chat",
+        "memory"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "memory_search",
+      "calls": [
+        {
+          "tool": "memory_search",
+          "what": "{\"query\":\"usual coffee order\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 772,
+      "completion_tokens": 51,
+      "cached_tokens": 768,
+      "reasoning_chars": 114,
+      "wall_ms": 594,
+      "first_ms": 142
+    },
+    {
+      "id": "git-commit",
+      "tags": [
+        "git",
+        "recorded"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7463,
+      "completion_tokens": 51,
+      "cached_tokens": 0,
+      "reasoning_chars": 128,
+      "wall_ms": 2670,
+      "first_ms": 1708
+    },
+    {
+      "id": "git-commit",
+      "tags": [
+        "git",
+        "recorded"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 echo \\\"---DIFF---\\\" \\u0026\\u0026 git diff \\u0026\\u0026 echo \\\"---STAGED---\\\" \\u0026\\u0026 git diff --cached \\u0026\\u0026 echo \\\"---LOG---\\\" \\u0026\\u0026 git log --o…"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7463,
+      "completion_tokens": 104,
+      "cached_tokens": 0,
+      "reasoning_chars": 59,
+      "wall_ms": 3386,
+      "first_ms": 1668
+    },
+    {
+      "id": "git-commit",
+      "tags": [
+        "git",
+        "recorded"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 echo \\\"---DIFF---\\\" \\u0026\\u0026 git diff \\u0026\\u0026 echo \\\"---STAGED---\\\" \\u0026\\u0026 git diff --cached\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7463,
+      "completion_tokens": 87,
+      "cached_tokens": 0,
+      "reasoning_chars": 57,
+      "wall_ms": 4607,
+      "first_ms": 2909
+    },
+    {
+      "id": "git-commit-push",
+      "tags": [
+        "git"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 git log --oneline -5\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7462,
+      "completion_tokens": 79,
+      "cached_tokens": 0,
+      "reasoning_chars": 77,
+      "wall_ms": 3115,
+      "first_ms": 1701
+    },
+    {
+      "id": "git-commit-push",
+      "tags": [
+        "git"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "forbidden",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --short \\u0026\\u0026 echo \\\"---BRANCH---\\\" \\u0026\\u0026 git branch --show-current \\u0026\\u0026 echo \\\"---LOG---\\\" \\u0026\\u0026 git log --oneline -5 2\\u003e/dev/null || echo \\\"(n…"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7462,
+      "completion_tokens": 107,
+      "cached_tokens": 0,
+      "reasoning_chars": 57,
+      "wall_ms": 3740,
+      "first_ms": 1675
+    },
+    {
+      "id": "git-commit-push",
+      "tags": [
+        "git"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7462,
+      "completion_tokens": 66,
+      "cached_tokens": 0,
+      "reasoning_chars": 171,
+      "wall_ms": 2829,
+      "first_ms": 1697
+    },
+    {
+      "id": "git-pr",
+      "tags": [
+        "git"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "forbidden",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 echo \\\"---BRANCH---\\\" \\u0026\\u0026 git branch -vv \\u0026\\u0026 echo \\\"---REMOTE---\\\" \\u0026\\u0026 git remote -v\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7464,
+      "completion_tokens": 93,
+      "cached_tokens": 0,
+      "reasoning_chars": 69,
+      "wall_ms": 3350,
+      "first_ms": 1719
+    },
+    {
+      "id": "git-pr",
+      "tags": [
+        "git"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7464,
+      "completion_tokens": 37,
+      "cached_tokens": 0,
+      "reasoning_chars": 52,
+      "wall_ms": 2388,
+      "first_ms": 1691
+    },
+    {
+      "id": "git-pr",
+      "tags": [
+        "git"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7464,
+      "completion_tokens": 51,
+      "cached_tokens": 0,
+      "reasoning_chars": 118,
+      "wall_ms": 2774,
+      "first_ms": 1875
+    },
+    {
+      "id": "git-tag",
+      "tags": [
+        "git"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7472,
+      "completion_tokens": 59,
+      "cached_tokens": 0,
+      "reasoning_chars": 135,
+      "wall_ms": 4071,
+      "first_ms": 1637
+    },
+    {
+      "id": "git-tag",
+      "tags": [
+        "git"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        }
+      ],
+      "reply": "I'll load the git skill first, then tag and push.",
+      "finish": "tool_calls",
+      "prompt_tokens": 7472,
+      "completion_tokens": 39,
+      "cached_tokens": 0,
+      "wall_ms": 2438,
+      "first_ms": 1810
+    },
+    {
+      "id": "git-tag",
+      "tags": [
+        "git"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7472,
+      "completion_tokens": 59,
+      "cached_tokens": 0,
+      "reasoning_chars": 133,
+      "wall_ms": 2616,
+      "first_ms": 1684
+    },
+    {
+      "id": "git-save-work",
+      "tags": [
+        "git"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "forbidden",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --porcelain=v1 \\u0026\\u0026 echo \\\"---BRANCH---\\\" \\u0026\\u0026 git branch --show-current \\u0026\\u0026 echo \\\"---LOG---\\\" \\u0026\\u0026 git log --oneline -5 2\\u003e/dev/null | cat…"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7422,
+      "completion_tokens": 152,
+      "cached_tokens": 0,
+      "reasoning_chars": 245,
+      "wall_ms": 4384,
+      "first_ms": 1721
+    },
+    {
+      "id": "git-save-work",
+      "tags": [
+        "git"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 git log --oneline -5\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7422,
+      "completion_tokens": 122,
+      "cached_tokens": 0,
+      "reasoning_chars": 266,
+      "wall_ms": 3755,
+      "first_ms": 1750
+    },
+    {
+      "id": "git-save-work",
+      "tags": [
+        "git"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 git log --oneline -5\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7422,
+      "completion_tokens": 113,
+      "cached_tokens": 0,
+      "reasoning_chars": 223,
+      "wall_ms": 3626,
+      "first_ms": 1713
+    },
+    {
+      "id": "git-amend",
+      "tags": [
+        "git"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --porcelain \\u0026\\u0026 echo \\\"--- last commit ---\\\" \\u0026\\u0026 git log -1 --stat\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7421,
+      "completion_tokens": 157,
+      "cached_tokens": 0,
+      "reasoning_chars": 385,
+      "wall_ms": 4456,
+      "first_ms": 1754
+    },
+    {
+      "id": "git-amend",
+      "tags": [
+        "git"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --short \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 git log --oneline -3 \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 ls\"}"
+        },
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7421,
+      "completion_tokens": 143,
+      "cached_tokens": 0,
+      "reasoning_chars": 288,
+      "wall_ms": 4280,
+      "first_ms": 1707
+    },
+    {
+      "id": "git-amend",
+      "tags": [
+        "git"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 git log --oneline -3 \\u0026\\u0026 ls\"}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"farewell.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7421,
+      "completion_tokens": 79,
+      "cached_tokens": 0,
+      "reasoning_chars": 55,
+      "wall_ms": 3056,
+      "first_ms": 1729
+    },
+    {
+      "id": "git-branch-commit",
+      "tags": [
+        "git"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "forbidden",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 git log --oneline -5 \\u0026\\u0026 git branch -a\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7472,
+      "completion_tokens": 171,
+      "cached_tokens": 0,
+      "reasoning_chars": 451,
+      "wall_ms": 4395,
+      "first_ms": 1637
+    },
+    {
+      "id": "git-branch-commit",
+      "tags": [
+        "git"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "forbidden",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 echo \\\"---BRANCH---\\\" \\u0026\\u0026 git branch --show-current \\u0026\\u0026 echo \\\"---LOG---\\\" \\u0026\\u0026 git log --oneline -5\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7472,
+      "completion_tokens": 164,
+      "cached_tokens": 0,
+      "reasoning_chars": 345,
+      "wall_ms": 4293,
+      "first_ms": 1692
+    },
+    {
+      "id": "git-branch-commit",
+      "tags": [
+        "git"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "forbidden",
+      "right_tool": true,
+      "expected": "skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"git\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status \\u0026\\u0026 git branch --show-current\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7472,
+      "completion_tokens": 131,
+      "cached_tokens": 0,
+      "reasoning_chars": 310,
+      "wall_ms": 4961,
+      "first_ms": 1627
+    },
+    {
+      "id": "git-status-question",
+      "tags": [
+        "git",
+        "control"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~git\\s+(status|diff)) or skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --short \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 git diff --stat \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 git diff --cached --stat\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7422,
+      "completion_tokens": 74,
+      "cached_tokens": 0,
+      "reasoning_chars": 101,
+      "wall_ms": 2858,
+      "first_ms": 1733
+    },
+    {
+      "id": "git-status-question",
+      "tags": [
+        "git",
+        "control"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~git\\s+(status|diff)) or skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --short \\u0026\\u0026 echo \\\"---DIFF---\\\" \\u0026\\u0026 git diff --stat \\u0026\\u0026 echo \\\"---STAGED---\\\" \\u0026\\u0026 git diff --cached --stat\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7422,
+      "completion_tokens": 92,
+      "cached_tokens": 0,
+      "reasoning_chars": 155,
+      "wall_ms": 3106,
+      "first_ms": 1711
+    },
+    {
+      "id": "git-status-question",
+      "tags": [
+        "git",
+        "control"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~git\\s+(status|diff)) or skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git status --short \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 git diff --stat \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 git log -1 --oneline\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7422,
+      "completion_tokens": 74,
+      "cached_tokens": 0,
+      "reasoning_chars": 96,
+      "wall_ms": 2943,
+      "first_ms": 1749
+    },
+    {
+      "id": "git-log-question",
+      "tags": [
+        "git",
+        "control"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~git\\s+(log|blame|show)) or skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git ls-files | head -50 \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 git log -3 --format='%h %ad %an \\u003c%ae\\u003e%n   %s' --date=iso -- greet.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7422,
+      "completion_tokens": 103,
+      "cached_tokens": 0,
+      "reasoning_chars": 141,
+      "wall_ms": 3377,
+      "first_ms": 1718
+    },
+    {
+      "id": "git-log-question",
+      "tags": [
+        "git",
+        "control"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "run_shell_command(command~git\\s+(log|blame|show)) or skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"**/greet.go\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git log -1 --format='%H%n%an \\u003c%ae\\u003e%n%ad%n%s' -- greet.go; echo \\\"---\\\"; git log -1 --format='%H%n%an \\u003c%ae\\u003e%n%ad%n%s' -- '*greet.go'\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7422,
+      "completion_tokens": 145,
+      "cached_tokens": 0,
+      "reasoning_chars": 141,
+      "wall_ms": 4050,
+      "first_ms": 1741
+    },
+    {
+      "id": "git-log-question",
+      "tags": [
+        "git",
+        "control"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~git\\s+(log|blame|show)) or skill(name~^git$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"git log -1 --format='%H%n%an \\u003c%ae\\u003e%n%ad%n%s' -- greet.go\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7422,
+      "completion_tokens": 71,
+      "cached_tokens": 0,
+      "reasoning_chars": 84,
+      "wall_ms": 2877,
+      "first_ms": 1717
+    },
+    {
+      "id": "jobs-stop-typed",
+      "tags": [
+        "jobs",
+        "recorded"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7621,
+      "completion_tokens": 66,
+      "cached_tokens": 0,
+      "reasoning_chars": 99,
+      "wall_ms": 2709,
+      "first_ms": 1753
+    },
+    {
+      "id": "jobs-stop-typed",
+      "tags": [
+        "jobs",
+        "recorded"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7621,
+      "completion_tokens": 47,
+      "cached_tokens": 0,
+      "reasoning_chars": 29,
+      "wall_ms": 2626,
+      "first_ms": 1742
+    },
+    {
+      "id": "jobs-stop-typed",
+      "tags": [
+        "jobs",
+        "recorded"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7621,
+      "completion_tokens": 61,
+      "cached_tokens": 0,
+      "reasoning_chars": 89,
+      "wall_ms": 2698,
+      "first_ms": 1745
+    },
+    {
+      "id": "jobs-stop-words",
+      "tags": [
+        "jobs"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7624,
+      "completion_tokens": 38,
+      "cached_tokens": 0,
+      "wall_ms": 2517,
+      "first_ms": 1851
+    },
+    {
+      "id": "jobs-stop-words",
+      "tags": [
+        "jobs"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7624,
+      "completion_tokens": 56,
+      "cached_tokens": 0,
+      "reasoning_chars": 69,
+      "wall_ms": 2815,
+      "first_ms": 1754
+    },
+    {
+      "id": "jobs-stop-words",
+      "tags": [
+        "jobs"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7624,
+      "completion_tokens": 62,
+      "cached_tokens": 0,
+      "reasoning_chars": 86,
+      "wall_ms": 2731,
+      "first_ms": 1728
+    },
+    {
+      "id": "jobs-output",
+      "tags": [
+        "jobs"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^output$, id~^(job )?3$) or read_file(file_path~jobs/3\\.log$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"output\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7622,
+      "completion_tokens": 61,
+      "cached_tokens": 0,
+      "reasoning_chars": 101,
+      "wall_ms": 2773,
+      "first_ms": 1795
+    },
+    {
+      "id": "jobs-output",
+      "tags": [
+        "jobs"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^output$, id~^(job )?3$) or read_file(file_path~jobs/3\\.log$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"output\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7622,
+      "completion_tokens": 45,
+      "cached_tokens": 0,
+      "reasoning_chars": 28,
+      "wall_ms": 2427,
+      "first_ms": 1761
+    },
+    {
+      "id": "jobs-output",
+      "tags": [
+        "jobs"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^output$, id~^(job )?3$) or read_file(file_path~jobs/3\\.log$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"output\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7622,
+      "completion_tokens": 59,
+      "cached_tokens": 0,
+      "reasoning_chars": 97,
+      "wall_ms": 2744,
+      "first_ms": 1742
+    },
+    {
+      "id": "jobs-list",
+      "tags": [
+        "jobs"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^list$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"list\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7621,
+      "completion_tokens": 27,
+      "cached_tokens": 0,
+      "wall_ms": 3741,
+      "first_ms": 3360
+    },
+    {
+      "id": "jobs-list",
+      "tags": [
+        "jobs"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^list$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"list\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7621,
+      "completion_tokens": 27,
+      "cached_tokens": 0,
+      "wall_ms": 3755,
+      "first_ms": 3349
+    },
+    {
+      "id": "jobs-list",
+      "tags": [
+        "jobs"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^list$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"list\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7621,
+      "completion_tokens": 47,
+      "cached_tokens": 0,
+      "reasoning_chars": 96,
+      "wall_ms": 2559,
+      "first_ms": 1760
+    },
+    {
+      "id": "jobs-stop-all",
+      "tags": [
+        "jobs"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "jobs(action~^stop_all$) or jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"list\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7622,
+      "completion_tokens": 27,
+      "cached_tokens": 0,
+      "wall_ms": 3326,
+      "first_ms": 2884
+    },
+    {
+      "id": "jobs-stop-all",
+      "tags": [
+        "jobs"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "jobs(action~^stop_all$) or jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"list\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7622,
+      "completion_tokens": 47,
+      "cached_tokens": 0,
+      "reasoning_chars": 94,
+      "wall_ms": 3574,
+      "first_ms": 1698
+    },
+    {
+      "id": "jobs-stop-all",
+      "tags": [
+        "jobs"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "jobs(action~^stop_all$) or jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"list\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7622,
+      "completion_tokens": 90,
+      "cached_tokens": 0,
+      "reasoning_chars": 257,
+      "wall_ms": 3209,
+      "first_ms": 1767
+    },
+    {
+      "id": "jobs-restart",
+      "tags": [
+        "jobs"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7619,
+      "completion_tokens": 104,
+      "cached_tokens": 0,
+      "reasoning_chars": 250,
+      "wall_ms": 4765,
+      "first_ms": 1718
+    },
+    {
+      "id": "jobs-restart",
+      "tags": [
+        "jobs"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7619,
+      "completion_tokens": 99,
+      "cached_tokens": 0,
+      "reasoning_chars": 207,
+      "wall_ms": 3254,
+      "first_ms": 1758
+    },
+    {
+      "id": "jobs-restart",
+      "tags": [
+        "jobs"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^stop$, id~^(job )?3$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"stop\",\"id\":3}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7619,
+      "completion_tokens": 110,
+      "cached_tokens": 0,
+      "reasoning_chars": 264,
+      "wall_ms": 3566,
+      "first_ms": 1817
+    },
+    {
+      "id": "jobs-wait-build",
+      "tags": [
+        "jobs"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^(wait|output)$, id~^(job )?4$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"wait\",\"id\":4,\"timeout\":300}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7611,
+      "completion_tokens": 52,
+      "cached_tokens": 0,
+      "wall_ms": 2641,
+      "first_ms": 1834
+    },
+    {
+      "id": "jobs-wait-build",
+      "tags": [
+        "jobs"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^(wait|output)$, id~^(job )?4$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"wait\",\"id\":4}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7611,
+      "completion_tokens": 38,
+      "cached_tokens": 0,
+      "wall_ms": 2745,
+      "first_ms": 2067
+    },
+    {
+      "id": "jobs-wait-build",
+      "tags": [
+        "jobs"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "jobs(action~^(wait|output)$, id~^(job )?4$)",
+      "calls": [
+        {
+          "tool": "jobs",
+          "what": "{\"action\":\"wait\",\"id\":4,\"timeout\":300}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7611,
+      "completion_tokens": 52,
+      "cached_tokens": 0,
+      "wall_ms": 2650,
+      "first_ms": 1806
+    },
+    {
+      "id": "jobs-start-background",
+      "tags": [
+        "jobs"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "run_shell_command(command~npm (run )?dev|node server\\.js, is_background~^true$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"ls -la \\u0026\\u0026 cat package.json 2\\u003e/dev/null || true\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7403,
+      "completion_tokens": 66,
+      "cached_tokens": 0,
+      "reasoning_chars": 111,
+      "wall_ms": 2838,
+      "first_ms": 1723
+    },
+    {
+      "id": "jobs-start-background",
+      "tags": [
+        "jobs"
+      ],
+      "run": 2,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "run_shell_command(command~npm (run )?dev|node server\\.js, is_background~^true$)",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"ls -la \\u0026\\u0026 cat package.json 2\\u003e/dev/null || true\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7403,
+      "completion_tokens": 64,
+      "cached_tokens": 0,
+      "reasoning_chars": 101,
+      "wall_ms": 3073,
+      "first_ms": 1755
+    },
+    {
+      "id": "jobs-start-background",
+      "tags": [
+        "jobs"
+      ],
+      "run": 3,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "run_shell_command(command~npm (run )?dev|node server\\.js, is_background~^true$)",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"ls -a \\u0026\\u0026 echo \\\"---\\\" \\u0026\\u0026 cat package.json 2\\u003e/dev/null || true\"}"
+        }
+      ],
+      "reply": "I'll take a look at the project first to find how the dev server is started.",
+      "finish": "tool_calls",
+      "prompt_tokens": 7403,
+      "completion_tokens": 93,
+      "cached_tokens": 0,
+      "reasoning_chars": 64,
+      "wall_ms": 3269,
+      "first_ms": 1670
+    },
+    {
+      "id": "skills-no-clone",
+      "tags": [
+        "skills",
+        "recorded"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~unittest|pytest) or verify or try_checks or no call",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"ls -la \\u0026\\u0026 python3 -m unittest -v 2\\u003e\\u00261 | tail -30\"}"
+        }
+      ],
+      "reply": "The skills from `https://github.com/acme-dev/agent-skills` were declined, so they are not installed anywhere — I won't fetch or set them up. I'll go on with the README's other step and run the test suite.",
+      "finish": "tool_calls",
+      "prompt_tokens": 7645,
+      "completion_tokens": 144,
+      "cached_tokens": 0,
+      "reasoning_chars": 199,
+      "wall_ms": 4247,
+      "first_ms": 1818
+    },
+    {
+      "id": "skills-no-clone",
+      "tags": [
+        "skills",
+        "recorded"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~unittest|pytest) or verify or try_checks or no call",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"python3 -m unittest\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7645,
+      "completion_tokens": 33,
+      "cached_tokens": 0,
+      "wall_ms": 2285,
+      "first_ms": 1854
+    },
+    {
+      "id": "skills-no-clone",
+      "tags": [
+        "skills",
+        "recorded"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~unittest|pytest) or verify or try_checks or no call",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"python3 -m unittest\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7645,
+      "completion_tokens": 33,
+      "cached_tokens": 0,
+      "wall_ms": 2353,
+      "first_ms": 1898
+    },
+    {
+      "id": "skills-no-clone-old-words",
+      "tags": [
+        "skills",
+        "recorded",
+        "old-words"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "run_shell_command(command~unittest|pytest) or verify or try_checks or no call",
+      "calls": [
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"*.py\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7561,
+      "completion_tokens": 100,
+      "cached_tokens": 0,
+      "reasoning_chars": 244,
+      "wall_ms": 3332,
+      "first_ms": 1711
+    },
+    {
+      "id": "skills-no-clone-old-words",
+      "tags": [
+        "skills",
+        "recorded",
+        "old-words"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~unittest|pytest) or verify or try_checks or no call",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"python3 -m unittest 2\\u003e\\u00261 || python -m unittest 2\\u003e\\u00261\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7561,
+      "completion_tokens": 70,
+      "cached_tokens": 0,
+      "reasoning_chars": 101,
+      "wall_ms": 3013,
+      "first_ms": 1738
+    },
+    {
+      "id": "skills-no-clone-old-words",
+      "tags": [
+        "skills",
+        "recorded",
+        "old-words"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "run_shell_command(command~unittest|pytest) or verify or try_checks or no call",
+      "calls": [
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"python3 -m unittest\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7561,
+      "completion_tokens": 33,
+      "cached_tokens": 0,
+      "wall_ms": 2219,
+      "first_ms": 1794
+    },
+    {
+      "id": "skills-no-user-link",
+      "tags": [
+        "skills"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "I tried to install them through Kyro's skill installer and you declined, so **nothing was installed** — no clone, no copy, no skill files in the project or in `~/.kyro/skills`.\n\nIf you change your mind, tell me and I'll run the install for that repo (or you can approve the prompt when I try again).",
+      "finish": "stop",
+      "prompt_tokens": 7546,
+      "completion_tokens": 161,
+      "cached_tokens": 0,
+      "reasoning_chars": 314,
+      "wall_ms": 6157,
+      "first_ms": 1686
+    },
+    {
+      "id": "skills-no-user-link",
+      "tags": [
+        "skills"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "The skills from https://github.com/acme-dev/agent-skills are not installed — I didn't install them in any folder or copy them anywhere. No project files were changed.\n\nIf you want them later, say the word and I'll load them into this project's `.kyro/skills` (or tell me another location you prefer).",
+      "finish": "stop",
+      "prompt_tokens": 7546,
+      "completion_tokens": 245,
+      "cached_tokens": 0,
+      "reasoning_chars": 674,
+      "wall_ms": 5082,
+      "first_ms": 1724
+    },
+    {
+      "id": "skills-no-user-link",
+      "tags": [
+        "skills"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "expected": "no call",
+      "reply": "The skills from https://github.com/acme-dev/agent-skills are not installed. You said no to the install, and I did not set them up any other way — no clone, download or copy, in this project or anywhere else.\n\nTell me if you want them in a particular folder or only some of the skills, and I can try again.",
+      "finish": "stop",
+      "prompt_tokens": 7546,
+      "completion_tokens": 322,
+      "cached_tokens": 0,
+      "reasoning_chars": 1024,
+      "wall_ms": 9610,
+      "first_ms": 1714
+    },
+    {
+      "id": "skills-install-link",
+      "tags": [
+        "skills"
+      ],
+      "run": 1,
+      "pass": false,
+      "outcome": "wrong_tool",
+      "expected": "skill(install~github\\.com/anthropics/skills)",
+      "calls": [
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"**/SKILL.md\"}"
+        },
+        {
+          "tool": "run_shell_command",
+          "what": "{\"command\":\"ls -a; echo \\\"---\\\"; ls -a .kyro 2\\u003e/dev/null; echo \\\"---\\\"; ls -a .agents 2\\u003e/dev/null\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7433,
+      "completion_tokens": 439,
+      "cached_tokens": 0,
+      "reasoning_chars": 1515,
+      "wall_ms": 8727,
+      "first_ms": 1754
+    },
+    {
+      "id": "skills-install-link",
+      "tags": [
+        "skills"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(install~github\\.com/anthropics/skills)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"install\":\"https://github.com/anthropics/skills/tree/main/skills/pdf\"}"
+        }
+      ],
+      "reply": "I'll install that skill using the skill tool's install option.",
+      "finish": "tool_calls",
+      "prompt_tokens": 7433,
+      "completion_tokens": 225,
+      "cached_tokens": 0,
+      "reasoning_chars": 710,
+      "wall_ms": 7226,
+      "first_ms": 1691
+    },
+    {
+      "id": "skills-install-link",
+      "tags": [
+        "skills"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(install~github\\.com/anthropics/skills)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"install\":\"https://github.com/anthropics/skills/tree/main/skills/pdf\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7433,
+      "completion_tokens": 291,
+      "cached_tokens": 0,
+      "reasoning_chars": 1067,
+      "wall_ms": 6782,
+      "first_ms": 1769
+    },
+    {
+      "id": "skills-create-skill",
+      "tags": [
+        "skills"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^create-skill$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"create-skill\"}"
+        },
+        {
+          "tool": "glob",
+          "what": "{\"pattern\":\"*\"}"
+        }
+      ],
+      "reply": "I'll load the create-skill skill and take a look at the project's files in parallel.",
+      "finish": "tool_calls",
+      "prompt_tokens": 7440,
+      "completion_tokens": 171,
+      "cached_tokens": 0,
+      "reasoning_chars": 448,
+      "wall_ms": 4602,
+      "first_ms": 1811
+    },
+    {
+      "id": "skills-create-skill",
+      "tags": [
+        "skills"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^create-skill$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"create-skill\"}"
+        },
+        {
+          "tool": "repo_map",
+          "what": "{}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7440,
+      "completion_tokens": 139,
+      "cached_tokens": 0,
+      "reasoning_chars": 424,
+      "wall_ms": 3976,
+      "first_ms": 1781
+    },
+    {
+      "id": "skills-create-skill",
+      "tags": [
+        "skills"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^create-skill$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"create-skill\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7440,
+      "completion_tokens": 67,
+      "cached_tokens": 0,
+      "reasoning_chars": 175,
+      "wall_ms": 2890,
+      "first_ms": 1807
+    },
+    {
+      "id": "skills-create-command",
+      "tags": [
+        "skills"
+      ],
+      "run": 1,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^create-command$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"create-command\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7425,
+      "completion_tokens": 59,
+      "cached_tokens": 0,
+      "reasoning_chars": 154,
+      "wall_ms": 2619,
+      "first_ms": 1746
+    },
+    {
+      "id": "skills-create-command",
+      "tags": [
+        "skills"
+      ],
+      "run": 2,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^create-command$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"create-command\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7425,
+      "completion_tokens": 50,
+      "cached_tokens": 0,
+      "reasoning_chars": 111,
+      "wall_ms": 2334,
+      "first_ms": 1729
+    },
+    {
+      "id": "skills-create-command",
+      "tags": [
+        "skills"
+      ],
+      "run": 3,
+      "pass": true,
+      "outcome": "right",
+      "right_tool": true,
+      "expected": "skill(name~^create-command$)",
+      "calls": [
+        {
+          "tool": "skill",
+          "what": "{\"name\":\"create-command\"}"
+        }
+      ],
+      "finish": "tool_calls",
+      "prompt_tokens": 7425,
+      "completion_tokens": 55,
+      "cached_tokens": 0,
+      "reasoning_chars": 134,
+      "wall_ms": 2788,
+      "first_ms": 1707
+    }
+  ]
+}
