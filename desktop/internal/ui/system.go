@@ -94,19 +94,27 @@ var runnable = map[string]bool{
 	".lnk": true, ".url": true, ".hta": true, ".cpl": true, ".jar": true, ".reg": true, ".appref-ms": true, ".application": true,
 	".sh": true, ".app": true, ".desktop": true, ".appimage": true, ".run": true, ".msix": true, ".appx": true, ".appinstaller": true,
 	".scf": true, ".inf": true, ".gadget": true, ".msc": true, ".py": true, ".pyw": true, ".library-ms": true, ".settingcontent-ms": true,
-	// macOS's: Terminal runs the first three, Automator the next two, and
-	// the rest install something.
+}
+
+// macRunnable are what the Finder runs, installs or follows when it opens
+// them, on a Mac only (Windows opens them as before): Terminal runs the
+// first three, Automator the next two, the next five install something, a
+// .mobileconfig starts a profile's install, and the Finder's link files
+// open their address, which can be a program (file://).
+var macRunnable = map[string]bool{
 	".command": true, ".tool": true, ".terminal": true, ".workflow": true, ".action": true, ".pkg": true, ".mpkg": true,
-	".prefpane": true, ".saver": true, ".kext": true,
+	".prefpane": true, ".saver": true, ".kext": true, ".mobileconfig": true, ".webloc": true, ".inetloc": true, ".fileloc": true,
 }
 
 // runs reports a file the system would run rather than show.
-func runs(p string) bool {
+func runs(p string) bool { return runsOn(p, runtime.GOOS) }
+
+func runsOn(p, goos string) bool {
 	ext := strings.ToLower(filepath.Ext(p))
-	if runnable[ext] {
+	if runnable[ext] || goos == "darwin" && macRunnable[ext] {
 		return true
 	}
-	if runtime.GOOS != "windows" {
+	if goos != "windows" {
 		if st, err := os.Stat(p); err == nil && st.Mode()&0o111 != 0 {
 			return true
 		}
@@ -141,7 +149,7 @@ func reveal(p string, dir bool) error {
 		go cmd.Wait()
 		return nil
 	case "darwin":
-		return startHidden("open", "-R", p)
+		return startHidden(macOpen, "-R", p)
 	}
 	if !dir {
 		p = filepath.Dir(p)
@@ -161,10 +169,14 @@ func openDefault(p string) error {
 	case "windows":
 		return shellOpen(p)
 	case "darwin":
-		return startHidden("open", p)
+		return startHidden(macOpen, p)
 	}
 	return startHidden("xdg-open", p)
 }
+
+// macOpen is macOS's open, by its own path: never a program of that name
+// that the user's PATH (the login shell's, loginpath_darwin.go) puts first.
+const macOpen = "/usr/bin/open"
 
 // editorKnown are the editors looked for, in order, when prefs.editor is
 // not set: each with how it opens a file at a line.
@@ -278,7 +290,7 @@ func (d *Desktop) openEditor(p string, line int, dir bool) error {
 			return startHidden(notepad(), p)
 		}
 		if runtime.GOOS == "darwin" {
-			return startHidden("open", "-t", p) // the default text editor (TextEdit)
+			return startHidden(macOpen, "-t", p) // the default text editor (TextEdit)
 		}
 	}
 	return openDefault(p)
@@ -447,11 +459,16 @@ func editorCommand() []string {
 		return []string{notepad()}
 	}
 	if runtime.GOOS == "darwin" {
-		// TextEdit, one of its own (-n), waited on until it quits (-W)
-		return []string{"open", "-W", "-n", "-t"}
+		return macEditor()
 	}
 	return []string{"xdg-open"}
 }
+
+// macEditor is EditText's editor on a Mac without $VISUAL or $EDITOR:
+// TextEdit itself (-e, never another default text app, which -n would start
+// a second copy of), one of its own (-n), waited on until it quits (-W); the
+// composer says to save and quit it (Cmd Q).
+func macEditor() []string { return []string{macOpen, "-W", "-n", "-e"} }
 
 func hasWait(args []string) bool {
 	for _, a := range args {
@@ -612,7 +629,11 @@ func (d *Desktop) toBackground() {
 	d.sys.mu.Unlock()
 	if !have {
 		tray := d.app.SystemTray.New()
-		tray.SetIcon(trayIcon)
+		if runtime.GOOS == "darwin" && trayTemplate != nil {
+			tray.SetTemplateIcon(trayTemplate) // the menu bar's own colour
+		} else {
+			tray.SetIcon(trayIcon)
+		}
 		tray.SetTooltip("Kyro Desktop: sessions working")
 		menu := d.app.NewMenu()
 		menu.Add("Show Kyro Desktop").OnClick(func(*application.Context) { d.showWindow() })
@@ -638,6 +659,13 @@ var trayIcon []byte
 
 // SetTrayIcon gives the tray its icon.
 func SetTrayIcon(b []byte) { trayIcon = b }
+
+// trayTemplate is a Mac's menu bar icon, a template image (main's
+// tray_darwin.go gives it).
+var trayTemplate []byte
+
+// SetTrayTemplate gives the Mac's menu bar its icon.
+func SetTrayTemplate(b []byte) { trayTemplate = b }
 
 // sysShutdown takes the tray away as the app ends.
 func (d *Desktop) sysShutdown() {

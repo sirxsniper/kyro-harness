@@ -37,6 +37,20 @@ var dist embed.FS
 //go:embed build/appicon.png
 var icon []byte
 
+// macMenu is the menu bar on a Mac: the app menu (About, Services, Hide,
+// Hide Others, Show All, Quit), Edit (Undo, Cut, Copy, Paste, Select All and
+// the rest for the text fields) and Window (Minimise, Zoom, Bring All to
+// Front). Not Wails' default, whose View has Reload (Cmd R) and Force Reload
+// and whose Help > Learn More loads wails.io into the app's own window: each
+// would take the app's page away.
+func macMenu() *application.Menu {
+	m := application.NewMenu()
+	m.AddRole(application.AppMenu)
+	m.AddRole(application.EditMenu)
+	m.AddRole(application.WindowMenu)
+	return m
+}
+
 func main() {
 	paths := ui.NewPaths()
 	svc := ui.New(paths)
@@ -99,6 +113,7 @@ func main() {
 	}
 	app := application.New(appOpts)
 	if runtime.GOOS == "darwin" {
+		app.Menu.SetApplicationMenu(macMenu())
 		// The Dock's icon shows a window in the background again.
 		app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { ui.Reopen(svc) })
 	}

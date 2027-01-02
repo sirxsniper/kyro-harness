@@ -6,6 +6,7 @@
   import { settings } from "../ctx.svelte";
   import Icon from "../ui/Icon.svelte";
   import { clashes, comboOf, keyGroups, keysOf, showKeys } from "./keys";
+  import { MAC_SYSTEM, onMac } from "../../../lib/ui/keyname";
 
   const { prefs } = settings();
   let recording = $state("");
@@ -38,6 +39,11 @@
     if (!combo) return;
     if (combo === "Enter" || combo === "Ctrl+C") {
       pending = { keys: combo, clash: [combo === "Enter" ? "Send" : "Copy"] };
+      return;
+    }
+    // macOS keeps Cmd H, Cmd Option H and Cmd M (lib/ui/keyname.ts): never one of the window's
+    if (onMac() && MAC_SYSTEM.has(combo)) {
+      pending = { keys: combo, clash: ["macOS (" + (combo === "Ctrl+M" ? "Minimize" : combo === "Ctrl+H" ? "Hide Kyro Desktop" : "Hide Others") + ")"] };
       return;
     }
     const clash = clashes(recording, combo, prefs.p.keys ?? {});
@@ -97,7 +103,7 @@
                   Also used by: {pending.clash.join(", ")}.
                   <span class="dim">Press other keys, or Esc to keep {showKeys(keys)}.</span>
                 </span>
-                {#if !["Enter", "Ctrl+C"].includes(pending.keys)}
+                {#if !["Enter", "Ctrl+C"].includes(pending.keys) && !(onMac() && MAC_SYSTEM.has(pending.keys))}
                   <button type="button" class="btn small" onclick={() => save(a.id, pending!.keys)}>Use them anyway</button>
                 {/if}
               </span>

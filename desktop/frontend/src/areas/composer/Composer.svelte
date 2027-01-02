@@ -24,6 +24,7 @@
   import { contextFigures, resetsAt, tokens, windowSize } from "./format";
   import { host } from "./host.svelte";
   import { matches as keyIs } from "./keys";
+  import { onMac } from "../../lib/ui/keyname";
   import ActivityStrip from "./parts/ActivityStrip.svelte";
   import CompactionBar from "./parts/CompactionBar.svelte";
   import FileRows from "./parts/FileRows.svelte";
@@ -1016,7 +1017,9 @@
         : draft.mode === "side"
           ? "Ask beside the work; nothing is kept"
           : editing
-            ? "Waiting for your editor; the text comes back when you save and close it"
+            ? onMac()
+              ? "Waiting for your editor; the text comes back when you save and quit it (TextEdit: ⌘S, then ⌘Q)"
+              : "Waiting for your editor; the text comes back when you save and close it"
             : capturing
               ? "Choose a part of the screen; it lands in the tray"
             : (suggestion ?? "Ask Kyro to do something · / for commands · @ to attach"),

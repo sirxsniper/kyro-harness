@@ -5,18 +5,11 @@
 
 import { getApp } from "./app.svelte";
 import { toggleRight, toggleSidebar, undo, redo } from "./actions";
+import { keyName } from "../../lib/ui/keyname";
 
-export function keyName(e: KeyboardEvent): string {
-  const parts: string[] = [];
-  if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
-  if (e.altKey) parts.push("Alt");
-  if (e.shiftKey) parts.push("Shift");
-  let k = e.key;
-  if (k === " ") k = "Space";
-  else if (k.length === 1) k = k.toUpperCase();
-  if (k !== "Control" && k !== "Shift" && k !== "Alt" && k !== "Meta") parts.push(k);
-  return parts.join("+");
-}
+// One name for a key press, the composer's and Settings' too (on a Mac, Cmd
+// answers for Ctrl and Control is its own key: lib/ui/keyname.ts).
+export { keyName };
 
 function norm(keys: string): string {
   return keys

@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -20,14 +22,102 @@ import (
 // with it, so the app asks the user's login shell for its PATH, once, as it
 // starts. Started from a terminal, the app has that PATH already and keeps
 // it.
+//
+// The window waits loginPathStart for the answer at most. A shell still
+// busy then (a profile that loads nvm or conda) is given loginPathWait in
+// all, as VS Code gives its own: meanwhile the app has the usual folders,
+// and its answer is every session's started after it (loginPathLate, in
+// coreEnv). desktop.log says which it was (loginPathNote).
 func fixLoginPath() {
 	if os.Getppid() != 1 {
 		return
 	}
+	login.done = make(chan struct{})
 	home, _ := os.UserHomeDir()
-	login := loginPath(loginShell(), 3*time.Second)
+	shell := loginShell()
+	launchd := os.Getenv("PATH")
+	usual := macPathUsual(home)
 	there := func(d string) bool { st, err := os.Stat(d); return err == nil && st.IsDir() }
-	os.Setenv("PATH", mergePath(login, os.Getenv("PATH"), macPathUsual(home), there))
+	began := time.Now()
+	got := make(chan string, 1)
+	go func() { got <- loginPath(shell, loginPathWait) }()
+	select {
+	case p := <-got:
+		os.Setenv("PATH", mergePath(p, launchd, usual, there))
+		login.settle(shell, p, time.Since(began), false)
+	case <-time.After(loginPathStart):
+		os.Setenv("PATH", mergePath("", launchd, usual, there))
+		go func() {
+			p := <-got
+			if p != "" {
+				login.mu.Lock()
+				login.late = mergePath(p, launchd, usual, there)
+				login.mu.Unlock()
+			}
+			login.settle(shell, p, time.Since(began), true)
+		}()
+	}
+}
+
+const (
+	loginPathStart = 3 * time.Second  // the window waits this long for it at most
+	loginPathWait  = 10 * time.Second // the shell's answer is taken this long after the start
+)
+
+// loginState is what fixLoginPath found.
+type loginState struct {
+	mu    sync.Mutex
+	late  string        // the login shell's PATH (merged), when it came after the window started
+	level string        // desktop.log's level for note
+	note  string        // what desktop.log says
+	done  chan struct{} // closed once the note is known; nil when the app kept its own PATH
+}
+
+var login loginState
+
+func (l *loginState) settle(shell, p string, took time.Duration, late bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	secs := strconv.FormatFloat(took.Seconds(), 'f', 1, 64) + " s"
+	switch {
+	case p == "":
+		l.level = "WARN"
+		l.note = "the login shell (" + shell + ") gave no PATH within " + strconv.Itoa(int(loginPathWait.Seconds())) + " s: the sessions have " +
+			"the usual folders (Homebrew's, ~/.local/bin, Go's, Cargo's), and a tool only its profile adds may be missing " +
+			"(start Kyro Desktop from a terminal to give it that terminal's PATH)"
+	case late:
+		l.level = "INFO"
+		l.note = "the login shell's PATH (" + shell + ", " + strconv.Itoa(strings.Count(p, ":")+1) + " folders) came after " + secs +
+			": the sessions started from then on have it"
+	default:
+		l.level = "INFO"
+		l.note = "the login shell's PATH (" + shell + ", " + strconv.Itoa(strings.Count(p, ":")+1) + " folders, " + secs + ")"
+	}
+	close(l.done)
+}
+
+// loginPathLate is the login shell's PATH when it came after the window
+// started ("" otherwise): coreEnv gives it to the sessions.
+func loginPathLate() string {
+	login.mu.Lock()
+	defer login.mu.Unlock()
+	return login.late
+}
+
+// loginPathNote waits up to wait for what fixLoginPath found: desktop.log's
+// level and line ("" when the app kept its own PATH, or nothing yet).
+func loginPathNote(wait time.Duration) (string, string) {
+	if login.done == nil {
+		return "", ""
+	}
+	select {
+	case <-login.done:
+	case <-time.After(wait):
+		return "", ""
+	}
+	login.mu.Lock()
+	defer login.mu.Unlock()
+	return login.level, login.note
 }
 
 // loginShell is the user's shell ($SHELL, which launchd sets from the

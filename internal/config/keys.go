@@ -30,6 +30,11 @@ import (
 
 const keyService = "kyro-harness"
 
+// macSecurity is macOS's Keychain tool by its own path: a program named
+// security that the user's PATH puts first (Kyro Desktop takes the login
+// shell's) never gets a key.
+const macSecurity = "/usr/bin/security"
+
 // keySvc names this app's keys in the macOS Keychain and the Secret
 // Service: Kyro Code's kyro-harness, Kyro Desktop's kyro-desktop.
 func keySvc() string {
@@ -51,7 +56,7 @@ func GetKey(name, env string) string {
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		out, err := exec.Command("security", "find-generic-password", "-s", keySvc(), "-a", name, "-w").Output()
+		out, err := exec.Command(macSecurity, "find-generic-password", "-s", keySvc(), "-a", name, "-w").Output()
 		if err == nil {
 			return strings.TrimSpace(string(out))
 		}
@@ -391,14 +396,14 @@ func keychainStore(name, value string) error {
 	if !ok {
 		return errors.New("the key has characters the Keychain command line cannot carry")
 	}
-	cmd := exec.Command("security", "-i")
+	cmd := exec.Command(macSecurity, "-i")
 	cmd.Stdin = strings.NewReader(line)
 	if err := cmd.Run(); err != nil {
 		return err
 	}
-	out, err := exec.Command("security", "find-generic-password", "-s", keySvc(), "-a", name, "-w").Output()
+	out, err := exec.Command(macSecurity, "find-generic-password", "-s", keySvc(), "-a", name, "-w").Output()
 	if err != nil || strings.TrimSpace(string(out)) != value {
-		exec.Command("security", "delete-generic-password", "-s", keySvc(), "-a", name).Run()
+		exec.Command(macSecurity, "delete-generic-password", "-s", keySvc(), "-a", name).Run()
 		return errors.New("the Keychain did not keep the key")
 	}
 	return nil
@@ -444,7 +449,7 @@ func DeleteKey(name string) error {
 	var kept error
 	switch runtime.GOOS {
 	case "darwin":
-		exec.Command("security", "delete-generic-password", "-s", keySvc(), "-a", name).Run()
+		exec.Command(macSecurity, "delete-generic-password", "-s", keySvc(), "-a", name).Run()
 	case "linux":
 		if hasSecretTool() {
 			exec.Command("secret-tool", "clear", "service", keySvc(), "account", name).Run()
@@ -473,7 +478,7 @@ func DeleteAllKeys() error {
 	switch runtime.GOOS {
 	case "darwin":
 		for i := 0; i < 100; i++ { // one item per call, until none is left
-			if exec.Command("security", "delete-generic-password", "-s", keySvc()).Run() != nil {
+			if exec.Command(macSecurity, "delete-generic-password", "-s", keySvc()).Run() != nil {
 				break
 			}
 		}
@@ -523,7 +528,7 @@ func KyroCodeKey(home, name string) string {
 	case "windows":
 		return credCodeGet(name)
 	case "darwin":
-		if out, err := exec.Command("security", "find-generic-password", "-s", keyService, "-a", name, "-w").Output(); err == nil {
+		if out, err := exec.Command(macSecurity, "find-generic-password", "-s", keyService, "-a", name, "-w").Output(); err == nil {
 			return strings.TrimSpace(string(out))
 		}
 	case "linux":

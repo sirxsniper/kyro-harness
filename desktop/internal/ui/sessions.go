@@ -265,6 +265,11 @@ func (d *Desktop) coreEnv() []string {
 	if d.Paths.Isolated || d.Paths.Portable {
 		env = append(env, "KYRO_DESKTOP_HOME="+d.Paths.Home)
 	}
+	// A Mac's login shell that answered after the window started
+	// (loginpath_darwin.go): its PATH, over the usual folders the app had.
+	if p := loginPathLate(); p != "" {
+		env = append(env, "PATH="+p)
+	}
 	// The browser chosen in Settings for screenshots (the engine reads it first).
 	p := d.prefs.Get()
 	if p.Browser != "" {

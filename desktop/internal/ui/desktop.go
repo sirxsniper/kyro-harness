@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -79,6 +80,16 @@ func New(p Paths) *Desktop {
 	})
 	d.log = openAppLog(p.Logs)
 	d.upd = newUpdater(d)
+	// A Mac app started from the Finder: which PATH the sessions got
+	// (loginpath_darwin.go), once the login shell has answered or given up.
+	go func() {
+		switch level, note := loginPathNote(12 * time.Second); level {
+		case "WARN":
+			d.log.warn("%s", note)
+		case "INFO":
+			d.log.info("%s", note)
+		}
+	}()
 	return d
 }
 
@@ -287,12 +298,15 @@ func (d *Desktop) Quit(force bool) (api.QuitResult, error) {
 }
 
 // ShouldQuit answers macOS's own Quit (the app menu's Quit Kyro Desktop and
-// its Cmd Q, the Dock's Quit, logging out), which would end the app at
-// once, its sessions with it: it lets the app go once quitNow has ended the
-// sessions, and until then does what closing the last window does. With no
-// session working (or Settings › Closing while Kyro works on Stop) the
-// sessions end first and then the app (quitNow); with some, the window asks
-// (the frontend's question, shown if the window was hidden or minimised).
+// its Cmd Q, the Dock's Quit, logging out, a restart or a shutdown), which
+// ends the app, its sessions with it: it does what closing the last window
+// does. With no session working (or Settings › Closing while Kyro works on
+// Stop) the app goes at once (true: NSTerminateNow), and Wails' cleanup runs
+// ServiceShutdown first, which ends every session; a cancel there would stop
+// a logout, restart or shutdown ("Kyro Desktop interrupted restart") only for
+// the app to quit a moment later. With some working, the window asks (the
+// frontend's question, shown if the window was hidden or minimised) and the
+// system's Quit waits (false); quitNow's own Quit after the answer goes.
 func ShouldQuit(d *Desktop) bool {
 	d.mu.Lock()
 	quitting := d.quitting
@@ -302,8 +316,13 @@ func ShouldQuit(d *Desktop) bool {
 	}
 	working := d.busySessions()
 	if len(working) == 0 || d.prefs.Get().CloseWhileWorking == "stop" {
-		d.quitNow()
-		return false
+		d.mu.Lock()
+		d.quitting = true
+		d.mu.Unlock()
+		if d.upd != nil {
+			d.upd.installOnQuit() // as quitNow: a downloaded version goes in now
+		}
+		return true
 	}
 	// Not on the caller's thread (the system's, waiting for the answer).
 	go func() {

@@ -3,6 +3,7 @@
 // are shown, and which actions clash.
 
 import { DefaultKeys } from "../../../lib/contract";
+import { formatKeys, modsOf, onMac } from "../../../lib/ui/keyname";
 
 export interface KeyAction {
   id: string;
@@ -104,8 +105,10 @@ const codeKeys: Record<string, string> = {
 
 /** A key press as the table writes it ("Ctrl+Shift+P"), or "" for a
  * modifier alone. Letters and digits by their place, so Shift does not
- * change them. */
-export function comboOf(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">): string {
+ * change them. On a Mac with the modifiers keyName matches (Cmd is "Ctrl",
+ * Control its own "Control"), so a key recorded there is a key that fires;
+ * elsewhere the Windows key is "Meta". */
+export function comboOf(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">, mac = onMac()): string {
   if (["Control", "Alt", "Shift", "Meta", "AltGraph", "CapsLock"].includes(e.key)) return "";
   let k = e.key;
   if (/^Key[A-Z]$/.test(e.code)) k = e.code.slice(3);
@@ -113,7 +116,7 @@ export function comboOf(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "alt
   else if (codeKeys[e.code]) k = codeKeys[e.code];
   else if (k === "Esc") k = "Escape";
   else if (k.length === 1) k = k.toUpperCase();
-  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta"].filter(Boolean);
+  const mods = mac ? modsOf(e, true) : [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta"].filter(Boolean);
   return [...mods, k].join("+");
 }
 
@@ -126,8 +129,10 @@ const names: Record<string, string> = {
   Meta: "Win",
 };
 
-/** Keys as people read them: "Ctrl Shift P", "Alt ↑", "Esc Esc". */
-export function showKeys(keys: string): string {
+/** Keys as people read them: "Ctrl Shift P", "Alt ↑", "Esc Esc"; on a Mac
+ * as its menus write them, "⇧⌘P" (Kbd). */
+export function showKeys(keys: string, mac = onMac()): string {
+  if (mac) return formatKeys(keys, true);
   return keys
     .split(" ")
     .map((step) =>

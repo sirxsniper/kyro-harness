@@ -76,19 +76,42 @@ func TestMacEditorPlaces(t *testing.T) {
 	}
 }
 
-// What the Finder runs or installs when it opens it is never opened: it is
-// shown (OpenPath) or opened as text (openEditor).
+// What the Finder runs, installs or follows when it opens it is never
+// opened on a Mac: it is shown (OpenPath) or opened as text (openEditor).
+// Windows opens those kinds as it did.
 func TestMacProgramsNeverRun(t *testing.T) {
-	for _, p := range []string{"build.command", "x.tool", "a.terminal", "Do It.workflow", "b.action", "Setup.pkg", "c.mpkg", "d.prefPane", "e.saver", "f.kext", "Kyro.app"} {
-		if !runs(p) {
-			t.Errorf("%s would be run", p)
+	mac := []string{"build.command", "x.tool", "a.terminal", "Do It.workflow", "b.action", "Setup.pkg", "c.mpkg", "d.prefPane", "e.saver", "f.kext",
+		"Profile.mobileconfig", "Site.webloc", "news.inetloc", "tool.fileloc"}
+	for _, p := range append(mac, "Kyro.app", "setup.exe", "x.sh") {
+		if !runsOn(p, "darwin") {
+			t.Errorf("%s would be run on a Mac", p)
 		}
+	}
+	for _, p := range mac {
+		if runsOn(p, "windows") {
+			t.Errorf("%s is no longer opened on Windows", p)
+		}
+	}
+	if !runsOn("setup.exe", "windows") {
+		t.Error("setup.exe would be run on Windows")
 	}
 }
 
-// macOS's own Quit (the app menu, Cmd Q, the Dock) does what closing the
-// last window does: with a session working the window asks, and once the
-// sessions have ended the app may go.
+// The system's tools by their own paths: a program of the same name first
+// in the login shell's PATH never gets the Keychain's keys or a file to open.
+func TestMacToolsByPath(t *testing.T) {
+	if macOpen != "/usr/bin/open" {
+		t.Fatalf("open is %s", macOpen)
+	}
+	if args := macEditor(); args[0] != macOpen || !slices.Equal(args[1:], []string{"-W", "-n", "-e"}) {
+		t.Fatalf("the Mac's editor is %q", args)
+	}
+}
+
+// macOS's own Quit (the app menu, Cmd Q, the Dock, logging out) does what
+// closing the last window does: with a session working the window asks, and
+// with none the app goes at once (never a cancel, which would stop a logout,
+// restart or shutdown), its sessions ended by ServiceShutdown.
 func TestMacQuitAsksWhileSessionsWork(t *testing.T) {
 	d := testDesktop(t, nil)
 	var mu sync.Mutex
@@ -129,22 +152,22 @@ func TestMacQuitAsksWhileSessionsWork(t *testing.T) {
 		t.Fatal("the sessions were ended before the answer")
 	}
 
-	// Nothing working: the sessions end first, then the app (quitNow's own
-	// Quit, which is let through).
+	// Nothing working: the app goes now (NSTerminateNow), marked quitting so
+	// no session starts while ServiceShutdown ends them.
 	d.mu.Lock()
 	d.sessions["s1"].state = "idle"
 	d.mu.Unlock()
-	if ShouldQuit(d) {
-		t.Fatal("the app went before its sessions ended")
+	if !ShouldQuit(d) {
+		t.Fatal("the system's quit was cancelled with nothing working (a logout or restart would stop)")
 	}
 	d.mu.Lock()
 	quitting = d.quitting
 	d.mu.Unlock()
 	if !quitting {
-		t.Fatal("the sessions were not ended")
+		t.Fatal("not marked quitting")
 	}
 	if !ShouldQuit(d) {
-		t.Fatal("the app's own quit, after its sessions, was refused")
+		t.Fatal("a second quit was refused")
 	}
 }
 
@@ -161,11 +184,11 @@ func TestMacQuitWithStopDoesNotAsk(t *testing.T) {
 	d.next = 1
 	d.sessions["s1"] = &session{info: api.SessionInfo{ID: "s1", State: "ready"}, state: "working"}
 	d.mu.Unlock()
-	if ShouldQuit(d) {
-		t.Fatal("the app went before its sessions ended")
+	if !ShouldQuit(d) {
+		t.Fatal("the system's quit was cancelled although Closing is on Stop")
 	}
 	if !ShouldQuit(d) {
-		t.Fatal("the app's own quit was refused")
+		t.Fatal("a second quit was refused")
 	}
 	time.Sleep(50 * time.Millisecond)
 }

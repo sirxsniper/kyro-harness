@@ -110,3 +110,18 @@ jobs:
         env:
           KYRO_TEST_NEED_SEATBELT: "1"
         run: go test -count=1 -v ./internal/sandbox
+      - name: Kyro Desktop's Mac code
+        # The Linux job's macOS build is the root module's; Kyro Desktop's
+        # window needs cgo and a Mac. So a change to desktop/, internal/ or
+        # cmd/ that breaks the Mac app, or its Mac-only code, shows on every
+        # push, not only when macos-build.yml (which makes the app) runs.
+        timeout-minutes: 20
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+          CGO_CFLAGS: "-O2 -mmacosx-version-min=13.0"
+          CGO_LDFLAGS: "-mmacosx-version-min=13.0"
+        run: |
+          go vet -tags desktop ./cmd/kyro
+          cd desktop
+          go vet -tags production ./...
+          go test -count=1 -run 'Mac|Darwin|LoginPath' ./internal/ui

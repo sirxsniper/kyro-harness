@@ -49,3 +49,28 @@ func TestLoginPathOfZsh(t *testing.T) {
 	}
 	t.Logf("zsh's login PATH: %s", got)
 }
+
+// What desktop.log says about the login shell's PATH: in time, late (the
+// sessions started after it have it), or none with the way round it.
+func TestLoginPathNote(t *testing.T) {
+	l := &loginState{done: make(chan struct{})}
+	l.settle("/bin/zsh", "/opt/homebrew/bin:/usr/bin:/bin", 400*time.Millisecond, false)
+	if l.level != "INFO" || l.note != "the login shell's PATH (/bin/zsh, 3 folders, 0.4 s)" {
+		t.Fatalf("in time: %s %s", l.level, l.note)
+	}
+	l = &loginState{done: make(chan struct{})}
+	l.settle("/bin/zsh", "/a:/b", 4200*time.Millisecond, true)
+	if l.level != "INFO" || !strings.Contains(l.note, "came after 4.2 s: the sessions started from then on have it") {
+		t.Fatalf("late: %s %s", l.level, l.note)
+	}
+	l = &loginState{done: make(chan struct{})}
+	l.settle("/opt/homebrew/bin/fish", "", 10*time.Second, true)
+	if l.level != "WARN" || !strings.Contains(l.note, "gave no PATH within 10 s") || !strings.Contains(l.note, "from a terminal") {
+		t.Fatalf("none: %s %s", l.level, l.note)
+	}
+	select {
+	case <-l.done:
+	default:
+		t.Fatal("the note was not marked known")
+	}
+}

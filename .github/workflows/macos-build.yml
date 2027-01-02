@@ -17,7 +17,13 @@
 # browser downloaded.
 #
 # The Windows builds are desktop-release.yml's and kyro-code-release.yml's;
-# this workflow changes nothing of theirs.
+# this workflow changes nothing of theirs. checks.yml's macOS job vets and
+# tests Kyro Desktop's Mac code on every push; this one makes the app.
+#
+# The repository is public, so a run's artifacts can be downloaded by any
+# signed-in GitHub user until they expire: they hold the builds, their
+# checksums and first-start.png (the window's first screen with a throwaway
+# home), nothing of anyone's.
 name: macos-build
 
 on:
@@ -31,7 +37,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Tag, branch or commit to build (empty: the one this run is on)"
+        description: "Tag, branch or commit to build (empty: the one this run is on). Kyro Desktop builds from ee69b3fa on (the Mac build's first commit); Kyro Code from any"
         required: false
         default: ""
       version:
@@ -46,8 +52,10 @@ on:
 permissions:
   contents: read
 
+# A newer push to a branch ends its older push run; a run started by hand is
+# never ended by a push.
 concurrency:
-  group: macos-build-${{ github.ref }}-${{ inputs.ref }}
+  group: macos-build-${{ github.event_name }}-${{ github.ref }}-${{ inputs.ref }}
   cancel-in-progress: true
 
 env:
@@ -56,6 +64,9 @@ env:
   # The Node the frontend's lockfile was made with.
   NODE_VERSION: "24.15.0"
   GOTOOLCHAIN: local
+  # The Mac the builds are made on, pinned so that a rebuild is made the same
+  # way: runs-on macos-26, and its Xcode (the window's SDK and clang).
+  XCODE_VERSION: "26.6"
 
 defaults:
   run:
@@ -64,7 +75,7 @@ defaults:
 jobs:
   kyro-code:
     name: Kyro Code for macOS (arm64, amd64)
-    runs-on: macos-latest
+    runs-on: macos-26
     # GitHub counts the wait for a Mac runner in the job's time.
     timeout-minutes: 90
     steps:
@@ -184,7 +195,7 @@ jobs:
 
   kyro-desktop:
     name: Kyro Desktop for macOS
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - name: Version and source
@@ -229,6 +240,27 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
+      - name: A source with the Mac build
+        env:
+          REF: ${{ steps.meta.outputs.ref }}
+        run: |
+          # The app is packaged by desktop/scripts/package-macos.sh with
+          # desktop/macos/, which a source from before ee69b3fa does not have.
+          if [ ! -f desktop/scripts/package-macos.sh ] || [ ! -f desktop/macos/Info.plist ]; then
+            echo "::error::$REF is older than Kyro Desktop's Mac build (no desktop/scripts/package-macos.sh): build main or a later tag. Kyro Code's job builds any ref."
+            exit 1
+          fi
+
+      - name: Xcode
+        run: |
+          want="/Applications/Xcode_$XCODE_VERSION.app"
+          if [ -d "$want" ]; then
+            sudo xcode-select -s "$want/Contents/Developer"
+          else
+            echo "::warning::Xcode $XCODE_VERSION is not on this runner image, so the build is made with its default Xcode. Those here:"
+            ls -d /Applications/Xcode*.app || true
+          fi
+
       - name: The Mac and its tools
         run: |
           echo "$(uname -m) Mac, macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
@@ -255,6 +287,9 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "13.0"
           CGO_CFLAGS: "-O2 -mmacosx-version-min=13.0"
           CGO_LDFLAGS: "-mmacosx-version-min=13.0"
+          # The clipboard's picture, read as the attach menu reads it: the test
+          # writes the clipboard, which a runner may (nobody's is there)
+          KYRO_TEST_CLIPBOARD: "1"
         run: go test -count=1 -v -run 'Mac|Darwin|LoginPath' ./internal/ui
 
       - name: Kyro Desktop.app
@@ -266,49 +301,117 @@ jobs:
           desktop/scripts/package-macos.sh "${args[@]}"
 
       - name: It starts
-        # The window with a throwaway home: its page loads and reaches the
-        # app (desktop.log says so, ui.Boot), it is still running 15 seconds
-        # on, and a picture of it is taken (not every runner may take one).
+        # Three starts, one after another: each window's page loads and
+        # reaches the app (desktop.log says so, ui.Boot) and it is still
+        # running 15 seconds on.
+        # 1. Apple silicon's, from this shell, with a throwaway home; a
+        #    picture of it is taken (not every runner may take one).
+        # 2. Intel's under Rosetta, where the runner has it, likewise.
+        # 3. As the Finder starts it (open: launchd's child, launchd's PATH),
+        #    with the runner's own home under ~/Library/Application Support:
+        #    the app asks the login shell for its PATH (desktop.log says what
+        #    it got) and asks once for notifications.
         run: |
           app="$GITHUB_WORKSPACE/out/desktop/Kyro Desktop.app"
+          bin="$app/Contents/MacOS/kyro-desktop"
           "$app/Contents/MacOS/kyro-desktop-core" --version 2>&1
+          # check <name> <pid> <desktop.log> <output>: booted and still running
+          check() {
+            name="$1"; pid="$2"; log="$3"; out="$4"
+            booted=""
+            for _ in $(seq 1 60); do
+              if grep -q "a window's page started" "$log" 2>/dev/null; then booted=yes; break; fi
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 1
+            done
+            sleep 15
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "::error::$name: Kyro Desktop did not keep running"
+              cat "$out" "$log" 2>/dev/null
+              return 1
+            fi
+            if [ -z "$booted" ]; then
+              echo "::error::$name: the window's page did not start (no line in desktop.log within 60 s)"
+              cat "$out" "$log" 2>/dev/null
+              kill -9 "$pid" 2>/dev/null || true
+              return 1
+            fi
+            echo "$name: started"
+            ps -o pid,rss,command -p "$pid" || true
+          }
+          stop() {
+            pid="$1"
+            kill "$pid" 2>/dev/null || true
+            for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+            kill -9 "$pid" 2>/dev/null || true
+          }
+
           home="$RUNNER_TEMP/kd-home"
           mkdir -p "$home"
           log="$home/logs/desktop/desktop.log"
-          KYRO_DESKTOP_HOME="$home" "$app/Contents/MacOS/kyro-desktop" > "$RUNNER_TEMP/kyro-desktop.log" 2>&1 &
+          KYRO_DESKTOP_HOME="$home" "$bin" > "$RUNNER_TEMP/kyro-desktop.log" 2>&1 &
           pid=$!
-          booted=""
-          for _ in $(seq 1 60); do
-            if grep -q "a window's page started" "$log" 2>/dev/null; then booted=yes; break; fi
-            kill -0 "$pid" 2>/dev/null || break
-            sleep 1
-          done
-          sleep 15
-          if ! kill -0 "$pid" 2>/dev/null; then
-            wait "$pid" || echo "exit code $?"
-            echo "::error::Kyro Desktop did not keep running"
-            cat "$RUNNER_TEMP/kyro-desktop.log" "$log" 2>/dev/null
-            exit 1
-          fi
-          if [ -z "$booted" ]; then
-            echo "::error::The window's page did not start (no line in desktop.log within 60 s)"
-            cat "$RUNNER_TEMP/kyro-desktop.log" "$log" 2>/dev/null
-            kill -9 "$pid" 2>/dev/null || true
-            exit 1
-          fi
+          check "Apple silicon" "$pid" "$log" "$RUNNER_TEMP/kyro-desktop.log"
           screencapture -x "$GITHUB_WORKSPACE/out/desktop/first-start.png" 2>/dev/null ||
             echo "::notice::No picture of the window: screencapture could not take one on this runner."
-          ps -o pid,rss,command -p "$pid" || true
           pgrep -fl kyro-desktop || true
-          kill "$pid"
-          for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-          kill -9 "$pid" 2>/dev/null || true
+          stop "$pid"
           echo "--- its output"
           cat "$RUNNER_TEMP/kyro-desktop.log"
           echo "--- desktop.log"
           cat "$log"
           echo "--- its home"
           find "$home" -maxdepth 3 | head -40
+
+          archs=$(lipo -archs "$bin")
+          intel=""
+          case "$archs" in *x86_64*) arch -x86_64 /usr/bin/true 2>/dev/null && intel=yes ;; esac
+          if [ -n "$intel" ]; then
+            home="$RUNNER_TEMP/kd-home-intel"
+            mkdir -p "$home"
+            log="$home/logs/desktop/desktop.log"
+            KYRO_DESKTOP_HOME="$home" arch -x86_64 "$bin" > "$RUNNER_TEMP/kyro-desktop-intel.log" 2>&1 &
+            pid=$!
+            check "Intel, under Rosetta" "$pid" "$log" "$RUNNER_TEMP/kyro-desktop-intel.log"
+            grep "a window's page started" "$log"
+            stop "$pid"
+          else
+            echo "::notice::No Intel start: the app has no x86_64 slice, or Rosetta is not on this runner."
+          fi
+
+          home="$HOME/Library/Application Support/Kyro Desktop"
+          log="$home/logs/desktop/desktop.log"
+          open -n -a "$app"
+          pid=""
+          for _ in $(seq 1 20); do
+            pid=$(pgrep -n -f "$bin" || true)
+            [ -n "$pid" ] && break
+            sleep 1
+          done
+          if [ -z "$pid" ]; then
+            echo "::error::As the Finder starts it: no Kyro Desktop running"
+            exit 1
+          fi
+          check "As the Finder starts it" "$pid" "$log" /dev/null
+          parent=$(ps -o ppid= -p "$pid" || true)
+          echo "its parent: $parent"
+          # the login shell's PATH: in time, late, or none (then a warning)
+          path=""
+          for _ in $(seq 1 15); do
+            path=$(grep -E "the login shell('s PATH| \(.*\) gave no PATH)" "$log" || true)
+            [ -n "$path" ] && break
+            sleep 1
+          done
+          stop "$pid"
+          echo "--- desktop.log"
+          cat "$log"
+          if [ -z "$path" ]; then
+            echo "::error::As the Finder starts it: desktop.log has no line on the login shell's PATH"
+            exit 1
+          fi
+          case "$path" in
+            *"gave no PATH"*) echo "::warning::$path" ;;
+          esac
 
       - name: KyroDesktop-macos
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

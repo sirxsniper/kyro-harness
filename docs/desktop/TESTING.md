@@ -561,13 +561,20 @@ removes it all. Nothing is ever installed for real by a test.
 ## macOS (`desktop/scripts/package-macos.sh`)
 
 "Kyro Desktop.app" is built on a Mac, by `.github/workflows/macos-build.yml`
-on a GitHub-hosted one: the frontend's tests, the Mac's own Go tests
-(`go test -run 'Mac|Darwin|LoginPath' ./internal/ui`: the login shell's
-PATH, the editors, Quit), the app (universal, signed ad hoc), and a start
-with a throwaway home: its page loads and reaches the app (desktop.log's
-"a window's page started"), it is still running 15 s on, and a picture of
-its window is kept. Kyro Code's `kyro-darwin-arm64` and `-amd64` are built, signed
-and started there too. Installing and opening them: [MACOS.md](MACOS.md).
+on a GitHub-hosted one (`macos-26`, Xcode pinned): the frontend's tests
+(the Mac's keys among them: `lib/ui/keyname.test.ts`), the Mac's own Go
+tests (`go test -run 'Mac|Darwin|LoginPath' ./internal/ui`: the login
+shell's PATH and its desktop.log line, the editors, Quit that never holds
+up a logout, the files never opened, the screenshot tool, the clipboard's
+picture with `KYRO_TEST_CLIPBOARD=1`), the app (universal, signed ad hoc),
+and three starts: Apple silicon's and Intel's (Rosetta) with a throwaway
+home, and one as the Finder starts it (`open`), whose desktop.log must say
+which PATH the login shell gave. Each page loads and reaches the app
+(desktop.log's "a window's page started") and the app is still running
+15 s on; a picture of the first window is kept. Kyro Code's
+`kyro-darwin-arm64` and `-amd64` are built, signed and started there too.
+`checks.yml`'s macOS job vets the desktop module with cgo and runs the same
+Go tests on every push. Installing and opening them: [MACOS.md](MACOS.md).
 
 ## Known issues the tests found
 
