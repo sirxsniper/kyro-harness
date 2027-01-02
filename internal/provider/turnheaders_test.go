@@ -41,6 +41,10 @@ func TestTurnHeaders(t *testing.T) {
 	}))
 	defer other.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/v1/") {
+			http.NotFound(w, r) // a llama.cpp server's own routes, asked without the key
+			return
+		}
 		mu.Lock()
 		seen = append(seen, r.URL.Path+":"+r.Header.Get("X-Kyro-Agent-Turn"))
 		mu.Unlock()

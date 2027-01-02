@@ -650,18 +650,6 @@ func TestRPCOnlyEvents(t *testing.T) {
 	}
 }
 
-// lockedWriter is a writer safe for the UI's sends.
-type lockedWriter struct {
-	mu sync.Mutex
-	w  io.Writer
-}
-
-func (l *lockedWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
-}
-
 // The options for a program: where each goes, and what they refuse.
 func TestProgramFlags(t *testing.T) {
 	ok := [][]string{
