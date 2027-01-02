@@ -310,6 +310,12 @@ func (c *Client) notifyServer(method string, params any) error {
 
 // call sends a request and waits for its answer.
 func (c *Client) call(ctx context.Context, method string, params, result any) error {
+	if err := ctx.Err(); err != nil {
+		// No time left: the request is not sent. Sent, its answer could
+		// come before the wait below, which then took the answer or the
+		// context's end by chance.
+		return err
+	}
 	c.mu.Lock()
 	c.nextID++
 	id := c.nextID

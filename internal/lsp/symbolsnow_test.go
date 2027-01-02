@@ -2,6 +2,9 @@ package lsp
 
 import (
 	"context"
+	"errors"
+	"io"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -33,5 +36,30 @@ func TestSymbolsNowStartsNoServer(t *testing.T) {
 	stop()
 	if syms := m.SymbolsNow(stopped, p); syms != nil {
 		t.Fatalf("no time, no answer: %+v", syms)
+	}
+}
+
+// A request with no time left is never sent. Sent, the fake server's
+// answer could come before the wait for it, and the answer or the
+// context's end was taken by chance: the last check above failed so on
+// CI's Linux runner.
+func TestCallWithNoTimeLeftSendsNothing(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	c := &Client{name: "fake", in: w, pending: map[int64]chan *message{}, done: make(chan struct{})}
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	if err := c.call(ctx, "textDocument/documentSymbol", map[string]any{"textDocument": docID{PathToURI("a.fk")}}, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a call with no time left: %v", err)
+	}
+	w.Close()
+	if b, _ := io.ReadAll(r); len(b) != 0 {
+		t.Fatalf("a call with no time left was sent: %q", b)
+	}
+	if len(c.pending) != 0 {
+		t.Fatalf("a call with no time left still waits for an answer: %v", c.pending)
 	}
 }
