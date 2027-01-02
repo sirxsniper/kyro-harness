@@ -460,8 +460,9 @@ func TestRPCHeadersStopAtDone(t *testing.T) {
 }
 
 // H-5.1: with nobody to ask (--unattended), a question, a plan's approval
-// and a call that is always asked about come back to the model without an
-// ask or a permission event, and the turn ends.
+// and a call that is always asked about (a new user account, in every mode
+// and on every system) come back to the model without an ask or a
+// permission event, and the turn ends.
 func TestRPCUnattendedAsksNobody(t *testing.T) {
 	needsPOSIX(t)
 	m := newScriptedModel(t, func(r modelReq, s sse) {
@@ -473,7 +474,7 @@ func TestRPCUnattendedAsksNobody(t *testing.T) {
 		case 2:
 			s.call("p1", "approve_plan", map[string]any{"plan_file": ".kyro/plans/site.md", "then": "now"})
 		case 3:
-			s.call("s1", "run_shell_command", map[string]any{"command": "sudo true"})
+			s.call("s1", "run_shell_command", map[string]any{"command": "useradd kyro-test-user"})
 		default:
 			s.text("I went on without asking. Not verified: nothing to check.")
 		}
