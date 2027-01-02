@@ -63,6 +63,7 @@ func (a *Agent) takeInbox() []string {
 	if len(out) > 0 && a.sub == "" { // the user's own messages, read now
 		a.asked.Store(false)
 		a.state.UserWrote()
+		a.checklistUserWrote(strings.Join(out, "\n"))
 	}
 	return out
 }

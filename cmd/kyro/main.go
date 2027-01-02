@@ -1015,7 +1015,7 @@ func start(f *startFlags) (err error) {
 		MCPTools: s.MCPTools, MCPConfigured: len(ex.MCP.Status()) > 0,
 		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
-		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf, PlanReview: s.PlanReview, ReservedPorts: s.ReservedPorts,
+		ApprovalsFile: config.Path("approvals", slug+".json"), CopyOf: copyOf, PlanReview: s.PlanReview, Checklist: s.Checklist, ReservedPorts: s.ReservedPorts,
 		GoalTurns: s.GoalTurns, Options: s.Options, Codemode: s.Codemode, Answer: f.script.answer,
 		Memory: memStore, MemProject: memProject, MemoryMode: memoryMode,
 		SkillsFingerprint: skillsPrint, ReloadSkills: reloadSkills,

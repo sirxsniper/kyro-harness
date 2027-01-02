@@ -50,6 +50,9 @@ type Options struct {
 
 	GuidesOff bool // run without guidance notes, to compare
 	Codemode  bool // give the model the codemode tool, to compare
+	// ChecklistOff runs without the locked checklist for big tasks, to
+	// compare (docs/checklist.md).
+	ChecklistOff bool
 }
 
 // Run runs the tasks and returns the results in task order. With Repeat, every
@@ -198,7 +201,7 @@ func RunTask(ctx context.Context, t *Task, o Options, dir string) (r TaskResult)
 		MemDir:   filepath.Join(dir, "memory"),
 		TmpDir:   filepath.Join(dir, "tmp"),
 		Shell:    shell, MaxSteps: t.Meta.MaxSteps, MaxSubagents: o.Subagents, ReservedPorts: o.ReservedPorts,
-		GuidesOff: o.GuidesOff, Codemode: o.Codemode,
+		GuidesOff: o.GuidesOff, Codemode: o.Codemode, Checklist: map[bool]string{true: "off"}[o.ChecklistOff],
 		// Tasks run side by side are conversations of their own: they take
 		// turns on a server that caches one conversation at a time, and none
 		// goes first, as no one is waiting to read it. The run folder has the

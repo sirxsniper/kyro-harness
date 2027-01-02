@@ -136,6 +136,9 @@ type Settings struct {
 	// PlanReview has a fresh reviewer go through each plan before you are
 	// asked to approve it (off by default: you read the plan yourself).
 	PlanReview bool `json:"plan_review,omitempty"`
+	// Checklist is the locked checklist for big tasks (docs/checklist.md):
+	// "" on, "off" off. Off stops new lists only.
+	Checklist string `json:"checklist,omitempty"`
 	// MCPTools: whether MCP tools are in the model's list: "auto" (default:
 	// listed while few, else found on demand), "direct" or "on_demand".
 	MCPTools   string            `json:"mcp_tools,omitempty"`

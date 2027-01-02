@@ -203,7 +203,7 @@ func Offer(declined bool) (ImportOffer, error) {
 	}
 	off.ExaKey = theirs.ExaKeyName != "" && config.KyroCodeKey(from, theirs.ExaKeyName) != ""
 	off.Settings = theirs.Mode != "" || theirs.Effort != "" || len(theirs.Permissions.Allow)+len(theirs.Permissions.Ask)+len(theirs.Permissions.Deny) > 0 ||
-		theirs.Model.Provider != "" || theirs.Sandbox != "" || theirs.PlanReview || theirs.FormatAfterEdit || theirs.Alerts != "" ||
+		theirs.Model.Provider != "" || theirs.Sandbox != "" || theirs.PlanReview || theirs.Checklist != "" || theirs.FormatAfterEdit || theirs.Alerts != "" ||
 		theirs.SearxngURL != ""
 	off.Available = !off.Declined && (len(off.Servers) > 0 || off.Instructions || off.Skills+off.Commands+off.Agents+off.Plugins+off.MCPServers+memory+off.Guides > 0 || off.ExaKey || off.Settings)
 	return off, nil
@@ -428,6 +428,9 @@ func importSettings(mine, theirs *config.Settings) {
 	mine.SandboxWrite = appendNew(mine.SandboxWrite, theirs.SandboxWrite)
 	mine.FormatAfterEdit = mine.FormatAfterEdit || theirs.FormatAfterEdit
 	mine.PlanReview = mine.PlanReview || theirs.PlanReview
+	if mine.Checklist == "" {
+		mine.Checklist = theirs.Checklist
+	}
 	if theirs.MCPTools != "" {
 		mine.MCPTools = theirs.MCPTools
 	}

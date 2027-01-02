@@ -308,7 +308,7 @@ func (a *Agent) autoTurn(ctx context.Context, why string, counted bool) error {
 		line += " · you resumed it"
 	}
 	a.ui.Event(Event{Kind: EvGoal, Summary: "auto", Level: "info", Goal: g, Turn: len(a.Turns()), Text: line})
-	in := Input{Text: "(the goal continues)", Prompt: a.contPrompt(g, why, n), Label: label}
+	in := Input{Text: goalContinues, Prompt: a.contPrompt(g, why, n), Label: label}
 	if msgs := a.takeInbox(); len(msgs) > 0 {
 		in.Prompt, in.Told = inboxNote(msgs)+"\n\n"+in.Prompt, msgs
 	}
@@ -334,6 +334,9 @@ func (a *Agent) contWhy(why string) string {
 	return "Your last turn ended before the goal was met."
 }
 
+// goalContinues is the text of a turn Kyro starts for the goal.
+const goalContinues = "(the goal continues)"
+
 // contPrompt is what the model is told at an automatic turn n of the goal
 // (0: a turn that is not counted).
 func (a *Agent) contPrompt(g *tools.Goal, why string, n int) string {
@@ -346,6 +349,18 @@ func (a *Agent) contPrompt(g *tools.Goal, why string, n int) string {
 	b.WriteString("Goal: " + g.Text + "\n")
 	b.WriteString("Criteria, as verify last ran them:\n")
 	b.WriteString(criteriaLines(g))
+	if v := a.state.Checklist(); v != nil && v.Active && !v.Done {
+		// The goal is met only when its locked checklist is done too.
+		var next []string
+		for _, it := range v.Next(5) {
+			next = append(next, it.ID)
+		}
+		line := "Locked checklist: " + v.Line()
+		if len(next) > 0 {
+			line += " (open: " + strings.Join(next, ", ") + ")"
+		}
+		b.WriteString(line + "\n")
+	}
 	b.WriteString(a.goalPlace(g) + "\n")
 	b.WriteString("Carry on from where you stopped: do the next step now with your tools, and do not redo work that is done. Ask the user only with ask_user, and only what they alone can decide. If something outside your reach blocks the goal, call workflow with action blocked, the reason and what you tried. Kyro ends the goal when the final checks pass after the last change; saying it is done does not end it.")
 	return b.String()

@@ -259,6 +259,9 @@ type Config struct {
 	// PlanReview has a fresh reviewer go through each plan before the user
 	// is asked to approve it (the plan_review setting, off by default).
 	PlanReview bool
+	// Checklist is the checklist setting: "" (on: a big build, setup or
+	// fix gets a locked checklist) or "off" (docs/checklist.md).
+	Checklist string
 	// CopyOf is the log of a session another Kyro has open with its
 	// workflow, when Log goes on from it in a copy, or in a copy of that
 	// copy ("" when Log is the session's own).
@@ -315,6 +318,11 @@ type Agent struct {
 	env     *tools.Env
 	checker *permission.Checker
 	perm    *sync.RWMutex // guards checker: background agents judge calls while a turn changes rules
+
+	// cl is the locked checklist's done gate across turns (checklist.go);
+	// clAuditFn runs its audit (nil: a.Judge, when subagents can start).
+	cl        clGate
+	clAuditFn func(ctx context.Context, task string, check func(reply string) string) (string, error)
 
 	mu         sync.Mutex
 	msgs       []provider.Message
@@ -539,6 +547,7 @@ func New(cfg Config, ui UI) *Agent {
 		Shell: cfg.Shell, Checks: cfg.Checks, Headless: cfg.Headless,
 		Approvals:  tools.NewApprovals(cfg.ApprovalsFile),
 		PlanReview: cfg.PlanReview,
+		Checklist:  cfg.Checklist != "off",
 		Secrets:    tools.NewSecrets(),
 		Remote:     &tools.HostLink{},
 		Sandbox:    cfg.Sandbox,
@@ -594,6 +603,8 @@ func New(cfg Config, ui UI) *Agent {
 	a.env.UserSignal = a.inboxSignal
 	a.env.UserWords = a.userWords
 	a.env.PlanSteps = a.planSteps
+	a.env.JudgeCheck = a.judgeCheck
+	a.env.Complete = a.completeHelper
 	if cfg.LSP != nil {
 		a.env.Diagnose, a.env.Warm, a.env.Code = cfg.LSP.Diagnose, cfg.LSP.Warm, cfg.LSP.Query
 		a.env.Symbols = cfg.LSP.SymbolsNow
@@ -1288,6 +1299,7 @@ func (a *Agent) ResumeFrom(path string) Resumed {
 		return r
 	}
 	a.state.Restore(rec)
+	a.state.RestoreChecklist(rec.Checklist, a.env.Approvals)
 	r := Resumed{Goal: a.state.GoalSnapshot(), Jobs: jobs}
 	if r.Goal != nil {
 		a.goalMu.Lock()
@@ -1851,6 +1863,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 		a.inboxMu.Lock()
 		a.words = append([]string{in.Text}, in.Told...)
 		a.inboxMu.Unlock()
+		if in.Text != goalContinues {
+			a.checklistUserWrote(strings.Join(append([]string{in.Text}, in.Told...), "\n"))
+		} else if len(in.Told) > 0 {
+			a.checklistUserWrote(strings.Join(in.Told, "\n"))
+		}
 		a.state.UpdateGoal(func(g *tools.Goal) {
 			if g.Status == "agreeing" || g.Status == "active" {
 				g.Turns++
@@ -2390,6 +2407,15 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					continue
 				}
 			}
+			if a.sub == "" && !busy {
+				// The locked checklist: Kyro's rerun, at most two holds, one
+				// audit, then its own block at the end of the reply.
+				if note := a.checklistEnd(ctx, asking); note != "" {
+					draft = words
+					a.add(provider.Message{Role: "user", Content: note})
+					continue
+				}
+			}
 			if (unasked || deleteAsked && !a.state.ChangedSince(turnStart)) && !toldUnasked && !reApproval.MatchString(res.Content) {
 				// No one could answer a question this turn, or a delete the
 				// user asked for was not made. Whatever was left undone must
@@ -2467,6 +2493,15 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					held = report
 				}
 				a.setAnswer(end.Reply, held, reportAt)
+				if blk := a.takeChecklistBlock(); blk != "" {
+					// Kyro's own count ends the reply, whatever the model said.
+					end.Reply = strings.TrimSpace(end.Reply + "\n\n" + blk)
+					a.mu.Lock()
+					a.delivered = strings.TrimSpace(a.delivered + "\n\n" + blk)
+					a.mu.Unlock()
+					a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: blk})
+					a.cfg.Log.Event("checklist_block", map[string]any{"text": blk})
+				}
 			}
 			// A question in the reply waits for the user, in every mode.
 			end.Asked = a.sub == "" && a.env.Ask != nil && asksInReply(end.Reply)
@@ -3235,6 +3270,10 @@ type pendingCall struct {
 	out           *provider.Message
 	flags         []string // the danger flags its permission check found (flagNames)
 	unasked       bool     // it ran in Bypass where Auto would have asked
+	// system: the checklist counts it as a change of the system; clNote is
+	// what its result gets after it (the list Kyro locked at it).
+	system bool
+	clNote string
 }
 
 // run runs the call's tool. It touches nothing of the agent's, so calls
@@ -3419,6 +3458,13 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: why, IsError: true, Sub: a.sub})
 		return nil
 	}
+	if msg := a.storeRefusal(name, args, v); msg != "" {
+		// The locked checklist is Kyro's, in every mode.
+		reply(msg)
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "Kyro's own record", IsError: true, Sub: a.sub})
+		a.cfg.Log.Event("checklist_store_refused", map[string]any{"tool": name})
+		return nil
+	}
 	if v.Decision != permission.Deny && a.hookBlocked(ctx, ui, tc.ID, name, summary, args, reply) {
 		return nil
 	}
@@ -3495,6 +3541,17 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		}
 	}
 
+	// The call runs: the locked checklist's change gate (docs/checklist.md
+	// §2.1), which may lock Kyro's own list at it, or refuse it once for a
+	// restore point first.
+	clRefuse, clNote := a.checklistGate(name, args, v)
+	if clRefuse != "" {
+		reply(clRefuse)
+		ui.Event(Event{Kind: EvToolEnd, Tool: name, CallID: tc.ID, Summary: summary, Display: "the checklist's first step first", IsError: true, Sub: a.sub})
+		return nil
+	}
+	_, clSystem := a.changeKind(name, args, v)
+
 	// What the check found risky, named on the call's line in every mode,
 	// and whether it runs in Bypass where Auto would have asked.
 	flags, unasked := flagNames(v.Flags), v.Decision == permission.Allow && v.Unasked
@@ -3529,7 +3586,8 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 	if name == "workflow" {
 		wfBefore = workflowStart(env.State)
 	}
-	return &pendingCall{name: name, summary: summary, args: args, tool: tool, env: env, reply: reply, wfBefore: wfBefore, tc: tc, out: out, flags: flags, unasked: unasked}
+	return &pendingCall{name: name, summary: summary, args: args, tool: tool, env: env, reply: reply, wfBefore: wfBefore, tc: tc, out: out, flags: flags, unasked: unasked,
+		system: clSystem && (a.sub == "" || a.sharesState), clNote: clNote}
 }
 
 // flagNames are a call's danger flags as events and the session log carry
@@ -3557,8 +3615,17 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 	// Only a workflow that started now: start on the plan it is building
 	// already leaves it going as it was.
 	started := name == "workflow" && !res.IsError && fmt.Sprint(args["action"]) == "start" && !workflowStart(env.State).Equal(wfBefore)
-	if a.sub == "" && !res.IsError && stateTools[name] {
-		a.logState()
+	if p.system && !res.IsError {
+		a.state.NoteSystemChange() // the checklist's proofs before it are stale
+	}
+	if name == "run_shell_command" {
+		a.state.NoteCommand(fmt.Sprint(args["command"]))
+	}
+	if p.clNote != "" {
+		res.Content += p.clNote
+	}
+	if a.sub == "" && (!res.IsError && stateTools[name] || name == "verify" && a.state.ChecklistActive()) {
+		a.logState() // a verify proves the locked checklist's items
 	}
 	// A command may print a kept password (a config file it shows, a
 	// server that echoes it): the model sees its name, never the value.
