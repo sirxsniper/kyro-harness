@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -373,6 +375,39 @@ func TestBrowserClosesAtOnce(t *testing.T) {
 	<-r.cleaned
 	if stillThere(r.profile) {
 		t.Fatal("the profile is still there")
+	}
+}
+
+// On Windows the browser is told to stay in the process Kyro starts, for
+// the page and for a picture (before the address, which the picture's
+// options end with); elsewhere it gets what it always got.
+func TestBrowserIsToldToStayInItsProcess(t *testing.T) {
+	stay := []string{"--do-not-de-elevate", "--edge-skip-compat-layer-relaunch"}
+	page := pageArgs("profile")
+	shot := shotArgs("profile", "shot.png", "file:///C:/page.html", 390, 844, time.Second)
+	if n := len(shot); n < 3 || shot[n-3] != "--screenshot=shot.png" || shot[n-2] != "--" || shot[n-1] != "file:///C:/page.html" {
+		t.Fatalf("a picture's options do not end with the address: %q", shot)
+	}
+	for _, f := range stay {
+		if has := slices.Contains(page, f) && slices.Contains(shot, f); has != (runtime.GOOS == "windows") {
+			t.Fatalf("on %s, %s for the page: %v, for a picture: %v", runtime.GOOS, f, slices.Contains(page, f), slices.Contains(shot, f))
+		}
+	}
+	if runtime.GOOS != "windows" {
+		before := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=profile", "--no-first-run",
+			"--no-default-browser-check", "--disable-gpu", "--disable-extensions", "--disable-sync", "--disable-background-networking",
+			"--disable-component-update", "--disable-breakpad", "--password-store=basic", "--use-mock-keychain", "--hide-scrollbars",
+			"--mute-audio", "--window-size=1280,800"}
+		beforeShot := []string{"--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+			"--no-default-browser-check", "--user-data-dir=profile", "--window-size=390,844", "--virtual-time-budget=1000",
+			"--enable-logging=stderr", "--v=0", "--screenshot=shot.png", "--", "file:///C:/page.html"}
+		if runtime.GOOS == "linux" {
+			before = append(before, "--no-sandbox")
+			beforeShot = append([]string{"--no-sandbox"}, beforeShot...)
+		}
+		if !slices.Equal(page, before) || !slices.Equal(shot, beforeShot) {
+			t.Fatalf("the options changed: %q, %q", page, shot)
+		}
 	}
 }
 

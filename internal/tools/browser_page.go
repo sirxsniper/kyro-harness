@@ -166,14 +166,7 @@ func launchBrowser(ctx context.Context, dir string, base int, decide func(string
 	if err != nil {
 		return nil, fmt.Errorf("the browser could not be started: %v", err)
 	}
-	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run",
-		"--no-default-browser-check", "--disable-gpu", "--disable-extensions", "--disable-sync", "--disable-background-networking",
-		"--disable-component-update", "--disable-breakpad", "--password-store=basic", "--use-mock-keychain", "--hide-scrollbars",
-		"--mute-audio", fmt.Sprintf("--window-size=%d,%d", browserWide, browserHigh)}
-	if runtime.GOOS == "linux" {
-		args = append(args, "--no-sandbox")
-	}
-	proc, err := startBrowser(path, append(append(args, browserFlags...), "about:blank"))
+	proc, err := startBrowser(path, append(append(pageArgs(profile), browserFlags...), "about:blank"))
 	if err != nil {
 		os.RemoveAll(profile)
 		return nil, err
@@ -188,6 +181,20 @@ func launchBrowser(ctx context.Context, dir string, base int, decide func(string
 		return nil, err
 	}
 	return r, nil
+}
+
+// pageArgs are the browser's options for the page, with its profile in
+// profile.
+func pageArgs(profile string) []string {
+	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run",
+		"--no-default-browser-check", "--disable-gpu", "--disable-extensions", "--disable-sync", "--disable-background-networking",
+		"--disable-component-update", "--disable-breakpad", "--password-store=basic", "--use-mock-keychain", "--hide-scrollbars",
+		"--mute-audio", fmt.Sprintf("--window-size=%d,%d", browserWide, browserHigh)}
+	args = append(args, noRelaunch...)
+	if runtime.GOOS == "linux" {
+		args = append(args, "--no-sandbox")
+	}
+	return args
 }
 
 // ready waits for the browser's debugging port and sets its page up.

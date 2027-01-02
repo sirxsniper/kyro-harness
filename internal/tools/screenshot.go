@@ -508,16 +508,10 @@ func shoot(ctx context.Context, browser, dir, address string, w, h int, wait tim
 	defer os.RemoveAll(profile)
 	cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, browser, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
-		"--no-default-browser-check", "--user-data-dir="+profile,
-		fmt.Sprintf("--window-size=%d,%d", w, h), fmt.Sprintf("--virtual-time-budget=%d", wait.Milliseconds()),
-		"--enable-logging=stderr", "--v=0", "--screenshot="+out, "--", address)
-	if runtime.GOOS == "linux" {
-		cmd.Args = append(cmd.Args[:1], append([]string{"--no-sandbox"}, cmd.Args[1:]...)...)
-	}
 	var stderr bytes.Buffer
-	cmd.Stderr = &capped{w: &stderr, max: 4 << 20}
-	runErr := cmd.Run()
+	// Until no process of the browser is left, not only the one started
+	// (browser_windows.go).
+	runErr := runBrowser(cctx, browser, shotArgs(profile, out, address, w, h, wait), &capped{w: &stderr, max: 4 << 20})
 	// Windows writes the log to the profile, which goes when this returns.
 	log := stderr.String()
 	if b, err := os.ReadFile(filepath.Join(profile, "chrome_debug.log")); err == nil {
@@ -542,6 +536,20 @@ func shoot(ctx context.Context, browser, dir, address string, w, h int, wait tim
 		return Shot{}, "", errors.New("screenshot failed: no picture was written")
 	}
 	return Shot{PNG: b, Path: out}, log, nil
+}
+
+// shotArgs are the browser's options for a picture of address in out, with
+// a w by h window and its profile in profile.
+func shotArgs(profile, out, address string, w, h int, wait time.Duration) []string {
+	args := []string{"--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+		"--no-default-browser-check", "--user-data-dir=" + profile,
+		fmt.Sprintf("--window-size=%d,%d", w, h), fmt.Sprintf("--virtual-time-budget=%d", wait.Milliseconds()),
+		"--enable-logging=stderr", "--v=0"}
+	args = append(append(args, noRelaunch...), "--screenshot="+out, "--", address)
+	if runtime.GOOS == "linux" {
+		args = append([]string{"--no-sandbox"}, args...)
+	}
+	return args
 }
 
 // fileAddress is the file address of a local path, on every system.

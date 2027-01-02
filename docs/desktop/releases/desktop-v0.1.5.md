@@ -35,6 +35,7 @@ Kyro Desktop 0.1.5 runs on a Mac, for Apple silicon and Intel, with the Mac's ow
 
 ## Fixed
 
+- A session's browser tool and screenshots work on Windows when Kyro Desktop runs as administrator, and with Edge when a Windows compatibility layer is set. Chrome and Edge started that way restart themselves at once, and every page and picture failed with "the browser ended as it started" or "no picture was written".
 - desktop.log says each time a window's page has started and reached the app ("a window's page started (Kyro Desktop 0.1.5 on windows/amd64)"), so a start that shows nothing can be told from one that never loaded.
 
 ## Updating from 0.1.4

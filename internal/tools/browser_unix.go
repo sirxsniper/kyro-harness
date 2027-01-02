@@ -3,12 +3,17 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os/exec"
 	"sync"
 	"syscall"
 )
+
+// noRelaunch is nothing here: the browser does not start itself again (see
+// browser_windows.go).
+var noRelaunch []string
 
 // browserProc is a browser's process with every process it starts, in a
 // process group of its own under a small shell that ends the whole group
@@ -54,4 +59,12 @@ func (p *browserProc) kill() {
 		}
 		p.alive.Close()
 	})
+}
+
+// runBrowser runs the browser with its stderr to log until it ends, or
+// until ctx does, which ends it.
+func runBrowser(ctx context.Context, path string, args []string, log io.Writer) error {
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Stderr = log
+	return cmd.Run()
 }
