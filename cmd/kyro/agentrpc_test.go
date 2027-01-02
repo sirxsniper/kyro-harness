@@ -412,6 +412,15 @@ func TestRPCTurnHeaders(t *testing.T) {
 
 // H-3.5 (the review's M1): a helper in the background keeps its turn's
 // header only while the turn runs; its requests after done carry none.
+// Calls to the test server take turns and the main conversation keeps it
+// until its turn ends (provider's gate), so the helper's first request
+// goes out only as the turn ends, while the turn's headers come off: it
+// may be made with them or without, and reach the server before or after
+// done (on CI's Linux runner it came after done, with the header, and was
+// taken for one made after the turn). Its answer waits until after done,
+// so each request the helper makes once it came is made after the turn
+// and must carry none, and each of the main conversation's is the turn's
+// and must carry it.
 func TestRPCHeadersStopAtDone(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
@@ -435,26 +444,36 @@ func TestRPCHeadersStopAtDone(t *testing.T) {
 	r.until("done")
 	n := len(m.all())
 	once.Do(func() { close(release) })
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		later := m.all()[n:]
-		if len(later) > 0 {
-			for _, q := range later {
-				if !q.helper || q.header.Get("X-Kyro-Agent-Turn") != "" {
-					t.Fatalf("a request after done: helper %v, header %q", q.helper, q.header.Get("X-Kyro-Agent-Turn"))
-				}
+	afterFirst := func() bool { // a request of the helper's made once its first answer came
+		for _, q := range m.all() {
+			if q.helper && q.calls > 0 {
+				return true
 			}
-			break
 		}
+		return false
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for !afterFirst() {
 		if time.Now().After(deadline) {
 			t.Fatal("the helper asked nothing after the turn")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	for _, q := range m.all()[:n] {
-		if q.header.Get("X-Kyro-Agent-Turn") != "t.bg.1" {
-			t.Fatalf("a request during the turn without its header: %v", q.header)
+	main := 0
+	for i, q := range m.all() {
+		h := q.header.Get("X-Kyro-Agent-Turn")
+		switch {
+		case !q.helper:
+			main++
+			if i >= n || h != "t.bg.1" {
+				t.Fatalf("the main conversation's request %d (%d came before done): header %q", i, n, h)
+			}
+		case q.calls > 0 && h != "":
+			t.Fatalf("a request of the helper's after done carries the turn's header %q", h)
 		}
+	}
+	if main < 2 {
+		t.Fatalf("the main conversation asked %d times", main)
 	}
 	r.close()
 }
