@@ -29,15 +29,22 @@ func (a *Agent) SeedMessages(m []provider.Message) {
 // notes and guides a turn adds to it), and returns the model's first reply
 // as it came: none of its calls runs and nothing follows it, so it costs one
 // model call. With input "" it sends the conversation as it stands, which
-// ends on a call's result, as the next step of a turn would. The reply is
-// not added to the conversation.
+// ends on a call's result, as the next step of a turn would, with the
+// notes a turn's first step adds (today's date first of them). The reply
+// is not added to the conversation.
 func (a *Agent) FirstReply(ctx context.Context, input string) (*provider.Result, error) {
 	if a.sub != "" {
 		return nil, errors.New("FirstReply is for the main conversation")
 	}
 	if input == "" {
+		// As a step of a turn: the notes its first step adds (today's date,
+		// changes to the instructions and tools) come first, as they would
+		// have in the conversation a case stands for.
 		a.prepareExtensions(ctx)
 		a.refreshInstructions()
+		if note := a.takeSystemNote(); note != "" {
+			a.addNote(note)
+		}
 		return a.call(ctx)
 	}
 	var got *provider.Result

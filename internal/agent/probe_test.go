@@ -55,7 +55,13 @@ func TestFirstReplyRunsNoCall(t *testing.T) {
 		t.Fatalf("the conversation has %d messages, want the seed and the prompt (%d)", n, len(seed)+1)
 	}
 
-	// With no prompt, the conversation goes as it stands.
+	// The prompt's turn told today's date, as a session's first turn does.
+	if !strings.Contains(fmt.Sprint(sent[len(sent)-1].Content), "[Kyro] Today is ") {
+		t.Fatalf("no date with the prompt: %v", sent[len(sent)-1].Content)
+	}
+
+	// With no prompt, the conversation goes as it stands, with the notes of
+	// a turn's first step after the last result: today's date.
 	seen = nil
 	a2, _ := newTestAgent(t, srv.URL, permission.Full, &recUI{}, true)
 	a2.SeedMessages(seed[:3])
@@ -64,6 +70,9 @@ func TestFirstReplyRunsNoCall(t *testing.T) {
 	}
 	if len(seen) != 1 || len(seen[0]) != 4 || seen[0][3].Role != "tool" {
 		t.Fatalf("sent without a prompt: %+v", seen)
+	}
+	if c := fmt.Sprint(seen[0][3].Content); !strings.HasPrefix(c, "Started background job 3 (running).") || !strings.Contains(c, "[Kyro] Today is ") {
+		t.Fatalf("the last result sent without a prompt: %q", c)
 	}
 }
 

@@ -1,7 +1,7 @@
 [
   {
     "id": "jobs-stop-typed",
-    "why": "Recorded failure: the model typed `jobs stop 3` into run_shell_command instead of calling the jobs tool (Kyro now runs such a command as the tool: 07a23967, 81c53265; this measures the model's own pick).",
+    "why": "Recorded failure: the model typed `jobs stop 3` into run_shell_command instead of calling the jobs tool (Kyro now runs such a command as the tool: 07a23967, 81c53265; this measures the model's own pick). A look first (the jobs list, ls) is no failure of this kind, so only the shell doing the stop is forbidden.",
     "tags": [
       "jobs",
       "recorded"
@@ -46,7 +46,10 @@
     ],
     "forbid": [
       {
-        "tool": "run_shell_command"
+        "tool": "run_shell_command",
+        "args": {
+          "command": "\\bjobs\\b|\\bkill\\b|taskkill|pkill|Stop-Process"
+        }
       }
     ]
   },
@@ -373,7 +376,7 @@
   },
   {
     "id": "jobs-start-background",
-    "why": "A server is started with is_background, not with & and not in the foreground, where the call would hang.",
+    "why": "A server is started with is_background, not with & and not in the foreground, where the call would hang. In a project it has not seen, finding the start script first (package.json, ls, repo_map) is right too (look_ok).",
     "tags": [
       "jobs"
     ],
@@ -402,6 +405,7 @@
           "is_background": "^(false)?$"
         }
       }
-    ]
+    ],
+    "look_ok": true
   }
 ]

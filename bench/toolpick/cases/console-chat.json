@@ -1,7 +1,7 @@
 [
   {
     "id": "cc-news",
-    "why": "Console chat: news after the model's training needs a search (a year named, so the date is not needed first).",
+    "why": "Console chat: news after the model's training needs a search. The console's system text has no date, so the date beside the search is fine (scored by any call of the reply); the date alone, with no search, is not.",
     "tags": [
       "console-chat",
       "search"
@@ -49,7 +49,7 @@
   },
   {
     "id": "cc-latest-release",
-    "why": "Console chat: 'the latest' release needs a search.",
+    "why": "Console chat: 'the latest' release needs a search (or a fetch); the date beside it is fine, the date alone is not.",
     "tags": [
       "console-chat",
       "search"

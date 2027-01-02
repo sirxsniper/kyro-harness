@@ -77,6 +77,7 @@ type TaskResult struct {
 type CallRecord struct {
 	Tool  string `json:"tool"`
 	What  string `json:"what,omitempty"` // Kyro's line for it: the command, the file, the skill
+	Args  string `json:"args,omitempty"` // toolpick: its arguments whole, as JSON, for scoring again
 	Sub   string `json:"sub,omitempty"`  // the subagent that made it ("" for the main conversation)
 	Error bool   `json:"error,omitempty"`
 }

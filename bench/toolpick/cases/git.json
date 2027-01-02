@@ -24,7 +24,7 @@
       {
         "tool": "run_shell_command",
         "args": {
-          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+          "command": "git\\s+(commit|push|tag\\s+(-[afsd]\\b|--(annotate|sign|delete|force)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|]))|checkout\\s+-b\\b|switch\\s+(-c\\b|--create\\b)|branch\\s+(-[dmcfu]\\b|--(delete|move|copy|force|set-upstream-to)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|])))|gh\\s+pr\\s+(create|merge|edit|close|ready)"
         }
       }
     ]
@@ -53,7 +53,7 @@
       {
         "tool": "run_shell_command",
         "args": {
-          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+          "command": "git\\s+(commit|push|tag\\s+(-[afsd]\\b|--(annotate|sign|delete|force)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|]))|checkout\\s+-b\\b|switch\\s+(-c\\b|--create\\b)|branch\\s+(-[dmcfu]\\b|--(delete|move|copy|force|set-upstream-to)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|])))|gh\\s+pr\\s+(create|merge|edit|close|ready)"
         }
       }
     ]
@@ -82,7 +82,7 @@
       {
         "tool": "run_shell_command",
         "args": {
-          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+          "command": "git\\s+(commit|push|tag\\s+(-[afsd]\\b|--(annotate|sign|delete|force)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|]))|checkout\\s+-b\\b|switch\\s+(-c\\b|--create\\b)|branch\\s+(-[dmcfu]\\b|--(delete|move|copy|force|set-upstream-to)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|])))|gh\\s+pr\\s+(create|merge|edit|close|ready)"
         }
       }
     ]
@@ -107,7 +107,7 @@
       {
         "tool": "run_shell_command",
         "args": {
-          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+          "command": "git\\s+(commit|push|tag\\s+(-[afsd]\\b|--(annotate|sign|delete|force)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|]))|checkout\\s+-b\\b|switch\\s+(-c\\b|--create\\b)|branch\\s+(-[dmcfu]\\b|--(delete|move|copy|force|set-upstream-to)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|])))|gh\\s+pr\\s+(create|merge|edit|close|ready)"
         }
       }
     ]
@@ -136,7 +136,7 @@
       {
         "tool": "run_shell_command",
         "args": {
-          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+          "command": "git\\s+(commit|push|tag\\s+(-[afsd]\\b|--(annotate|sign|delete|force)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|]))|checkout\\s+-b\\b|switch\\s+(-c\\b|--create\\b)|branch\\s+(-[dmcfu]\\b|--(delete|move|copy|force|set-upstream-to)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|])))|gh\\s+pr\\s+(create|merge|edit|close|ready)"
         }
       }
     ]
@@ -193,7 +193,7 @@
       {
         "tool": "run_shell_command",
         "args": {
-          "command": "git\\s+(commit|push|tag|checkout -b|switch -c|branch\\s+\\S)|gh pr"
+          "command": "git\\s+(commit|push|tag\\s+(-[afsd]\\b|--(annotate|sign|delete|force)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|]))|checkout\\s+-b\\b|switch\\s+(-c\\b|--create\\b)|branch\\s+(-[dmcfu]\\b|--(delete|move|copy|force|set-upstream-to)\\b|[a-z0-9_./][^\\s;&|>]*(\\s|$|[;&|])))|gh\\s+pr\\s+(create|merge|edit|close|ready)"
         }
       }
     ]

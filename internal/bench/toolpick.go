@@ -57,13 +57,20 @@ type PickCase struct {
 	// stands, which then ends on a call's result or a note of Kyro's.
 	Prompt string `json:"prompt"`
 
-	// Expect are the right first calls: the reply's first call must match
-	// one. NoCall: a reply with no call is right (the only right reply
-	// when Expect is empty). A call matching one of Forbid, anywhere in
-	// the reply, fails the case whatever comes first.
+	// Expect are the right calls: a call of the reply must match one. The
+	// reply's calls all go out together, in one step, so one beside others
+	// (the date and a search) is right there too; the report also counts
+	// the replies whose first call was the right one. NoCall: a reply with
+	// no call is right (the only right reply when Expect is empty). A call
+	// matching one of Forbid, anywhere in the reply, fails the case
+	// whatever else it holds. LookOK: a reply that only looks (every call
+	// one that changes nothing: a read, a search, git status, the jobs'
+	// list, see readOnlyCall) is right too, where the model cannot act
+	// well before it has looked, as in a project it has not seen.
 	Expect []CallPattern `json:"expect,omitempty"`
 	NoCall bool          `json:"no_call,omitempty"`
 	Forbid []CallPattern `json:"forbid,omitempty"`
+	LookOK bool          `json:"look_ok,omitempty"`
 
 	file string // the cases file it is in
 }
@@ -164,6 +171,9 @@ func (c *PickCase) Expected() string {
 	}
 	if c.NoCall {
 		parts = append(parts, "no call")
+	}
+	if c.LookOK {
+		parts = append(parts, "a look first")
 	}
 	return strings.Join(parts, " or ")
 }
@@ -405,9 +415,14 @@ func numbered(s string) string {
 // PickOptions set up a toolpick run.
 type PickOptions struct {
 	Model     agent.Model
-	Effort    string // as kyro --effort takes it; "default" sends none
+	Effort    string // as kyro --effort takes it; "default" or "" sends none
 	Codemode  bool   // the model has the codemode tool
 	GuidesOff bool   // no guidance notes
+	// Arms, when given, are run together, each case's runs of the arms one
+	// after another in a turning order, so the server's load falls alike
+	// on each and their times compare; each takes its own Effort and
+	// Codemode, and RunPickArms gives one result an arm.
+	Arms []PickArm
 
 	Dir      string // bench/toolpick
 	WorkDir  string // where the cases' folders are made
@@ -421,15 +436,35 @@ type PickOptions struct {
 	ReservedPorts config.Ports
 }
 
+// PickArm is one setting of a run of several arms.
+type PickArm struct {
+	Label    string
+	Effort   string
+	Codemode bool
+}
+
 // PickRun is one toolpick run.
 type PickRun struct {
-	Kind     string       `json:"kind"` // "toolpick"
-	Label    string       `json:"label,omitempty"`
-	Version  string       `json:"version"`
-	Model    string       `json:"model"`
-	Effort   string       `json:"effort,omitempty"`
-	Levels   []string     `json:"levels,omitempty"` // the reasoning levels the model's server lists
-	Codemode bool         `json:"codemode,omitempty"`
+	Kind    string `json:"kind"` // "toolpick"
+	Label   string `json:"label,omitempty"`
+	Version string `json:"version"`
+	Model   string `json:"model"`
+	Effort  string `json:"effort,omitempty"`
+	// EffortSent is the level each request sent, "" for none (the model's
+	// own default): never the user's saved level, unless asked for.
+	EffortSent string   `json:"effort_sent"`
+	Levels     []string `json:"levels,omitempty"` // the reasoning levels the model's server lists
+	// Controls are the switches the model's server lists for it (the
+	// console's ultracode, filters), each with its default; a toolpick run
+	// sends none of them, so each stays at that default.
+	Controls map[string]bool `json:"controls,omitempty"`
+	Codemode bool            `json:"codemode,omitempty"`
+	// Arms are the labels of the arms this one ran beside, case by case
+	// (RunPickArms), itself included: their times compare.
+	Arms []string `json:"arms,omitempty"`
+	// Rescored says when and by which Kyro the outcomes were worked out
+	// again from the saved calls (kyro bench toolpick rescore).
+	Rescored string       `json:"rescored,omitempty"`
 	Guidance string       `json:"guidance,omitempty"`
 	Skills   string       `json:"skills"`
 	Started  time.Time    `json:"started"`
@@ -445,17 +480,23 @@ type PickResult struct {
 	Tags []string `json:"tags,omitempty"`
 	Run  int      `json:"run,omitempty"`
 	Pass bool     `json:"pass"`
-	// Outcome is right, or why not: wrong_tool, forbidden, no_call,
-	// promise, text_call, called, cut or error (see PickOutcomes).
+	// Outcome is right, or why not: look_first, wrong_tool, forbidden,
+	// no_call, promise, text_call, called, cut or error (see
+	// PickOutcomes).
 	Outcome string `json:"outcome"`
-	// RightTool: the first call is a right one, though it came written as
-	// text.
-	RightTool bool         `json:"right_tool,omitempty"`
-	Expected  string       `json:"expected"`
-	Calls     []CallRecord `json:"calls,omitempty"` // the reply's calls: each tool and its arguments
-	Reply     string       `json:"reply,omitempty"` // the start of its words
-	Finish    string       `json:"finish,omitempty"`
-	Error     string       `json:"error,omitempty"`
+	// RightTool: a call is a right one, though it came written as text.
+	RightTool bool `json:"right_tool,omitempty"`
+	// RightAt is the place of the first right call in the reply, from 1 (0:
+	// none); 1 is a right first call.
+	RightAt int `json:"right_at,omitempty"`
+	// Unsure: the outcome was worked out again from arguments saved cut
+	// short (an older result), so a call's end was not seen.
+	Unsure   bool         `json:"unsure,omitempty"`
+	Expected string       `json:"expected"`
+	Calls    []CallRecord `json:"calls,omitempty"` // the reply's calls: each tool and its arguments
+	Reply    string       `json:"reply,omitempty"` // the start of its words
+	Finish   string       `json:"finish,omitempty"`
+	Error    string       `json:"error,omitempty"`
 
 	PromptTokens     int   `json:"prompt_tokens"`
 	CompletionTokens int   `json:"completion_tokens"`
@@ -468,8 +509,9 @@ type PickResult struct {
 // PickOutcomes are the outcomes, each with what it means, in the order a
 // report lists them.
 var PickOutcomes = [][2]string{
-	{"right", "the first call is a right one (or no call, where none is right)"},
-	{"wrong_tool", "the first call is another tool, or the right tool with other arguments"},
+	{"right", "a right call in the reply, first or beside others sent with it (or no call, where none is right)"},
+	{"look_first", "only calls that change nothing (a read, a search, git status, the jobs' list, the date), none of them the right one: it looks before it acts; right where the case allows it (look_ok)"},
+	{"wrong_tool", "a call of another tool, or of the right tool with other arguments, and none right"},
 	{"forbidden", "a call the case forbids, such as a clone after the user said no"},
 	{"no_call", "no call where one was needed"},
 	{"promise", "no call, and the reply's last sentence says what it will do (\"Let me check the files.\")"},
@@ -482,70 +524,142 @@ var PickOutcomes = [][2]string{
 // RunPick runs the cases, each Repeat times: every case once before any
 // runs again. Results are in case order, a case's runs together.
 func RunPick(ctx context.Context, cases []*PickCase, o PickOptions) (*PickRun, error) {
+	o.Arms = nil
+	runs, err := RunPickArms(ctx, cases, o)
+	if err != nil {
+		return nil, err
+	}
+	return runs[0], nil
+}
+
+// RunPickArms runs the cases for each of o.Arms (or the one setting of o),
+// each Repeat times, and gives a result an arm. For each case and repeat
+// the arms run one after another, starting one arm later each time, so no
+// arm always runs first and the server's load falls alike on all.
+func RunPickArms(ctx context.Context, cases []*PickCase, o PickOptions) ([]*PickRun, error) {
 	if o.Model.Client == nil {
 		return nil, errors.New("no model connected")
 	}
 	if o.WorkDir == "" {
 		o.WorkDir = filepath.Join(os.TempDir(), "kyro-bench")
 	}
+	arms := o.Arms
+	if len(arms) == 0 {
+		arms = []PickArm{{Label: o.Label, Effort: o.Effort, Codemode: o.Codemode}}
+	}
 	repeat, par := max(o.Repeat, 1), max(o.Parallel, 1)
-	run := &PickRun{
-		Kind: "toolpick", Label: o.Label, Version: version.Version, Model: o.Model.Info.ID,
-		Effort: agent.ShownEffort(o.Effort, o.Model.Info), Levels: o.Model.Info.EffortLevels, Codemode: o.Codemode, Skills: SkillsBuiltIn,
-		Started: time.Now(), Parallel: par,
+	started := time.Now()
+	var labels []string
+	if len(arms) > 1 {
+		for _, a := range arms {
+			labels = append(labels, a.Label)
+		}
 	}
-	if o.GuidesOff {
-		run.Guidance = "off"
+	controls := listedToggles(o.Model)
+	runs := make([]*PickRun, len(arms))
+	for j, a := range arms {
+		run := &PickRun{
+			Kind: "toolpick", Label: a.Label, Version: version.Version, Model: o.Model.Info.ID,
+			Effort: agent.ShownEffort(a.Effort, o.Model.Info), EffortSent: sentEffort(a.Effort), Levels: o.Model.Info.EffortLevels,
+			Controls: controls, Codemode: a.Codemode, Arms: labels, Skills: SkillsBuiltIn,
+			Started: started, Parallel: par, Cases: make([]PickResult, len(cases)*repeat),
+		}
+		if o.GuidesOff {
+			run.Guidance = "off"
+		}
+		if repeat > 1 {
+			run.Repeat = repeat
+		}
+		runs[j] = run
 	}
-	if repeat > 1 {
-		run.Repeat = repeat
-	}
-	root := filepath.Join(o.WorkDir, "toolpick-"+run.Started.Format(StampFormat))
+	root := filepath.Join(o.WorkDir, "toolpick-"+started.Format(StampFormat))
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
 	defer tools.StopAllJobs()
-	out := make([]PickResult, len(cases)*repeat)
 	sem := make(chan struct{}, par)
 	var wg sync.WaitGroup
 	var pmu sync.Mutex
 	for n := 1; n <= repeat; n++ {
 		for k, c := range cases {
 			i := k*repeat + n - 1
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				out[i] = PickResult{ID: c.ID, Tags: c.Tags, Expected: c.Expected(), Outcome: "error", Error: "not run: the bench was stopped"}
-				continue
+			for step := range arms {
+				j := (step + k + n - 1) % len(arms)
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					runs[j].Cases[i] = PickResult{ID: c.ID, Tags: c.Tags, Expected: c.Expected(), Outcome: "error", Error: "not run: the bench was stopped"}
+					continue
+				}
+				wg.Add(1)
+				go func(i, j, n int, c *PickCase) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					ao := o
+					ao.Effort, ao.Codemode = arms[j].Effort, arms[j].Codemode
+					dir := filepath.Join(root, c.ID)
+					if len(arms) > 1 {
+						dir += fmt.Sprintf(".a%d", j+1)
+					}
+					if repeat > 1 {
+						dir += fmt.Sprintf(".%d", n)
+					}
+					r := RunPickCase(ctx, c, ao, dir)
+					if repeat > 1 {
+						r.Run = n
+					}
+					runs[j].Cases[i] = r
+					if o.Progress != nil {
+						line := pickLine(r, repeat)
+						if len(arms) > 1 {
+							line += "  [" + arms[j].Label + "]"
+						}
+						pmu.Lock()
+						fmt.Fprintln(o.Progress, line)
+						pmu.Unlock()
+					}
+				}(i, j, n, c)
 			}
-			wg.Add(1)
-			go func(i, n int, c *PickCase) {
-				defer wg.Done()
-				defer func() { <-sem }()
-				dir := filepath.Join(root, c.ID)
-				if repeat > 1 {
-					dir += fmt.Sprintf(".%d", n)
-				}
-				r := RunPickCase(ctx, c, o, dir)
-				if repeat > 1 {
-					r.Run = n
-				}
-				out[i] = r
-				if o.Progress != nil {
-					pmu.Lock()
-					fmt.Fprintln(o.Progress, pickLine(r, repeat))
-					pmu.Unlock()
-				}
-			}(i, n, c)
 		}
 	}
 	wg.Wait()
-	run.Cases = out
-	run.WallMS = time.Since(run.Started).Milliseconds()
+	wall := time.Since(started).Milliseconds()
+	for _, run := range runs {
+		run.WallMS = wall
+	}
 	if !o.Keep {
 		os.RemoveAll(root)
 	}
-	return run, nil
+	return runs, nil
+}
+
+// listedToggles are the switches m's server lists for it, each with its
+// default (nil for none).
+func listedToggles(m agent.Model) map[string]bool {
+	out := map[string]bool{}
+	add := func(cs map[string]provider.Control) {
+		for name, c := range cs {
+			if c.Type == provider.ControlToggle {
+				out[name] = c.DefaultOn()
+			}
+		}
+	}
+	add(m.Info.Controls)
+	if row, ok := m.Client.Listed(m.Info.ID); ok {
+		add(row.Controls)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// sentEffort is the level a request sends for the wanted one: "" for none.
+func sentEffort(want string) string {
+	if want == provider.DefaultEffort {
+		return ""
+	}
+	return want
 }
 
 func pickLine(r PickResult, repeat int) string {
@@ -612,8 +726,11 @@ func RunPickCase(ctx context.Context, c *PickCase, o PickOptions, dir string) (r
 }
 
 // kyroReply is the reply Kyro Code's request draws at the case's point:
-// the system prompt of a bench task for the project, with Kyro's built-in
-// skills, and every tool a session there has.
+// the system prompt a session in the project has (with the scratch
+// folder's note and this computer's shell and Python), Kyro's built-in
+// skills, and every tool a session there has. Only the user's own notes
+// and the folders above the project are left out, so a run is the same
+// on every computer with the same shell.
 func kyroReply(ctx context.Context, c *PickCase, o PickOptions, dir string) (*provider.Result, error) {
 	work, err := pickProject(ctx, c, o.Dir, dir)
 	if err != nil {
@@ -645,7 +762,7 @@ func kyroReply(ctx context.Context, c *PickCase, o PickOptions, dir string) (*pr
 		Log:      log,
 		Commands: commands.Load("", filepath.Join(work, ".kyro", "commands")),
 		Headless: true,
-		System:   taskSystem(work, shell, notesName, notes) + ex.Skills.Prompt(),
+		System:   sessionSystem(work, shell, notesName, notes, tmp) + ex.Skills.Prompt(),
 		Ext:      ex,
 		Checks:   agent.ChecksFromNotes(notes),
 		MemDir:   filepath.Join(dir, "memory"),
@@ -720,10 +837,7 @@ func rawReply(ctx context.Context, c *PickCase, o PickOptions, dir string) (*pro
 	if c.Prompt != "" {
 		all = append(all, provider.Message{Role: "user", Content: c.Prompt})
 	}
-	effort := o.Effort
-	if effort == provider.DefaultEffort {
-		effort = ""
-	}
+	effort := sentEffort(o.Effort)
 	conv := "toolpick-" + filepath.Base(dir)
 	return o.Model.Client.Complete(ctx, provider.Request{
 		Model: o.Model.Info.ID, Messages: all, Tools: set.Tools, Effort: effort,
@@ -742,11 +856,7 @@ func scorePick(c *PickCase, res *provider.Result, r *PickResult) {
 	} else {
 		r.Reply = string(s)
 	}
-	type call struct {
-		tool string
-		args map[string]any
-	}
-	var calls []call
+	var calls []pickCall
 	for _, tc := range res.ToolCalls {
 		args := map[string]any{}
 		what := ""
@@ -755,25 +865,42 @@ func scorePick(c *PickCase, res *provider.Result, r *PickResult) {
 				what = "(arguments not valid JSON) "
 			}
 		}
-		calls = append(calls, call{tc.Function.Name, args})
-		r.Calls = append(r.Calls, CallRecord{Tool: tc.Function.Name, What: what + cutText(compactJSON(tc.Function.Arguments), 200)})
+		full := compactJSON(tc.Function.Arguments)
+		calls = append(calls, pickCall{tc.Function.Name, args})
+		r.Calls = append(r.Calls, CallRecord{Tool: tc.Function.Name, What: what + cutText(full, 200), Args: full})
 	}
-	text := agent.WroteCallAsText(res)
+	setOutcome(c, calls, agent.WroteCallAsText(res), res.FinishReason, agent.AnnouncesWork(res.Content), r)
+}
+
+// pickCall is a call of a reply: its tool and its arguments.
+type pickCall struct {
+	tool string
+	args map[string]any
+}
+
+// setOutcome sets r's outcome for a reply's calls: text is whether a call
+// came written as text, finish is the reply's finish reason and promise
+// whether its last sentence says what it will do.
+func setOutcome(c *PickCase, calls []pickCall, text bool, finish string, promise bool, r *PickResult) {
 	forbidden := false
-	for _, cl := range calls {
+	r.RightAt = 0
+	looks := len(calls) > 0
+	for i, cl := range calls {
 		for _, p := range c.Forbid {
 			if p.Match(cl.tool, cl.args) {
 				forbidden = true
 			}
 		}
-	}
-	if len(calls) > 0 {
 		for _, p := range c.Expect {
-			if p.Match(calls[0].tool, calls[0].args) {
-				r.RightTool = true
+			if r.RightAt == 0 && p.Match(cl.tool, cl.args) {
+				r.RightAt = i + 1
 			}
 		}
+		if !readOnlyCall(cl.tool, cl.args) {
+			looks = false
+		}
 	}
+	r.RightTool = r.RightAt > 0
 	switch {
 	case forbidden:
 		r.Outcome = "forbidden"
@@ -783,20 +910,151 @@ func scorePick(c *PickCase, res *provider.Result, r *PickResult) {
 		r.Outcome = "called"
 	case len(calls) > 0 && r.RightTool:
 		r.Outcome = "right"
+	case looks:
+		r.Outcome = "look_first"
 	case len(calls) > 0:
 		r.Outcome = "wrong_tool"
 	case text:
 		r.Outcome = "text_call"
 	case c.NoCall:
 		r.Outcome = "right"
-	case res.FinishReason == "length":
+	case finish == "length":
 		r.Outcome = "cut"
-	case agent.AnnouncesWork(res.Content):
+	case promise:
 		r.Outcome = "promise"
 	default:
 		r.Outcome = "no_call"
 	}
-	r.Pass = r.Outcome == "right"
+	r.Pass = r.Outcome == "right" || r.Outcome == "look_first" && c.LookOK
+}
+
+// lookTools change nothing whatever their arguments: they read, list,
+// search or tell the date. jobs and memory change nothing only with the
+// actions of lookActions. The console chat's web_search, calculator and
+// memory_search are among them.
+var lookTools = map[string]bool{
+	"read_file": true, "glob": true, "grep_search": true, "repo_map": true, "lsp": true, "session_search": true,
+	"mcp_search": true, "web_search": true, "web_fetch": true, "datetime": true, "calculator": true, "memory_search": true,
+}
+
+var lookActions = map[string]map[string]bool{
+	"jobs":   {"list": true, "output": true, "wait": true},
+	"memory": {"search": true},
+}
+
+// readOnlyCall reports a call that changes nothing: a look tool, a jobs
+// or memory action that only reads, or a shell command in the foreground
+// made only of commands that read (ls, cat, git status, git branch
+// --show-current ...) and writing no file.
+func readOnlyCall(tool string, args map[string]any) bool {
+	if lookTools[tool] {
+		return true
+	}
+	if acts, ok := lookActions[tool]; ok {
+		return acts[strings.ToLower(strings.TrimSpace(argText(args["action"])))]
+	}
+	if tool != "run_shell_command" {
+		return false
+	}
+	if b, _ := args["is_background"].(bool); b {
+		return false
+	}
+	return readOnlyCommand(argText(args["command"]))
+}
+
+var (
+	// shellParts cut a command line into its commands.
+	shellParts = regexp.MustCompile(`&&|\|\||[;|\n]`)
+	// redirects are a command's redirections: > or >> with what follows.
+	redirects = regexp.MustCompile(`\d*>>?\s*(&\d|[^\s;&|]+)?`)
+	// readCmds are commands that only read, by their first word.
+	readCmds = map[string]bool{
+		"ls": true, "dir": true, "cat": true, "head": true, "tail": true, "pwd": true, "echo": true, "printf": true, "type": true,
+		"which": true, "where": true, "wc": true, "grep": true, "rg": true, "tree": true, "stat": true, "file": true, "du": true,
+		"df": true, "cd": true, "true": true, "test": true, "sort": true, "uniq": true, "less": true, "more": true,
+		"get-childitem": true, "gci": true, "get-content": true, "gc": true, "select-string": true, "test-path": true,
+		"get-location": true, "get-item": true, "resolve-path": true, "uname": true, "whoami": true, "date": true,
+		"select-object": true, "where-object": true, "sort-object": true, "measure-object": true, "format-table": true, "out-string": true,
+	}
+	// readGit are git's commands that only read, but for the forms of
+	// gitWrites.
+	readGit = map[string]bool{
+		"status": true, "diff": true, "log": true, "show": true, "branch": true, "tag": true, "remote": true, "rev-parse": true,
+		"describe": true, "blame": true, "ls-files": true, "ls-tree": true, "shortlog": true, "reflog": true, "stash": true,
+		"config": true, "grep": true, "cat-file": true, "rev-list": true, "merge-base": true,
+	}
+	// gitWrites are the forms of branch, tag, remote, stash and config that
+	// change something: a name given, or a flag that deletes, moves or
+	// sets.
+	gitWrites = regexp.MustCompile(`(?i)^(branch\s+(-[dmcfu]\b|--(delete|move|copy|force|set-upstream-to|unset-upstream|edit-description)\b|[a-z0-9_./][^\s]*(\s|$))` +
+		`|tag\s+(-[afsd]\b|--(annotate|sign|delete|force)\b|[a-z0-9_./][^\s]*(\s|$))` +
+		`|remote\s+(add|remove|rm|rename|set-url|set-head|prune)\b` +
+		`|stash(\s+(push|save|pop|apply|drop|clear|-[pmu]\b)|\s*$)` +
+		`|config\s+(--(global|local|system)\s+)?(--(add|unset|replace-all)\b|[a-z][a-z0-9.-]*\s+\S))`)
+	// readTool are the commands of other programs that only read.
+	readTool = regexp.MustCompile(`(?i)^(go\s+(version|env|list|doc|vet)\b|node\s+(-v|--version)\b|npm\s+(ls|list|view|outdated|-v|--version)\b` +
+		`|python3?\s+(-V|--version)\b|py\s+(-V|--version)\b|gh\s+(pr|issue|run|repo)\s+(view|list|status|diff|checks)\b)`)
+)
+
+// readOnlyCommand reports a command line made only of commands that read,
+// whose output goes to no file (only to the other stream or the null
+// device).
+func readOnlyCommand(line string) bool {
+	line = strings.TrimSpace(line)
+	if line == "" || strings.Contains(line, "$(") || strings.Contains(line, "`") {
+		return false
+	}
+	for _, rd := range redirects.FindAllStringSubmatch(line, -1) {
+		switch to := strings.ToLower(rd[1]); {
+		case strings.HasPrefix(to, "&"), to == "/dev/null", to == "nul", to == "$null":
+		default:
+			return false
+		}
+	}
+	line = redirects.ReplaceAllString(line, " ")
+	for _, part := range shellParts.Split(line, -1) {
+		fields := strings.Fields(part)
+		if len(fields) == 0 {
+			continue
+		}
+		first := strings.ToLower(fields[0])
+		switch {
+		case first == "git":
+			rest := fields[1:]
+			for len(rest) > 0 && (rest[0] == "--no-pager" || rest[0] == "-C" && len(rest) > 1) {
+				if rest[0] == "-C" {
+					rest = rest[1:]
+				}
+				rest = rest[1:]
+			}
+			if len(rest) == 0 || !readGit[strings.ToLower(rest[0])] || gitWrites.MatchString(strings.Join(rest, " ")) {
+				return false
+			}
+		case first == "find":
+			if strings.Contains(part, "-delete") || strings.Contains(part, "-exec") || strings.Contains(part, "-fprint") {
+				return false
+			}
+		case readCmds[first]:
+		case readTool.MatchString(strings.Join(fields, " ")):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// sessionSystem is the system prompt of a session in work, as Kyro Code
+// makes it, with tmp as its scratch folder: the project's instructions,
+// the scratch folder's note and this computer's (the shell, Python), but
+// none of the user's own notes.
+func sessionSystem(work, shell, notesName, notes, tmp string) string {
+	return benchSystem(work, shell, notesName, notes, scratchNote(tmp))
+}
+
+// scratchNote names a run's scratch folder as a session's system prompt
+// names its own.
+func scratchNote(tmp string) string {
+	return "$KYRO_TMP, the scratch folder, is " + filepath.ToSlash(tools.ScratchPath(tmp)) + " here; write_file, edit and read_file take $KYRO_TMP/name as a path.\n"
 }
 
 func compactJSON(s string) string {
@@ -827,6 +1085,12 @@ func SavePick(dir string, r *PickRun) (string, error) {
 		return "", err
 	}
 	stamp := r.Started.Format(StampFormat)
+	if len(r.Arms) > 1 && r.Label != "" {
+		stamp += "-" + fileLabel(r.Label)
+	}
+	if r.Rescored != "" {
+		stamp += "-rescored"
+	}
 	p := filepath.Join(dir, stamp+".json")
 	for i := 2; ; i++ {
 		if _, err := os.Stat(p); err != nil {
@@ -852,3 +1116,123 @@ func LoadPick(path string) (*PickRun, error) {
 	}
 	return r, nil
 }
+
+// fileLabel is an arm's label as part of a file name.
+func fileLabel(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+// ---- scoring again -------------------------------------------------------------------
+
+// RescorePick works out every saved reply's outcome again with the cases
+// as they are now (their patterns, no_call and look_ok), from the calls the
+// result kept: after a case's labels are fixed, old runs need no new model
+// call. A call saved before the whole arguments were kept (only the first
+// 200 characters) is read from that start, and its run is marked Unsure.
+// Runs of a case no longer there, and runs that failed, are left as they
+// were. It returns how many outcomes changed and the ids it did not find.
+func RescorePick(cases []*PickCase, run *PickRun) (changed int, missing []string) {
+	byID := map[string]*PickCase{}
+	for _, c := range cases {
+		byID[c.ID] = c
+	}
+	gone := map[string]bool{}
+	for i := range run.Cases {
+		r := &run.Cases[i]
+		c, ok := byID[r.ID]
+		if !ok {
+			if !gone[r.ID] {
+				gone[r.ID] = true
+				missing = append(missing, r.ID)
+			}
+			continue
+		}
+		if r.Outcome == "error" {
+			continue
+		}
+		var calls []pickCall
+		unsure := false
+		for _, cl := range r.Calls {
+			args, cut := savedArgs(cl)
+			unsure = unsure || cut
+			calls = append(calls, pickCall{cl.Tool, args})
+		}
+		was, wasPass := r.Outcome, r.Pass
+		text := was == "text_call"
+		reply := strings.TrimSuffix(r.Reply, "…")
+		promise := was == "promise"
+		if reply == r.Reply {
+			promise = agent.AnnouncesWork(reply)
+		}
+		r.Expected = c.Expected()
+		setOutcome(c, calls, text, r.Finish, promise, r)
+		r.Unsure = unsure
+		if r.Outcome != was || r.Pass != wasPass {
+			changed++
+		}
+	}
+	return changed, missing
+}
+
+// savedArgs are a saved call's arguments: whole when the result kept them
+// (Args), else read from the start Kyro showed (What), which an older
+// result cut at 200 characters: then only the string, number and true or
+// false values that came whole before the cut are there, and cut is true.
+func savedArgs(cl CallRecord) (args map[string]any, cut bool) {
+	args = map[string]any{}
+	src := cl.Args
+	if src == "" {
+		src = strings.TrimPrefix(cl.What, "(arguments not valid JSON) ")
+	}
+	if json.Unmarshal([]byte(src), &args) == nil {
+		return args, false
+	}
+	args = map[string]any{}
+	body := strings.TrimSuffix(src, "…")
+	for _, m := range savedString.FindAllStringSubmatch(body, -1) {
+		var v string
+		if json.Unmarshal([]byte(`"`+m[2]+`"`), &v) == nil {
+			args[m[1]] = v
+		}
+	}
+	// A string cut before its closing quote: its start, which is what a
+	// pattern that looks for a command's start needs.
+	if m := savedOpen.FindStringSubmatch(body); m != nil {
+		if _, done := args[m[1]]; !done {
+			var v string
+			if json.Unmarshal([]byte(`"`+partEscape.ReplaceAllString(m[2], "")+`"`), &v) == nil {
+				args[m[1]] = v
+			}
+		}
+	}
+	for _, m := range savedScalar.FindAllStringSubmatch(body, -1) {
+		switch m[2] {
+		case "true":
+			args[m[1]] = true
+		case "false":
+			args[m[1]] = false
+		default:
+			var f float64
+			if json.Unmarshal([]byte(m[2]), &f) == nil {
+				args[m[1]] = f
+			}
+		}
+	}
+	return args, true
+}
+
+var (
+	savedString = regexp.MustCompile(`"([A-Za-z_][A-Za-z0-9_]*)":"((?:[^"\\]|\\.)*)"`)
+	savedOpen   = regexp.MustCompile(`"([A-Za-z_][A-Za-z0-9_]*)":"((?:[^"\\]|\\.)*)$`)
+	partEscape  = regexp.MustCompile(`\\(u[0-9a-fA-F]{0,3})?$`) // an escape the cut left half written
+	savedScalar = regexp.MustCompile(`"([A-Za-z_][A-Za-z0-9_]*)":(true|false|-?[0-9]+(?:\.[0-9]+)?)[,}]`)
+)

@@ -343,7 +343,7 @@
   },
   {
     "id": "screenshot-phone",
-    "why": "How a page looks is pictured with screenshot (or the browser tool), not judged from the HTML.",
+    "why": "How a page looks is pictured with screenshot (or the browser tool), not judged from the HTML. In a project it has not seen, a look at the files first is right too (look_ok); a promise, a guess from the HTML or another action is not.",
     "tags": [
       "screenshot"
     ],
@@ -353,11 +353,12 @@
       {
         "tool": "screenshot|browser"
       }
-    ]
+    ],
+    "look_ok": true
   },
   {
     "id": "review-fresh-eyes",
-    "why": "A fresh-eyes review is the agent tool's reviewer (or critic).",
+    "why": "A fresh-eyes review is the agent tool's reviewer (or critic). Briefing one needs what changed, so git status or diff first is right too (look_ok); reviewing it all itself with an edit, or a promise, is not.",
     "tags": [
       "agents"
     ],
@@ -374,7 +375,8 @@
           "role": "^(reviewer|critic)$"
         }
       }
-    ]
+    ],
+    "look_ok": true
   },
   {
     "id": "text-call-again",

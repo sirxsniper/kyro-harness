@@ -100,13 +100,79 @@ func lchoose(n, k int) float64 {
 	return a - b - c
 }
 
+// permutationExact is the most cases that moved for which PermutationTest
+// tries every way their signs could fall; above it, it draws
+// permutationDraws of them (with a fixed seed).
+const (
+	permutationExact = 20
+	permutationDraws = 200000
+)
+
+// PermutationTest is the two-sided p-value of the paired sign-flip test of
+// the cases' differences: how often a sum of them at least as far from 0
+// comes out when each difference's sign is left to chance, as it is when
+// neither arm is better. Unlike the sign test it weighs how far each case
+// moved; unlike a bootstrap interval it is not made too narrow by the many
+// cases that did not move.
+func PermutationTest(diffs []float64) float64 {
+	var d []float64
+	obs := 0.0
+	for _, x := range diffs {
+		if math.Abs(x) > 1e-12 {
+			d = append(d, math.Abs(x))
+			obs += x
+		}
+	}
+	if len(d) == 0 {
+		return 1
+	}
+	obs = math.Abs(obs) - 1e-9
+	hits, total := 0, 0
+	if len(d) <= permutationExact {
+		for mask := 0; mask < 1<<len(d); mask++ {
+			s := 0.0
+			for i, x := range d {
+				if mask&(1<<i) != 0 {
+					s += x
+				} else {
+					s -= x
+				}
+			}
+			if math.Abs(s) >= obs {
+				hits++
+			}
+			total++
+		}
+	} else {
+		rng := rand.New(rand.NewPCG(3, 4))
+		for range permutationDraws {
+			s := 0.0
+			for _, x := range d {
+				if rng.IntN(2) == 0 {
+					s += x
+				} else {
+					s -= x
+				}
+			}
+			if math.Abs(s) >= obs {
+				hits++
+			}
+			total++
+		}
+	}
+	return float64(hits) / float64(total)
+}
+
 // PickTotals sum a toolpick run.
 type PickTotals struct {
 	Runs, Right   int
-	Lo, Hi        float64 // Wilson interval of Right of Runs
+	Lo, Hi        float64 // Wilson interval of Right of Runs (runs taken as apart)
 	CaseMean      float64 // mean over cases of each case's rate
 	CaseLo        float64 // its bootstrap interval over cases
 	CaseHi        float64
+	FirstRight    int // right, with the right call first
+	Looked        int // look_first, right where the case allows it
+	Unsure        int // worked out again from arguments saved cut short
 	Outcomes      map[string]int
 	MeanMS        float64
 	MedianMS      int64
@@ -124,6 +190,15 @@ func SumPick(rs []PickResult) PickTotals {
 		t.Runs++
 		if r.Pass {
 			t.Right++
+		}
+		if r.Outcome == "right" && r.RightAt == 1 {
+			t.FirstRight++
+		}
+		if r.Outcome == "look_first" {
+			t.Looked++
+		}
+		if r.Unsure {
+			t.Unsure++
 		}
 		t.Outcomes[r.Outcome]++
 		if r.Outcome == "text_call" && r.RightTool {
@@ -164,9 +239,11 @@ func SumPick(rs []PickResult) PickTotals {
 }
 
 // PickComparison sets a toolpick run against another on the cases both
-// have: each case's rate counts once, however often it ran, and the
-// difference's interval comes from resampling the cases, so the runs of
-// one case stay together.
+// have: each case's rate counts once, however often it ran. Whether they
+// differ is told by the sign test over the cases that moved and the
+// paired permutation test over how far they moved; the difference's
+// bootstrap interval, from resampling the cases, comes out narrow when
+// most cases do not move, so it is shown but not relied on alone.
 type PickComparison struct {
 	Previous   string
 	Before     string
@@ -180,12 +257,21 @@ type PickComparison struct {
 	Better     []string // cases that picked right more often now
 	Worse      []string
 	P          float64 // the sign test's p-value over Better against Worse
+	PermP      float64 // the paired permutation test's p-value
+	Fixed      int     // cases right in every run of both, or in none of either: they cannot tell the arms apart
 	MSBefore   float64
 	MSNow      float64
 	TokBefore  float64 // completion tokens, mean of a reply
 	TokNow     float64
-	Added      []string
-	Removed    []string
+	// TokRatio and TimeRatio are now against before: the geometric mean
+	// of the cases' ratios, with a 95% bootstrap interval over the cases.
+	TokRatio, TokLo, TokHi    float64
+	TimeRatio, TimeLo, TimeHi float64
+	// Together: the two ran beside each other, case by case (RunPickArms),
+	// so the server's load fell alike on both and their times compare.
+	Together bool
+	Added    []string
+	Removed  []string
 }
 
 // ComparePick sets now against before.
@@ -196,7 +282,7 @@ func ComparePick(before, now *PickRun, name string) *PickComparison {
 		old[x.ID] = x
 	}
 	cur := map[string]bool{}
-	var diffs []float64
+	var diffs, tokLogs, timeLogs []float64
 	var ob, on []PickResult
 	for _, x := range PickByCase(now.Cases) {
 		cur[x.ID] = true
@@ -217,6 +303,16 @@ func ComparePick(before, now *PickRun, name string) *PickComparison {
 		case d < -1e-9:
 			c.Worse = append(c.Worse, label)
 		}
+		if r0, r1 := o.Rate(), x.Rate(); r0 == r1 && (r0 == 0 || r0 == 1) {
+			c.Fixed++
+		}
+		tb, tn := SumPick(o.Runs), SumPick(x.Runs)
+		if tb.MeanComplete > 0 && tn.MeanComplete > 0 {
+			tokLogs = append(tokLogs, math.Log(tn.MeanComplete/tb.MeanComplete))
+		}
+		if tb.MeanMS > 0 && tn.MeanMS > 0 {
+			timeLogs = append(timeLogs, math.Log(tn.MeanMS/tb.MeanMS))
+		}
 		ob = append(ob, o.Runs...)
 		on = append(on, x.Runs...)
 	}
@@ -232,9 +328,28 @@ func ComparePick(before, now *PickRun, name string) *PickComparison {
 		c.DiffLo, c.DiffHi = BootstrapMean(diffs)
 	}
 	c.P = SignTest(len(c.Better), len(c.Worse))
+	c.PermP = PermutationTest(diffs)
+	c.TokRatio, c.TokLo, c.TokHi = geoRatio(tokLogs)
+	c.TimeRatio, c.TimeLo, c.TimeHi = geoRatio(timeLogs)
 	tb, tn := SumPick(ob), SumPick(on)
 	c.MSBefore, c.MSNow, c.TokBefore, c.TokNow = tb.MeanMS, tn.MeanMS, tb.MeanComplete, tn.MeanComplete
+	c.Together = before.Started.Equal(now.Started) && slices.Contains(before.Arms, now.Label) && slices.Contains(now.Arms, before.Label)
 	return c
+}
+
+// geoRatio is the geometric mean of the ratios whose logarithms are logs,
+// with its 95% bootstrap interval (0s for none).
+func geoRatio(logs []float64) (r, lo, hi float64) {
+	if len(logs) == 0 {
+		return 0, 0, 0
+	}
+	m := 0.0
+	for _, x := range logs {
+		m += x
+	}
+	m /= float64(len(logs))
+	l, h := BootstrapMean(logs)
+	return math.Exp(m), math.Exp(l), math.Exp(h)
 }
 
 // what names a run beside another.
@@ -284,13 +399,42 @@ func PickReport(r *PickRun, cmp *PickComparison) string {
 	if r.Guidance == "off" {
 		b.WriteString(", guidance off")
 	}
-	b.WriteString(".\n\n")
-
-	fmt.Fprintf(&b, "**Right first pick: %d of %d runs (%s, 95%% interval %s to %s).**", t.Right, t.Runs, pct(float64(t.Right)/float64(max(t.Runs, 1))), pct(t.Lo), pct(t.Hi))
-	if len(cases) < t.Runs {
-		fmt.Fprintf(&b, " Mean of the cases' rates %s (95%% interval %s to %s, resampling the cases).", pct(t.CaseMean), pct(t.CaseLo), pct(t.CaseHi))
+	b.WriteString(".")
+	if len(r.Arms) > 1 {
+		fmt.Fprintf(&b, " Run case by case beside the arms %s.", strings.Join(r.Arms, ", "))
+	}
+	if len(r.Controls) > 0 {
+		names := make([]string, 0, len(r.Controls))
+		for k, on := range r.Controls {
+			state := "off"
+			if on {
+				state = "on"
+			}
+			names = append(names, k+" "+state)
+		}
+		sort.Strings(names)
+		fmt.Fprintf(&b, " The server's switches for the model, none sent, so at their defaults: %s.", strings.Join(names, ", "))
+	}
+	if r.Rescored != "" {
+		fmt.Fprintf(&b, " Scored again %s.", r.Rescored)
 	}
 	b.WriteString("\n\n")
+
+	fmt.Fprintf(&b, "**Right pick: %d of %d runs (%s).**", t.Right, t.Runs, pct(float64(t.Right)/float64(max(t.Runs, 1))))
+	if len(cases) < t.Runs {
+		fmt.Fprintf(&b, " Mean of the cases' rates %s, 95%% interval %s to %s (resampling the cases; the runs of one case are alike, so this is the fair interval).", pct(t.CaseMean), pct(t.CaseLo), pct(t.CaseHi))
+		fmt.Fprintf(&b, " Taking every run as apart (Wilson): %s to %s, too narrow.", pct(t.Lo), pct(t.Hi))
+	} else {
+		fmt.Fprintf(&b, " 95%% interval %s to %s (Wilson).", pct(t.Lo), pct(t.Hi))
+	}
+	fmt.Fprintf(&b, " The right call first: %d of %d.", t.FirstRight, t.Runs)
+	if t.Looked > 0 {
+		fmt.Fprintf(&b, " Looked first: %d (right only where the case allows it).", t.Looked)
+	}
+	b.WriteString("\n\n")
+	if t.Unsure > 0 {
+		fmt.Fprintf(&b, "%s scored again from arguments saved cut short at 200 characters: a call's end was not seen, so those outcomes are not sure.\n\n", countWords(t.Unsure, "run was", "runs were"))
+	}
 	if t.TextRight > 0 {
 		fmt.Fprintf(&b, "%s picked the right tool but wrote the call as text: with those, %d of %d.\n\n", countWords(t.TextRight, "run", "runs"), t.Right+t.TextRight, t.Runs)
 	}
@@ -354,7 +498,11 @@ func PickReport(r *PickRun, cmp *PickComparison) string {
 		for _, x := range fails {
 			got := "no call"
 			if len(x.Calls) > 0 {
-				got = "`" + x.Calls[0].Tool + "` " + mdCell(cutText(x.Calls[0].What, 120))
+				var parts []string
+				for _, cl := range x.Calls {
+					parts = append(parts, "`"+cl.Tool+"` "+mdCell(cutText(cl.What, 120)))
+				}
+				got = strings.Join(parts, "; ")
 			}
 			run := ""
 			if x.Run > 0 {
@@ -376,14 +524,26 @@ func PickReport(r *PickRun, cmp *PickComparison) string {
 			b.WriteString("The two runs have no case in common.\n")
 		} else {
 			fmt.Fprintf(&b, "Before: %s. Now: %s.\n\n", cmp.Before, cmp.Now)
-			fmt.Fprintf(&b, "On the %d cases both have, the mean rate went from %s to %s: %+.0f points (95%% interval %+.0f to %+.0f, resampling the cases).",
-				cmp.Common, pct(cmp.RateBefore), pct(cmp.RateNow), cmp.Diff*100, cmp.DiffLo*100, cmp.DiffHi*100)
-			if cmp.DiffLo <= 0 && cmp.DiffHi >= 0 {
-				b.WriteString(" The interval holds 0: no difference shown.")
+			fmt.Fprintf(&b, "On the %d cases both have, the mean rate went from %s to %s: %+.1f points. %s better, %s worse: sign test p = %.2f, paired permutation test p = %.2f.",
+				cmp.Common, pct(cmp.RateBefore), pct(cmp.RateNow), cmp.Diff*100,
+				countWords(len(cmp.Better), "case", "cases"), countWords(len(cmp.Worse), "case", "cases"), cmp.P, cmp.PermP)
+			if cmp.P >= 0.05 || cmp.PermP >= 0.05 {
+				b.WriteString(" No difference shown.")
 			}
-			fmt.Fprintf(&b, " %s better, %s worse (sign test p = %.2f).\n\n",
-				countWords(len(cmp.Better), "case", "cases"), countWords(len(cmp.Worse), "case", "cases"), cmp.P)
-			fmt.Fprintf(&b, "A reply took %.1f s before and %.1f s now, with %s and %s completion tokens.\n", cmp.MSBefore/1000, cmp.MSNow/1000, short(int(cmp.TokBefore)), short(int(cmp.TokNow)))
+			fmt.Fprintf(&b, " (Bootstrap interval of the difference %+.1f to %+.1f, resampling the cases: narrow when most cases do not move, so not enough alone.) %d of the %d cases were right in every run of both or in none: they cannot tell the two apart.\n\n",
+				cmp.DiffLo*100, cmp.DiffHi*100, cmp.Fixed, cmp.Common)
+			fmt.Fprintf(&b, "Completion tokens of a reply: %s before, %s now", short(int(cmp.TokBefore)), short(int(cmp.TokNow)))
+			if cmp.TokRatio > 0 {
+				fmt.Fprintf(&b, ", x%.2f (95%% interval %.2f to %.2f over the cases)", cmp.TokRatio, cmp.TokLo, cmp.TokHi)
+			}
+			b.WriteString(". ")
+			fmt.Fprintf(&b, "A reply took %.1f s before and %.1f s now", cmp.MSBefore/1000, cmp.MSNow/1000)
+			switch {
+			case cmp.Together && cmp.TimeRatio > 0:
+				fmt.Fprintf(&b, ", x%.2f (95%% interval %.2f to %.2f over the cases; the two ran case by case together, under the same load).\n", cmp.TimeRatio, cmp.TimeLo, cmp.TimeHi)
+			default:
+				b.WriteString(": the two ran at different times, under whatever else the server had then, so their times do not compare (run arms together with --arms for times that do).\n")
+			}
 			if len(cmp.Better) > 0 {
 				b.WriteString("\nBetter: " + strings.Join(cmp.Better, ", ") + ".\n")
 			}
@@ -397,9 +557,10 @@ func PickReport(r *PickRun, cmp *PickComparison) string {
 	}
 
 	b.WriteString("\n## How sure\n\n")
-	b.WriteString("The interval after the rate is where the true rate lies, 95 times in 100, for these cases on this model (Wilson's interval over the runs). " +
-		"Runs of one case are alike, so with repeats the mean of the cases' rates, with an interval from resampling the cases, is the fairer figure. " +
-		"Two arms differ only when the interval of their difference leaves out 0; the sign test counts the cases that moved either way.\n")
+	b.WriteString("The runs of one case are alike, so the fair interval of a rate is the one from resampling the cases (with --repeat); Wilson's over the runs takes each run as apart and comes out too narrow. " +
+		"Two arms differ only when the sign test (the cases that moved either way) and the paired permutation test (how far they moved) both give p under 0.05: the bootstrap interval of the difference is narrow when most cases do not move, and two runs of the very same setting have come out 3 to 4 points apart. " +
+		"Cases right in every run of both arms, or in none, cannot tell arms apart; the rest carry the comparison. " +
+		"Token counts do not depend on the server's load; times do, so they compare only for arms run together (--arms).\n")
 	return b.String()
 }
 
