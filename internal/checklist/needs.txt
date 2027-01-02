@@ -1,0 +1,353 @@
+# Kyro's needs catalog: what each kind of work always needs, whether the
+# user asks for it or not. Compiled into Kyro (go:embed); a project never
+# adds to it or changes it. docs/checklist.md describes how it is used.
+#
+# Lines (a # starts a comment; blank lines are skipped):
+#
+#   shape <shape> <group>
+#       the group every task of that shape gets: build, ops or fix.
+#   kind <name> <shape> <group>... : <regex>
+#       a kind of work, found in the request (and the plan's Goal, Scope
+#       and Facts sections) only when its shape was found: the groups it
+#       pulls in.
+#   fact <name> [<group>...] : <regex>
+#       a fact about the work, found in the same text: it can pull in
+#       groups, and items name it under "when". A group pulled in by a kind
+#       or a fact sets the fact of the same name (DATA sets db, AUTH login,
+#       ADM admin, API api, UI ui).
+#   <ID> | <rank> | <tier> | <proof> | <flags> | <when> | <text>
+#       an item of the group its ID starts with (AUTH.reset is in AUTH).
+#       rank  1 security or data loss (never moved to nice), 2 core
+#             function, 3 quality, 4 polish: over the cap, 4 then 3 move
+#             to nice first
+#       tier  M must, N nice, A assumption (its text is
+#             "<question> => <the default Kyro assumes>")
+#       proof cmd (a command that exits 0 only when it holds), run (a
+#             command, or pictures taken after acting), shot (whole-page
+#             pictures, reviewed), code (path:line of a file written in
+#             this work), user (only the user can check it)
+#       flags before (proven before the first change; never goes stale),
+#             both (pictures wide and narrow), src (needs a page read on
+#             the web), comma-separated, or -
+#       when  facts that must all hold, comma-separated, or -
+#
+# Regexes are Go RE2, matched case-insensitively against the words.
+
+shape build U
+shape ops   O
+shape fix   T
+
+# ---- kinds ----------------------------------------------------------------
+
+kind site    build UI SITE                         : \bweb ?sites?\b|landing page|portfolio|\bhome ?page\b|brochure
+kind webapp  build UI AUTH ADM DATA SEC APP        : \bweb ?app|dashboard|\badmin\b|\bportal\b|\bsaas\b|\bcrm\b|members? area|booking system|management system
+kind shop    build UI AUTH ADM DATA SEC SHOP       : online (shop|store)|\bweb ?shop\b|\be-?(shop|commerce)\b|shopping cart|\bcheckout\b|sell (online|products|things)
+kind api     build API                             : \bapis?\b|\bendpoints?\b|\brest\b|\bbackend\b|graphql
+kind php     build PHP                             : \bphp\b|laravel|symfony|wordpress
+kind cli     build CLI                             : \bcli\b|command[- ]line|terminal (tool|app)
+kind desktop build DESK                            : desktop app|electron|\btauri\b|\bwails\b|windows app|gui app
+kind pwa     build UI PWA                          : \bpwa\b|mobile web ?app|installable|offline app
+kind game    build GAME                            : \bgames?\b|\bsnake\b|tetris|platformer|arcade
+kind script  build SCR                             : \bscripts?\b|\bautomat\w*|\bscrape|\bcsv\b|\bexcel\b|\bbulk\b|\bconvert\b
+kind lib     build LIB                             : \blibrary\b|\bpackage\b|\bsdk\b|module for
+
+kind lxc     ops LXC                               : \blxc\b|proxmox|\bpve\b
+kind svc     ops SVC                               : \bservers?\b|\bservices?\b|\bdaemon\b|systemd|\binstall\b|postgres\w*|\bmysql\b|mariadb|\bredis\b|\bnginx\b|\bapache\b|\bsamba\b|wireguard|mosquitto
+kind docker  ops DOC                               : \bdocker\b|\bcompose\b|\bpodman\b
+kind proxy   ops PRX                               : reverse proxy|\bcaddy\b|traefik|\bssl\b|\btls\b|\bhttps\b|certificates?|let'?s ?encrypt
+kind dns     ops NET                               : \bdns\b|\bdomains?\b|\bdhcp\b|static ip|\bvlan\b|\bsubnet\b
+kind backup  ops BAK                               : \bbackups?\b|\brestore\b|\bsnapshots?\b
+kind migrate ops MIG                               : \bmigrat\w*|move .*\b(data|database)\b|upgrade (postgres\w*|mysql|the database)
+kind job     ops JOB                               : \bcron\b|\bschedul\w*|every (day|night|hour|week)|task scheduler|\btimer\b
+
+kind win     fix WIN                               : \bwin(dows|odws|dos|10|11)\b|\bpc\b|\blaptop\b|registry|task scheduler|event viewer|\bbsod\b|blue screen
+kind linux   fix LNX                               : systemd|journalctl|\blinux\b|ubuntu|debian|\blxc\b|\bvps\b
+kind netf    fix NETF                              : \binternet\b|wi-?fi|\bnetwork\b|can'?t (reach|connect)|no connection|\bdns\b|\brouter\b
+kind perf    fix PERF                              : \bslow\b|\blag\w*|high (cpu|memory|ram)|\bleak\w*|takes too long|\bfreez\w*
+kind bld     fix BLD                               : build (fails|failed|error)|\bcompile\w*|npm err|stack trace|\bexception\b|traceback|won'?t (build|compile)
+
+# ---- facts ----------------------------------------------------------------
+
+fact login   AUTH SEC  : \blog ?in\b|\bsign ?(in|up)\b|\baccounts?\b|\bpasswords?\b|\bmembers?\b
+fact admin   ADM AUTH SEC : \badmin\w*|back-?office|manage (it|everything|the|my)|\bcms\b
+fact db      DATA      : \bdatabase\b|\bdb\b|\bsql\w*|postgres\w*|\bmysql\b|mariadb|mongo\w*|\bbookings?\b|\borders?\b
+fact api     API       : \bapis?\b|\bendpoints?\b|graphql|webhooks?
+fact forms             : \bforms?\b|\bcontact\b|\bbook(ing)?\b|\bregist\w*|\bsign ?up\b|\bcheckout\b|\bsurvey\b|\bsubscribe\b|\blog ?in\b
+fact contact           : \bcontact\b
+fact uploads           : \buploads?\b|\battachments?\b|\bphotos?\b
+fact dashboard         : dashboard|\bstats\b|statistics|\breports?\b|analytics|\bcharts?\b
+fact email             : \be-?mails?\b|newsletter|\bnotif(y|ications?)\b
+fact themes            : dark mode|light mode|\bthemes?\b
+fact realdata          : \b(existing|production|live|real|customer|client)s? (data|database|site|server)\b|\bmigrat\w*
+fact net               : \bapis?\b|\bhttp\b|\bdownload|\bfetch|\bscrape|webhooks?
+fact multios           : cross-?platform|windows and (linux|mac\w*)|(linux|mac\w*) and windows
+fact nesting           : \bdocker\b|nesting|\bnfs\b|\bsmb\b|\bcifs\b|\bgpu\b|passthrough
+fact corrupt           : corrupt\w*|\bsfc\b|\bdism\b|missing (dll|system file)|\bbsod\b|blue screen
+fact exposed           : \binternet\b|\bpublic\b|\bonline\b|\bexpose\w*|from outside|\bdomain\b
+
+# ---- universal: every build ----------------------------------------------
+
+U.run     | 3 | M | cmd  | -      | -        | The README says how to install, configure, run and test it from a clean checkout, and those commands work
+U.check   | 2 | M | cmd  | -      | -        | Build, lint or type check and the tests pass, and the tests cover each must item that has logic in it
+U.cfg     | 1 | M | cmd  | -      | -        | Settings come from env or a config file with a committed example; no secret is in the repo, the logs or the client code; debug is off for production
+U.deps    | 1 | M | cmd  | -      | -        | Dependencies are pinned in a lockfile, every new package exists in its registry, and the audit tool finds no known critical issue
+U.err     | 3 | M | run  | -      | -        | Bad input and failures give a clear message and the right exit or status code, are logged, and show users no stack trace
+U.ci      | 4 | N | code | -      | -        | A CI config and a formatter config
+
+# ---- universal: every ops task --------------------------------------------
+
+O.before  | 1 | M | cmd  | before | -        | A snapshot, backup or restore point of anything that exists already, made before it is changed
+O.access  | 1 | M | cmd  | -      | -        | Access is never lost: console or out-of-band access kept while SSH, firewall or network change, and the new access tested before the old one is closed
+O.secrets | 1 | M | code | -      | -        | Secrets are generated strong and kept in a root-only file or a secret store, never in scripts, shell history, logs or chat
+O.script  | 3 | M | code | -      | -        | The steps are saved as a script or an exact command list that is safe to run again
+O.reach   | 2 | M | cmd  | -      | -        | How to reach it (host, IP, port, URL, user) is written down and tested from another machine
+O.boot    | 2 | M | cmd  | -      | -        | It comes back healthy after a real reboot
+O.health  | 3 | M | cmd  | -      | -        | A health check (a command or URL) answers OK; the logs' place is known and they rotate
+O.undo    | 3 | M | code | -      | -        | Undo steps and a short runbook are written: what was done, versions, where the config lives, how to update and how to restore
+O.monitor | 4 | N | code | -      | -        | Monitoring and alerts, resource limits
+
+# ---- universal: every fix of a problem (troubleshooting) -------------------
+
+T.repro   | 2 | M | code | before | -        | The symptom is written down exactly (error text or code, where, since when) with its evidence (logs, events, versions, recent changes) and a command that shows it, before any change
+T.cause   | 1 | M | code | -      | -        | The root cause is written down and tied to the evidence, with at least one other cause ruled out
+T.backup  | 1 | M | cmd  | before | -        | A restore point, backup or copy of the config is made before the first change (Windows: Checkpoint-Computer or exported registry keys; Linux: a copy of the config or a snapshot)
+T.gone    | 1 | M | cmd  | -      | -        | The original symptom is gone: the check that showed it now passes, and again after a restart or reboot when that matters
+T.side    | 2 | M | cmd  | -      | -        | Two to five things that must keep working are named and each is checked after the fix
+T.safe    | 1 | M | code | -      | -        | No security control (firewall, antivirus, UAC, updates, permissions) was turned off or loosened as the fix
+T.undo    | 3 | M | code | -      | -        | Rollback steps for the fix are written down
+T.prevent | 3 | M | code | -      | -        | What stops it coming back (an update, a monitor, a config note) is written down
+
+# ---- web user interface -----------------------------------------------------
+
+UI.look   | 2 | M | shot | both   | -        | Every page is pictured whole, wide and narrow (light and dark when it has themes), and reviewed: no overflow, overlap or clipped text, no console errors
+UI.states | 3 | M | run  | -      | db       | Each view of data has a loading, an empty and an error state
+UI.forms  | 3 | M | run  | -      | forms    | Forms check input on the server too, show a message per field, keep what was typed on an error, and block a double submit
+UI.errors | 3 | M | run  | -      | -        | A 404 page and an error page with no stack trace and a way back home
+UI.a11y   | 3 | M | run  | -      | -        | Labels and alt text, every control reachable by keyboard with a visible focus, contrast of at least 4.5:1, page language and titles; an automatic checker (axe or Lighthouse) finds no serious issue
+UI.meta   | 4 | N | run  | -      | -        | Page titles and a favicon; reduced motion respected
+
+# ---- accounts -----------------------------------------------------------------
+
+AUTH.flows   | 2 | M | run | - | -     | Sign-up (when public), log-in and log-out work, and log-out ends the session on the server
+AUTH.hash    | 1 | M | cmd | - | -     | Passwords are hashed with Argon2id, bcrypt or scrypt; at least 8 characters, long passphrases allowed, common passwords refused
+AUTH.session | 1 | M | cmd | - | -     | The session cookie is HttpOnly, Secure and SameSite, the session id changes at log-in, and sessions time out
+AUTH.limit   | 1 | M | cmd | - | -     | Log-in and password reset are rate-limited, and their messages never tell which accounts exist
+AUTH.authz   | 1 | M | cmd | - | -     | Every route and API checks rights on the server, denied by default; a test shows a user cannot read or change another user's data or reach admin pages
+AUTH.reset   | 2 | M | run | - | -     | A way back in after a lost password works once only (a single-use, expiring link, or an admin reset)
+AUTH.mfa     | - | A | -   | - | -     | Two-factor or social log-in? => No: password log-in only
+AUTH.mail    | - | A | -   | - | -     | How do reset links reach people? => No email: the admin resets passwords, and in development the link is printed in the log
+
+# ---- admin panel ----------------------------------------------------------------
+
+ADM.first | 1 | M | cmd | - | -         | The first admin comes from a seed or CLI command or env, never from a default or hard-coded password
+ADM.roles | 1 | M | cmd | - | -         | Admin pages and APIs answer 403 to everyone else, and a test shows it
+ADM.crud  | 2 | M | run | - | -         | Each thing the admin manages can be created, listed, edited and deleted, with a confirm before a delete
+ADM.dash  | 3 | M | run | - | dashboard | Dashboard numbers come from real queries and match the data
+ADM.lists | 4 | M | run | - | -         | Lists page, search or filter, and sort, and work with no rows and with many
+ADM.audit | 4 | N | run | - | -         | A log of admin actions (who, what, when) that admins can read and nobody can edit
+
+# ---- database ---------------------------------------------------------------------
+
+DATA.migr   | 3 | M | cmd | - | -        | The schema comes from versioned migrations, a fresh database builds from zero, and a seed or demo-data command exists
+DATA.query  | 1 | M | cmd | - | -        | Every query is parameterised or goes through the ORM, and an injection test input is handled safely
+DATA.backup | 1 | M | cmd | - | realdata | A backup command and a restore command, written down and tried once
+
+# ---- web security -----------------------------------------------------------------
+
+SEC.csrf    | 1 | M | cmd | - | login   | Every request that changes something needs a CSRF token when log-in uses cookies: a POST without it is refused
+SEC.xss     | 1 | M | run | - | -       | Output is escaped: a <script> test value shows as text
+SEC.headers | 3 | M | cmd | - | -       | CSP, X-Content-Type-Options, frame-ancestors and Referrer-Policy are set, and HSTS on HTTPS
+SEC.uploads | 1 | M | run | - | uploads | Uploads are checked for type and size on the server and stored outside the web root under random names
+
+# ---- HTTP / JSON API --------------------------------------------------------------
+
+API.contract | 3 | M | cmd | - | - | An OpenAPI (or similar) document matches the routes, with an example request each
+API.errors   | 2 | M | cmd | - | - | One JSON error shape and the right status codes (400, 401, 403, 404, 409, 422, 429)
+API.validate | 1 | M | cmd | - | - | Types, ranges and lengths are checked, and the body size is limited
+API.auth     | 1 | M | cmd | - | - | Every endpoint that is not public needs auth and checks the caller may touch that resource; keys and tokens can be revoked
+API.pages    | 4 | M | cmd | - | - | Lists paginate with a maximum page size and a stable order
+API.limit    | 3 | N | cmd | - | - | A rate limit answers 429, CORS allows only known origins, and outbound calls time out
+
+# ---- marketing site ---------------------------------------------------------------
+
+SITE.content   | 3 | M | cmd | - | -       | No placeholder text or image is left (lorem, TODO, example.com)
+SITE.nav       | 3 | M | cmd | - | -       | Every link works (a link check finds no 404) and the menu works at phone width
+SITE.seo       | 4 | M | cmd | - | -       | A title and description per page, Open Graph tags, sitemap.xml and robots.txt
+SITE.contact   | 2 | M | run | - | contact | The contact form checks its input, resists spam (a honeypot and a rate limit), and messages reach a real place
+SITE.images    | 4 | N | cmd | - | -       | Images sized and compressed, lazy below the fold, with alt text
+SITE.legal     | - | A | -   | - | -       | Legal pages (privacy, imprint)? => Placeholder pages marked "needs your text"
+SITE.analytics | - | A | -   | - | -       | Analytics and a cookie banner? => None
+
+# ---- web app with accounts ----------------------------------------------------------
+
+APP.profile | 3 | M | run | - | login | A user can see and edit their own profile and change their password, giving the current one
+APP.host    | - | A | -   | - | -     | Where will it run? => On this machine, with one documented start command
+
+# ---- online shop ----------------------------------------------------------------------
+
+SHOP.catalog  | 2 | M | run | - | - | Products listed by category with search, filter, sort and pages; a product page with images, price and stock
+SHOP.cart     | 2 | M | run | - | - | The cart adds, changes and removes items and survives a reload
+SHOP.price    | 1 | M | cmd | - | - | Totals, discounts and shipping are computed on the server from the database, never from prices the browser sends; money in integer cents or decimals
+SHOP.checkout | 2 | M | run | - | - | Checkout: address, shipping, review, order placed, a confirmation and the user's order history
+SHOP.stock    | 1 | M | cmd | - | - | Stock is taken off atomically: a concurrent test oversells nothing
+SHOP.admin    | 2 | M | run | - | - | The admin manages products and images, order status, cancels and refunds
+SHOP.pay      | - | A | -   | - | - | Real payments? => Not now: the provider's test mode only, or a marked "pay later" step; card data is never stored
+
+# ---- PHP ----------------------------------------------------------------------------------
+
+PHP.version  | 2 | M | cmd | src | - | A supported PHP version (checked on php.net), and php -l is clean on every file
+PHP.docroot  | 1 | M | cmd | -   | - | Only public/ is served: .env, config, vendor and .git cannot be fetched, and display_errors is off for production
+PHP.composer | 4 | N | cmd | -   | - | Composer with a committed composer.lock
+
+# ---- command-line tool --------------------------------------------------------------------
+
+CLI.help   | 3 | M | cmd | - | -       | --help shows usage with examples, and --version prints the version
+CLI.exit   | 2 | M | cmd | - | -       | Exit 0 on success and non-zero on error; errors go to stderr and results to stdout
+CLI.pipe   | 3 | M | cmd | - | -       | It works without a terminal (pipes, CI) and never waits for input there
+CLI.danger | 1 | M | cmd | - | -       | Destructive actions need a confirm or --force, and --dry-run shows what would change
+CLI.os     | 2 | M | cmd | - | multios | It works on each target OS (paths, line endings, quoting)
+
+# ---- desktop app ----------------------------------------------------------------------------
+
+DESK.pkg      | 2 | M | cmd  | -    | - | The packaged build installs, starts and uninstalls cleanly on each target OS
+DESK.settings | 3 | M | run  | -    | - | Settings are kept in the user's config folder and survive a restart
+DESK.window   | 2 | M | shot | both | - | The window resizes from small to maximised without clipping, is sharp on HiDPI, and follows the OS theme when it has themes
+DESK.crash    | 1 | M | cmd  | -    | - | Errors are shown and logged to a known file, and a crash loses no user data (atomic writes)
+DESK.sign     | - | A | -    | -    | - | Code signing or auto-update? => None
+
+# ---- installable web app (PWA) ------------------------------------------------------------
+
+PWA.manifest | 2 | M | cmd  | - | - | A manifest with name, 192 and 512 icons, start_url and display, and the app is installable
+PWA.offline  | 2 | M | run  | - | - | The app shell works offline with a fallback page, and a new version is picked up
+PWA.touch    | 3 | M | shot | - | - | Touch targets of at least 24 px, nothing that needs hover, no sideways scroll at 360 px
+
+# ---- browser game --------------------------------------------------------------------------
+
+GAME.loop     | 2 | M | code | -    | - | Movement does not depend on the frame rate, and the game pauses when the tab is hidden
+GAME.states   | 2 | M | run  | -    | - | Start, play, pause, game over and restart work without a reload
+GAME.controls | 2 | M | run  | -    | - | The controls work and are shown on screen (touch too when phones are asked for)
+GAME.fit      | 2 | M | shot | both | - | The game fits wide and narrow windows, is sharp on HiDPI, and the page does not scroll while playing
+GAME.win      | 2 | M | run  | -    | - | Clear win and lose conditions, played to the end at least once
+GAME.score    | 4 | M | run  | -    | - | The score shows, and the best score survives a reload
+
+# ---- script or automation -------------------------------------------------------------------
+
+SCR.io      | 3 | M | code | - | -   | Inputs, outputs and assumptions are written down, with a sample input in the repo
+SCR.dry     | 1 | M | cmd  | - | -   | --dry-run shows the changes, and a second real run changes nothing more
+SCR.bad     | 2 | M | cmd  | - | -   | Bad or missing rows are reported with a count and examples, never dropped silently; a fatal problem exits non-zero
+SCR.safe    | 1 | M | cmd  | - | -   | A copy is made before destructive writes, and writes are atomic (a temp file, then rename)
+SCR.net     | 3 | M | code | - | net | Network calls time out and retry with backoff, and rate limits are respected
+SCR.summary | 4 | M | cmd  | - | -   | A run ends with a summary: processed, changed, skipped, failed
+
+# ---- library ----------------------------------------------------------------------------------
+
+LIB.api     | 2 | M | code | - | - | Every public function is documented with a runnable example
+LIB.tests   | 2 | M | cmd  | - | - | Tests cover the public API, error cases included, and the examples run
+LIB.pack    | 2 | M | cmd  | - | - | The package builds and installs in a clean environment with only the intended files
+LIB.version | 3 | M | code | - | - | A version, a CHANGELOG, the supported runtime versions and a LICENSE
+
+# ---- Proxmox LXC or VM --------------------------------------------------------------------------
+
+LXC.template | 2 | M | cmd | src | -       | The current template for the chosen distro (pveam update, then pveam available), its version recorded
+LXC.spec     | 1 | M | cmd | -   | -       | Unprivileged unless a reason is written down; CPU, RAM, disk and swap sized for the service; hostname and storage set
+LXC.net      | 2 | M | cmd | -   | -       | A static IP or DHCP reservation, gateway and DNS recorded, and the address checked free first
+LXC.update   | 1 | M | cmd | -   | -       | Fully updated (apt update, then apt full-upgrade) with unattended security upgrades on
+LXC.user     | 1 | M | cmd | -   | -       | A non-root sudo user with SSH key log-in; SSH password log-in and root log-in off; console access kept through pct enter
+LXC.service  | 2 | M | cmd | -   | -       | The requested software installed from its official source (version recorded), configured, running, enabled at boot, and the container has onboot=1
+LXC.fw       | 1 | M | cmd | -   | -       | A firewall allows only the needed ports, tested from outside
+LXC.backup   | 1 | M | cmd | -   | -       | A vzdump job with retention is scheduled, one backup has run, and a snapshot is taken after setup
+LXC.features | 2 | M | cmd | src | nesting | Extra features (nesting, keyctl, mounts, devices) set to the minimum, checked for this Proxmox version
+LXC.expose   | - | A | -   | -   | -       | Reachable from the internet? => No: from the LAN only
+LXC.reboot   | - | A | -   | -   | -       | Automatic reboots for updates? => Security updates on, automatic reboot off
+
+# ---- Linux server or service install --------------------------------------------------------------
+
+SVC.pkg    | 2 | M | cmd | - | -  | The OS is updated first; the software comes from the signed distro or vendor repository, its version recorded
+SVC.unit   | 2 | M | cmd | - | -  | It runs as its own non-root user under systemd with Restart=on-failure, enabled at boot
+SVC.config | 2 | M | cmd | - | -  | Its config is in /etc (or a path written down), the original is kept, and the config test passes before each restart
+SVC.ports  | 1 | M | cmd | - | -  | It listens only where needed, and the firewall opens only the needed ports to the needed networks
+SVC.users  | 1 | M | cmd | - | db | No default or empty passwords; the admin account cannot log in over the network; each app gets its own account and database
+SVC.expose | - | A | -   | - | -  | Reachable from the internet? => No: from the LAN only
+
+# ---- Docker / Compose stack ------------------------------------------------------------------------
+
+DOC.pin    | 2 | M | code | - | - | Images are pinned to a version or digest (no :latest) from official or trusted publishers
+DOC.env    | 1 | M | cmd  | - | - | Secrets are in an uncommitted .env or in Docker secrets, with a committed .env.example
+DOC.data   | 1 | M | cmd  | - | - | Data is in named volumes or bind mounts and survives down and up (tried)
+DOC.health | 2 | M | cmd  | - | - | Health checks, restart: unless-stopped, and docker compose ps shows everything healthy
+DOC.ports  | 1 | M | cmd  | - | - | Only the needed ports are published, bound to 127.0.0.1 when behind a proxy
+DOC.backup | 1 | M | cmd  | - | - | Volumes are backed up and databases dumped consistently, and a restore was tried
+DOC.logs   | 4 | M | code | - | - | Log rotation is set (max-size, max-file)
+
+# ---- reverse proxy and TLS ----------------------------------------------------------------------------
+
+PRX.dns      | 2 | M | cmd | -   | - | The DNS records point at the host (checked on public resolvers) before certificates are asked for
+PRX.cert     | 1 | M | cmd | -   | - | An ACME certificate with renewal set up, and a dry-run renewal passes
+PRX.tls      | 1 | M | cmd | -   | - | HTTP redirects to HTTPS, only TLS 1.2 or newer, and HSTS
+PRX.upstream | 2 | M | cmd | src | - | Host and X-Forwarded headers are passed; WebSockets, upload size and timeouts are set as the app's own proxy docs say
+PRX.test     | 2 | M | cmd | -   | - | The config test passes before each reload, and the old config is kept
+PRX.outside  | 2 | M | cmd | -   | - | From outside the LAN: a valid certificate chain, the right page, no mixed content, and only ports 80 and 443 open
+
+# ---- DNS or network change -------------------------------------------------------------------------------
+
+NET.before | 1 | M | cmd | before | - | The current records or network config are exported before the change
+NET.change | 2 | M | cmd | -      | - | A before-and-after diff shows only the intended change
+NET.verify | 2 | M | cmd | -      | - | Checked at the authoritative server and two public resolvers, or from two clients
+NET.other  | 1 | M | cmd | -      | - | Everything else still works: mail records, other hosts, the gateway, internet access
+
+# ---- backup setup -------------------------------------------------------------------------------------------
+
+BAK.scope   | 2 | M | code | - | - | What is backed up and what is left out is written down; databases by consistent dumps or snapshots
+BAK.sched   | 2 | M | cmd  | - | - | A schedule and retention are set (for example 7 daily, 4 weekly, 6 monthly)
+BAK.dest    | 1 | M | cmd  | - | - | Backups are stored away from the source disk and host
+BAK.first   | 2 | M | cmd  | - | - | The first backup completes
+BAK.restore | 1 | M | cmd  | - | - | A restore to a scratch place matches the source (checksums or row counts)
+BAK.alert   | 2 | M | cmd  | - | - | A failure is visible, and the age of the last good backup can be checked
+BAK.offsite | - | A | -    | - | - | An off-site or cloud copy? => Not now: a local destination, with the 3-2-1 rule noted
+
+# ---- data or database migration -------------------------------------------------------------------------------
+
+MIG.backup   | 1 | M | cmd  | before | - | A full backup of the source, its restore checked, before starting
+MIG.rehearse | 2 | M | cmd  | -      | - | A dry run on a copy, with its time measured
+MIG.verify   | 1 | M | cmd  | -      | - | Row counts and checksums match per table, and sequences, indexes and constraints are there
+MIG.app      | 2 | M | run  | -      | - | The app works against the new database
+MIG.rollback | 1 | M | code | -      | - | A rollback path and the point of no return are written down
+MIG.cutover  | - | A | -    | -      | - | A downtime window and cutover? => Stop and ask before any cutover; never cut over unattended
+
+# ---- scheduled job ------------------------------------------------------------------------------------------------
+
+JOB.sched | 2 | M | cmd  | - | - | cron, a systemd timer or Task Scheduler with its time zone, and the next run time shown
+JOB.env   | 2 | M | cmd  | - | - | It runs as the right user with full paths and the environment it needs
+JOB.lock  | 3 | M | code | - | - | Overlapping runs are prevented
+JOB.log   | 2 | M | cmd  | - | - | Output and exit status are logged, the logs rotate, and a failure is visible
+JOB.run   | 2 | M | cmd  | - | - | A manual run succeeds, and one scheduled run is seen (or a short test interval, then put back)
+
+# ---- fixing Windows ----------------------------------------------------------------------------------------------------
+
+WIN.evidence | 2 | M | code | before | -       | Read before any change and written down: edition and build, recent updates and installs, and the System and Application errors and Reliability Monitor around the symptom (Get-WinEvent with a time filter)
+WIN.repair   | 2 | M | cmd  | -      | corrupt | If corruption is suspected: DISM /Online /Cleanup-Image /RestoreHealth, then sfc /scannow, with the results read from the CBS log
+WIN.boot     | - | A | -    | -      | -       | Boot, firmware or driver changes? => Stop and ask first (the BitLocker recovery key must be at hand)
+
+# ---- fixing a Linux service ------------------------------------------------------------------------------------------------
+
+LNX.status | 2 | M | code | before | - | systemctl status and journalctl for the unit (this boot and the one before) read, and the errors written down
+LNX.checks | 2 | M | cmd  | -      | - | The service's own config test, disk space and inodes, memory and OOM kills, permissions, SELinux or AppArmor denials, and port conflicts checked
+LNX.after  | 2 | M | cmd  | -      | - | The service is active and enabled, and still is after a restart and a reboot
+
+# ---- fixing a network or DNS fault --------------------------------------------------------------------------------------------
+
+NETF.layers  | 2 | M | cmd  | - | - | Checked layer by layer (link, IP, gateway, a public IP, DNS on the configured and a public resolver, HTTP), and the same checks pass after the fix
+NETF.compare | 3 | M | code | - | - | Compared with another client or network to place the fault: device, LAN, provider or far end
+
+# ---- fixing something slow ---------------------------------------------------------------------------------------------------------
+
+PERF.base    | 2 | M | cmd  | before | - | A metric and a target are named, and a baseline of at least 3 runs is taken before any change
+PERF.profile | 2 | M | code | -      | - | The bottleneck is found with a profiler or monitor, not guessed
+PERF.after   | 2 | M | cmd  | -      | - | The same measurement afterwards is better in numbers, and the tests still pass
+
+# ---- fixing a build or app error ----------------------------------------------------------------------------------------------------
+
+BLD.exact  | 2 | M | code | before | - | The exact error, the failing command and the toolchain versions are written down
+BLD.clean  | 2 | M | cmd  | -      | - | It is reproduced from a clean state (a clean build, a fresh install, caches cleared)
+BLD.diff   | 3 | M | code | -      | - | What changed since it last worked is written down (git log, lockfile diff, toolchain updates)
+BLD.honest | 1 | M | cmd  | -      | - | No test deleted or skipped, no check weakened, and no test expectation changed unless the user agreed
