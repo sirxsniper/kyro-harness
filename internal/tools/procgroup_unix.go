@@ -32,11 +32,17 @@ func (g *procGroup) held() bool { return g != nil && g.pid > 0 }
 
 // empty reports whether no process of the group runs.
 func (g *procGroup) empty() bool {
+	if g.held() && g.taken != nil {
+		return len(g.taken.procs(g.pid, g.created)) == 0
+	}
 	return !g.held() || errors.Is(syscall.Kill(-g.pid, 0), syscall.ESRCH)
 }
 
 // procs are the group's processes that run.
 func (g *procGroup) procs() []bg.Running {
+	if g.held() && g.taken != nil {
+		return g.taken.procs(g.pid, g.created)
+	}
 	if g.empty() {
 		return nil
 	}

@@ -237,3 +237,25 @@ func copyNoticeFor(of string) string {
 	}
 	return fmt.Sprintf("The last session runs in the background (%s%s), so this one goes on in a copy. kyro stop %s first to go on in it here.", e.ID, shared, e.ID)
 }
+
+// openInFolder opens the last conversation in a folder that holds one
+// program's sessions (--session-dir with -c), or none when it has none: a
+// new one is started then. It never goes on in a copy: a conversation
+// another Kyro Code has open is an error, as two processes must never
+// write one conversation and a copy would part it in two.
+func openInFolder(dir string) (*session.Log, []provider.Message, error) {
+	list := session.List(dir)
+	if len(list) == 0 {
+		return nil, nil, nil
+	}
+	last := list[0].Path
+	msgs, _ := session.Load(last)
+	log, err := session.Append(last)
+	if errors.Is(err, session.ErrInUse) {
+		return nil, nil, fmt.Errorf("the conversation in %s is open in another Kyro Code: it must end first (--session-dir never goes on in a copy)", dir)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return log, msgs, nil
+}

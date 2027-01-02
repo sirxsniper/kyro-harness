@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
+	"time"
+	"unicode/utf8"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
 	"github.com/sirxsniper/kyro-harness/internal/provider"
@@ -27,6 +30,11 @@ import (
 // {"type":"get_messages"}, {"type":"get_state"}, and answers:
 // {"type":"answer","id":"q1","text":"..."} to an "ask" event,
 // {"type":"permission_answer","id":"p1","allow":true} to a "permission" one.
+// A command may carry an id of the program's own; what answers it (started,
+// done, compacted, new_session, messages, state, error) carries it back.
+// A prompt is answered at once with "started" (or "error"). prompt and
+// compact may carry headers for the model server, sent on every model
+// request made for them (provider.SetTurnHeaders). docs/headless.md has it all.
 // An "ask" event has the question, its header, its choices with details
 // (what each means), recommended (the index of the recommended choice, -1
 // for none), other and other_detail (the last choice, answered in the
@@ -36,16 +44,20 @@ import (
 // jsonUI writes the agent's events as JSON lines; in RPC mode it asks the
 // program for permissions and answers, otherwise it refuses them.
 type jsonUI struct {
-	mu      sync.Mutex
-	w       io.Writer
-	rpc     bool
-	seq     int
-	waiting map[string]chan string
-	text    strings.Builder
-	last    string
-	limit   string           // the weekly limit notice, when the week ended or refused
-	refusal string           // why the model declined to answer, in one line
-	media   []map[string]any // the files the calls made (Kyro Cloud's), for the result
+	mu  sync.Mutex
+	w   io.Writer
+	rpc bool
+	// unattended: nobody answers (kyro --rpc --unattended): a permission or
+	// a question is refused as -p refuses it, with no event.
+	unattended bool
+	seq        int
+	waiting    map[string]chan string
+	text       strings.Builder
+	last       string
+	limit      string           // the weekly limit notice, when the week ended or refused
+	refusal    string           // why the model declined to answer, in one line
+	media      []map[string]any // the files the calls made (Kyro Cloud's), for the result
+	calls      int              // the main agent's tool calls in this turn
 }
 
 func newJSONUI(w io.Writer, rpc bool) *jsonUI {
@@ -59,6 +71,14 @@ func (u *jsonUI) begin() {
 	defer u.mu.Unlock()
 	u.text.Reset()
 	u.last, u.refusal = "", ""
+	u.calls = 0
+}
+
+// turnCalls is how many tool calls the main agent made since begin.
+func (u *jsonUI) turnCalls() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.calls
 }
 
 // reply is the last finished reply of the turn.
@@ -86,6 +106,17 @@ func (u *jsonUI) send(v map[string]any) {
 func (u *jsonUI) Event(e agent.Event) {
 	ev := map[string]any{}
 	switch e.Kind {
+	case agent.EvReasoning, agent.EvDraft, agent.EvToolArgs, agent.EvToolProgress, agent.EvToolOutput, agent.EvCompaction, agent.EvBackground:
+		// What a program driving Kyro shows beside the reply (kyro --rpc);
+		// the other outputs leave it out.
+		if !u.rpc {
+			return
+		}
+		if ev = rpcOnly(e); ev == nil {
+			return
+		}
+		u.send(ev)
+		return
 	case agent.EvText:
 		if e.Sub != "" {
 			return
@@ -115,12 +146,28 @@ func (u *jsonUI) Event(e agent.Event) {
 	case agent.EvToolStart:
 		ev = map[string]any{"type": "tool_start", "tool": e.Tool, "summary": e.Summary}
 		toolMarks(ev, e)
+		if u.rpc {
+			ev["call_id"] = e.CallID
+			args, cut := clipArgs(e.Args)
+			ev["args"] = args
+			if cut {
+				ev["args_cut"] = true
+			}
+		}
 	case agent.EvToolEnd:
 		// the result goes on from the summary, so a file is named once
 		ev = map[string]any{"type": "tool_end", "tool": e.Tool, "summary": e.Summary, "result": agent.AfterPath(e.Tool, e.Summary, e.Display), "error": e.IsError}
 		toolMarks(ev, e)
 		if e.Auto {
 			ev["by_kyro"] = true
+		}
+		if u.rpc {
+			toolEndFields(ev, e)
+		}
+		if e.Sub == "" {
+			u.mu.Lock()
+			u.calls++
+			u.mu.Unlock()
 		}
 		if len(e.Media) > 0 && e.Sub == "" {
 			var ms []map[string]any
@@ -144,6 +191,13 @@ func (u *jsonUI) Event(e agent.Event) {
 		if e.Suggest != "" {
 			ev["suggestion"] = e.Suggest
 		}
+		if u.rpc {
+			changed := []map[string]any{}
+			for _, c := range e.Changed {
+				changed = append(changed, map[string]any{"path": c.Path, "added": c.Added, "removed": c.Removed, "binary": c.Binary})
+			}
+			ev["changed"] = changed
+		}
 	case agent.EvGoal:
 		ev = map[string]any{"type": "goal", "event": e.Summary, "line": e.Text}
 		if g := goalJSON(e.Goal); g != nil {
@@ -156,6 +210,167 @@ func (u *jsonUI) Event(e agent.Event) {
 		ev["agent"] = e.Sub
 	}
 	u.send(ev)
+}
+
+// rpcOnly is the event a program driving Kyro gets for one the other
+// outputs leave out, nil for none: the model's reasoning, a draft Kyro
+// asked to be written again, a call being written, a command's output, a
+// compaction's phases and a shell job's start and end. A subagent's
+// reasoning and draft are not the conversation's.
+func rpcOnly(e agent.Event) map[string]any {
+	switch e.Kind {
+	case agent.EvReasoning:
+		if e.Sub != "" || e.Text == "" {
+			return nil
+		}
+		return map[string]any{"type": "reasoning", "text": e.Text}
+	case agent.EvDraft:
+		if e.Sub != "" {
+			return nil
+		}
+		return map[string]any{"type": "draft"}
+	case agent.EvToolArgs:
+		return withAgent(map[string]any{"type": "tool_args", "call_id": e.CallID, "tool": e.Tool, "summary": e.Summary, "size": e.Size}, e)
+	case agent.EvToolProgress:
+		return withAgent(map[string]any{"type": "tool_progress", "call_id": e.CallID, "tool": e.Tool, "text": e.Text}, e)
+	case agent.EvToolOutput:
+		return withAgent(map[string]any{"type": "tool_output", "call_id": e.CallID, "tool": e.Tool, "text": e.Text}, e)
+	case agent.EvCompaction:
+		c := e.Compaction
+		if c == nil {
+			return nil
+		}
+		ev := map[string]any{"type": "compaction", "phase": c.Phase, "auto": c.Auto, "tokens_before": c.Before}
+		if c.Phase == "end" {
+			ev["tokens_after"] = c.After
+		}
+		if c.Err != "" {
+			ev["error"] = c.Err
+		}
+		return withAgent(ev, e)
+	case agent.EvBackground:
+		it := e.Background
+		if it == nil || it.Kind != tools.KindShell || e.Text == "" {
+			return nil // an agent's news, or a job's that is no start or end
+		}
+		ev := map[string]any{"type": "job", "id": it.ID, "label": it.Label, "state": it.State, "running": it.Running, "text": e.Text}
+		if it.Left {
+			ev["left"] = true
+		}
+		if it.Owner != "" {
+			ev["agent"] = it.Owner
+		}
+		return ev
+	}
+	return nil
+}
+
+// withAgent names the subagent an event is from.
+func withAgent(ev map[string]any, e agent.Event) map[string]any {
+	if e.Sub != "" {
+		ev["agent"] = e.Sub
+	}
+	return ev
+}
+
+// Sizes a program is given at most of a call: each string of its
+// arguments, its output (the end kept) and its diff (the start kept).
+const (
+	rpcArgMax    = 256 << 10
+	rpcOutputMax = 1 << 20
+	rpcDiffMax   = 1 << 20
+)
+
+// clipArgs is a copy of a call's arguments with each string cut to its
+// first rpcArgMax bytes; cut says one was.
+func clipArgs(args map[string]any) (map[string]any, bool) {
+	if args == nil {
+		return map[string]any{}, false
+	}
+	cut := false
+	var clip func(v any) any
+	clip = func(v any) any {
+		switch x := v.(type) {
+		case string:
+			if len(x) > rpcArgMax {
+				cut = true
+				return cutStart(x, rpcArgMax)
+			}
+			return x
+		case map[string]any:
+			out := make(map[string]any, len(x))
+			for k, e := range x {
+				out[k] = clip(e)
+			}
+			return out
+		case []any:
+			out := make([]any, len(x))
+			for i, e := range x {
+				out[i] = clip(e)
+			}
+			return out
+		}
+		return v
+	}
+	return clip(args).(map[string]any), cut
+}
+
+// cutStart is the first n bytes of s at most, cut on a character's start.
+func cutStart(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// cutEnd is the last n bytes of s at most, cut on a character's start,
+// and how many bytes were left out.
+func cutEnd(s string, n int) (string, int) {
+	if len(s) <= n {
+		return s, 0
+	}
+	i := len(s) - n
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return s[i:], i
+}
+
+// toolEndFields adds what a program shows of a call that ended: its id,
+// output (the end kept; output_more bytes left out before it), diff
+// (diff_more lines left out after it), display line, how long it ran, and
+// for a command its exit code (null when it did not end by itself or never
+// ran) and whether it ran.
+func toolEndFields(ev map[string]any, e agent.Event) {
+	ev["call_id"] = e.CallID
+	out, more := cutEnd(e.Output, rpcOutputMax)
+	ev["output"], ev["output_more"] = out, more
+	diff, dmore := e.Diff, e.DiffMore
+	if len(diff) > rpcDiffMax {
+		kept := cutStart(diff, rpcDiffMax)
+		if i := strings.LastIndexByte(kept, '\n'); i > 0 {
+			kept = kept[:i] // whole lines only
+		}
+		dmore += strings.Count(diff[len(kept):], "\n")
+		diff = kept
+	}
+	if diff != "" {
+		ev["diff"] = diff
+		ev["diff_more"] = dmore
+	}
+	ev["display"] = e.Display
+	ev["duration_ms"] = e.Took.Milliseconds()
+	if e.Tool == "run_shell_command" {
+		ev["ran"] = e.Ran
+		if e.Ran && e.Exit >= 0 {
+			ev["exit_code"] = e.Exit
+		} else {
+			ev["exit_code"] = nil
+		}
+	}
 }
 
 // toolMarks adds a call's danger flags and whether it ran unasked in
@@ -216,6 +431,9 @@ func (u *jsonUI) Permission(ctx context.Context, r agent.PermissionRequest) agen
 	if !u.rpc {
 		return agent.PermissionAnswer{Allow: false, Reason: "headless mode cannot approve; use --mode auto or full"}
 	}
+	if u.unattended {
+		return agent.PermissionAnswer{Allow: false, Reason: "no one can approve it while Kyro works unattended"}
+	}
 	ev := map[string]any{"tool": r.Tool, "summary": r.Summary}
 	if r.Verdict.Ask != "" {
 		ev["ask"] = r.Verdict.Ask // what it would stop, or run as whom
@@ -228,7 +446,7 @@ func (u *jsonUI) Permission(ctx context.Context, r agent.PermissionRequest) agen
 }
 
 func (u *jsonUI) Ask(ctx context.Context, q tools.Question) (string, error) {
-	if !u.rpc {
+	if !u.rpc || u.unattended {
 		return "", fmt.Errorf("no one to ask in headless mode")
 	}
 	// Everything the screen shows of the question: the label above it, what
@@ -332,9 +550,13 @@ func nonEmpty(l []string) []string {
 }
 
 // runRPC serves commands from stdin until it closes; resumed is the
-// conversation to go on with (kyro --rpc -c), nil for a new one.
+// conversation to go on with (kyro --rpc -c), nil for a new one. With
+// cfg.Headless (kyro --rpc --unattended) nobody is asked anything: the
+// agent answers as -p does, and no ask or permission event is sent.
 func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Message, newSession func() (*session.Log, error), stdin io.Reader, stdout io.Writer) error {
 	ui := newJSONUI(stdout, true)
+	ui.unattended = cfg.Headless
+	cfg.RawOutput = true // a command's output as it comes (tool_output)
 	a := agent.New(cfg, ui)
 	a.SetAgents(agents)
 	if resumed != nil {
@@ -353,15 +575,20 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 	}
 	// start runs work (a turn, a compaction) beside the command loop, so
 	// abort, get_state and answers are read meanwhile; its event is sent
-	// when it ends.
-	start := func(work func(ctx context.Context) map[string]any) {
+	// when it ends. The turn's headers go on every model request made
+	// meanwhile, and no longer once it ends.
+	start := func(headers http.Header, work func(ctx context.Context) map[string]any) {
 		ctx, cf := context.WithCancel(context.Background())
 		mu.Lock()
 		cancel, done = cf, make(chan struct{})
 		d := done
 		mu.Unlock()
 		go func() {
-			ev := work(ctx)
+			provider.SetTurnHeaders(headers)
+			ev := func() map[string]any {
+				defer provider.SetTurnHeaders(nil)
+				return work(ctx)
+			}()
 			mu.Lock()
 			cancel = nil
 			mu.Unlock()
@@ -373,7 +600,15 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 	if cfg.Ext != nil {
 		cfg.Ext.MCP.WaitAll(context.Background())
 	}
-	ui.send(map[string]any{"type": "ready", "model": a.Stats().Model, "messages": len(resumed)})
+	log := cfg.Log // the conversation's log: new changes it
+	ready := map[string]any{"type": "ready", "model": a.Stats().Model, "messages": len(resumed)}
+	if sj := sessionJSON(log); sj != nil {
+		ready["session"] = sj
+	}
+	ui.send(ready)
+	// Jobs an earlier Kyro Code in this project left running are this
+	// one's to read and stop (tools.TakeLeftJobs).
+	a.TakeLeftJobs()
 	in := bufio.NewScanner(stdin)
 	in.Buffer(make([]byte, 1<<20), 16<<20)
 	// The commands are read beside the loop, so a stop request (kyro
@@ -406,21 +641,32 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 		var c struct {
 			Type, Text, ID, Focus string
 			Allow                 bool
+			Headers               map[string]string
 		}
 		if err := json.Unmarshal(line, &c); err != nil {
 			ui.send(map[string]any{"type": "error", "error": "not a JSON command: " + err.Error()})
 			continue
 		}
+		fail := func(msg string) { ui.send(withID(map[string]any{"type": "error", "error": msg}, c.ID)) }
 		switch c.Type {
 		case "prompt":
 			if running() {
-				ui.send(map[string]any{"type": "error", "error": "a turn is running: steer it, or abort it first"})
+				fail("a turn is running: steer it, or abort it first")
+				continue
+			}
+			headers, err := provider.CheckTurnHeaders(c.Headers)
+			if err != nil {
+				fail("headers: " + err.Error())
 				continue
 			}
 			ui.begin()
-			text := c.Text
-			start(func(ctx context.Context) map[string]any {
+			text, id := c.Text, c.ID
+			ui.send(withID(map[string]any{"type": "started"}, id))
+			start(headers, func(ctx context.Context) map[string]any {
+				inBefore, outBefore := a.TokensInOut()
+				began := time.Now()
 				err := a.Run(ctx, text)
+				inAfter, outAfter := a.TokensInOut()
 				ev := map[string]any{"type": "done", "reply": ui.reply()}
 				if r := ui.refused(); r != "" {
 					ev["refusal"] = r
@@ -430,7 +676,10 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 				if err != nil {
 					ev["error"] = err.Error()
 				}
-				return ev
+				ev["stopped"] = ctx.Err() != nil // abort, or this process asked to stop
+				ev["tokens_in"], ev["tokens_out"] = inAfter-inBefore, outAfter-outBefore
+				ev["calls"], ev["ms"] = ui.turnCalls(), time.Since(began).Milliseconds()
+				return withID(ev, id)
 			})
 		case "steer":
 			a.Tell(c.Text)
@@ -442,7 +691,7 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 			mu.Unlock()
 		case "answer":
 			if !ui.answer(c.ID, c.Text) {
-				ui.send(map[string]any{"type": "error", "error": "no question waits with id " + c.ID})
+				fail("no question waits with id " + c.ID)
 			}
 		case "permission_answer":
 			ans := "deny"
@@ -450,31 +699,50 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 				ans = "allow"
 			}
 			if !ui.answer(c.ID, ans) {
-				ui.send(map[string]any{"type": "error", "error": "no permission waits with id " + c.ID})
+				fail("no permission waits with id " + c.ID)
 			}
 		case "compact":
 			if running() {
-				ui.send(map[string]any{"type": "error", "error": "a turn is running"})
+				fail("a turn is running")
 				continue
 			}
-			focus := c.Focus
-			start(func(ctx context.Context) map[string]any {
-				ev := map[string]any{"type": "compacted"}
-				if err := a.Compact(ctx, focus); err != nil {
+			headers, err := provider.CheckTurnHeaders(c.Headers)
+			if err != nil {
+				fail("headers: " + err.Error())
+				continue
+			}
+			focus, id := c.Focus, c.ID
+			start(headers, func(ctx context.Context) map[string]any {
+				began := time.Now()
+				r, err := a.CompactReport(ctx, focus)
+				ev := map[string]any{"type": "compacted", "nothing": r.Nothing, "tokens_before": r.Before, "tokens_after": r.After,
+					"ms": time.Since(began).Milliseconds()}
+				switch {
+				case err != nil:
 					ev["error"] = err.Error()
+				case r.Refused != "":
+					ev["error"] = r.Refused
 				}
-				return ev
+				if ctx.Err() != nil {
+					ev["stopped"] = true
+				}
+				return withID(ev, id)
 			})
 		case "new":
 			if running() {
-				ui.send(map[string]any{"type": "error", "error": "a turn is running"})
+				fail("a turn is running")
 				continue
 			}
 			a.Reset()
+			ev := map[string]any{"type": "new_session"}
 			if l, err := newSession(); err == nil {
 				a.SetLog(l)
+				log = l
+				if sj := sessionJSON(l); sj != nil {
+					ev["session"] = sj
+				}
 			}
-			ui.send(map[string]any{"type": "new_session"})
+			ui.send(withID(ev, c.ID))
 		case "get_messages":
 			var out []map[string]string
 			for _, m := range a.Messages() {
@@ -486,14 +754,18 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 					out = append(out, map[string]string{"role": m.Role, "text": t})
 				}
 			}
-			ui.send(map[string]any{"type": "messages", "messages": out})
+			ui.send(withID(map[string]any{"type": "messages", "messages": out}, c.ID))
 		case "get_state":
 			st := a.Stats()
-			ui.send(map[string]any{"type": "state", "model": st.Model, "context_used": st.CtxUsed, "context_max": st.CtxMax,
+			ev := map[string]any{"type": "state", "model": st.Model, "context_used": st.CtxUsed, "context_max": st.CtxMax,
 				"running": running(), "mode": a.Mode().String(), "checks": checksWord(a.State().Unverified(), !a.HasChecks()),
-				"effort": a.EffortShown()})
+				"effort": a.EffortShown()}
+			if sj := sessionJSON(log); sj != nil {
+				ev["session"] = sj
+			}
+			ui.send(withID(ev, c.ID))
 		default:
-			ui.send(map[string]any{"type": "error", "error": "unknown command " + c.Type})
+			fail("unknown command " + c.Type)
 		}
 	}
 	mu.Lock()
@@ -509,4 +781,22 @@ func runRPC(cfg agent.Config, agents []agent.CustomAgent, resumed []provider.Mes
 		return nil // asked to stop: the turn was stopped and the session saved
 	}
 	return in.Err()
+}
+
+// withID gives an event the id of the command it answers, when it had one.
+func withID(ev map[string]any, id string) map[string]any {
+	if id != "" {
+		ev["id"] = id
+	}
+	return ev
+}
+
+// sessionJSON names the conversation's session file for a program: its id
+// (the file's name, as kyro sessions shows it) and its path. nil for none
+// (--no-save).
+func sessionJSON(l *session.Log) map[string]any {
+	if l == nil || l.Path == "" {
+		return nil
+	}
+	return map[string]any{"id": session.FileID(l.Path), "path": absPath(l.Path)}
 }

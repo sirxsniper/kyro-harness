@@ -217,21 +217,42 @@ func (a *Agent) makeRoom(ctx context.Context) {
 // Compact summarises older turns and keeps the latest ones word for word,
 // as /compact asks for it.
 func (a *Agent) Compact(ctx context.Context, focus string) error {
+	_, err := a.compact(ctx, focus, "manual")
+	return err
+}
+
+// CompactResult is what a compaction asked for did: Nothing when the
+// conversation is too short to compact (fewer than 4 messages), the
+// context's estimated size Before and After, and Refused, the line that
+// says why the server would not write a summary (the week's limit) when it
+// refused.
+type CompactResult struct {
+	Nothing       bool
+	Before, After int
+	Refused       string
+}
+
+// CompactReport is Compact with what it did.
+func (a *Agent) CompactReport(ctx context.Context, focus string) (CompactResult, error) {
 	return a.compact(ctx, focus, "manual")
 }
 
 // CompactAuto is Compact when nobody asked for it: the window fills up, or
 // Kyro sits idle.
-func (a *Agent) CompactAuto(ctx context.Context) error { return a.compact(ctx, "", "auto") }
+func (a *Agent) CompactAuto(ctx context.Context) error {
+	_, err := a.compact(ctx, "", "auto")
+	return err
+}
 
-func (a *Agent) compact(ctx context.Context, focus, trigger string) error {
+func (a *Agent) compact(ctx context.Context, focus, trigger string) (CompactResult, error) {
 	if a.weekClosed() {
-		a.ui.Event(Event{Kind: EvNotice, Text: "Not compacted: " + WeekLine(a.Week()) + ".", Level: "limit"})
-		return nil
+		line := "Not compacted: " + WeekLine(a.Week()) + "."
+		a.ui.Event(Event{Kind: EvNotice, Text: line, Level: "limit"})
+		return CompactResult{Refused: line}, nil
 	}
 	msgs := a.Messages()
 	if len(msgs) < 4 {
-		return nil
+		return CompactResult{Nothing: true}, nil
 	}
 	// Find the cut: keep about keepTokens at the end, starting at a user message
 	// that is not a tool result, so tool calls stay paired with their results.
@@ -278,7 +299,7 @@ func (a *Agent) compact(ctx context.Context, focus, trigger string) error {
 		}
 	}
 	if cut <= 0 {
-		return nil
+		return CompactResult{Nothing: true}, nil
 	}
 	if r := roundInFlight(msgs); r >= cut && provider.HasThinking(msgs[r].Blocks) {
 		// The reply whose calls the next request answers would be kept
@@ -293,6 +314,17 @@ func (a *Agent) compact(ctx context.Context, focus, trigger string) error {
 		request = a.requestBefore(msgs, cut)
 	}
 	old := msgs[:cut]
+	phase := &Compaction{Phase: "start", Auto: trigger == "auto", Before: a.estimate()}
+	a.ui.Event(Event{Kind: EvCompaction, Compaction: phase, Sub: a.sub})
+	failed := func(err error) (CompactResult, error) {
+		f := *phase
+		f.Phase, f.Err = "failed", err.Error()
+		if ctx.Err() != nil {
+			f.Err = "stopped"
+		}
+		a.ui.Event(Event{Kind: EvCompaction, Compaction: &f, Sub: a.sub})
+		return CompactResult{Before: phase.Before}, err
+	}
 	res, err := a.summarise(ctx, msgs, cut, a.preCompactFocus(ctx, focus, trigger))
 	if !a.inTurn.Load() {
 		a.turnDone() // asked between turns (when idle, /compact): others need not wait out its lease
@@ -300,9 +332,12 @@ func (a *Agent) compact(ctx context.Context, focus, trigger string) error {
 	if err != nil {
 		if ae := quotaError(err); ae != nil {
 			a.refused(ae)
-			return nil
+			f := *phase
+			f.Phase, f.Err = "failed", ae.Error()
+			a.ui.Event(Event{Kind: EvCompaction, Compaction: &f, Sub: a.sub})
+			return CompactResult{Before: phase.Before, Refused: ae.Error()}, nil
 		}
-		return err
+		return failed(err)
 	}
 	a.noteWeek(res.Week)
 	if res.LastTurn {
@@ -310,12 +345,12 @@ func (a *Agent) compact(ctx context.Context, focus, trigger string) error {
 		defer a.lastTurn()
 	}
 	if res.FinishReason == "refusal" {
-		return errors.New(refusalText(res))
+		return failed(errors.New(refusalText(res)))
 	}
 	_, summary := takeNext(res.Content)
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
-		return fmt.Errorf("the summary came back empty")
+		return failed(fmt.Errorf("the summary came back empty"))
 	}
 	before := a.estimate()
 	head := summaryHead + summary
@@ -368,8 +403,11 @@ func (a *Agent) compact(ctx context.Context, focus, trigger string) error {
 			text = strings.TrimSuffix(text, ".") + ", the request kept word for word."
 		}
 	}
+	end := *phase
+	end.Phase, end.Before, end.After = "end", before, after
+	a.ui.Event(Event{Kind: EvCompaction, Compaction: &end, Sub: a.sub})
 	a.ui.Event(Event{Kind: EvCompacted, Text: text, Output: summary, Summary: request})
-	return nil
+	return CompactResult{Before: before, After: after}, nil
 }
 
 // roundInFlight is the index of the reply whose tool calls the next request

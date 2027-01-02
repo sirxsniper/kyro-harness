@@ -164,10 +164,14 @@ func handle(m message) {
 
 func call(m message) {
 	var p struct {
-		Name      string         `json:"name"`
-		Arguments map[string]any `json:"arguments"`
+		Name      string          `json:"name"`
+		Arguments map[string]any  `json:"arguments"`
+		Meta      json.RawMessage `json:"_meta"`
 	}
 	json.Unmarshal(m.Params, &p)
+	if len(p.Meta) > 0 { // what the client said of the call, for the tests to read in the log
+		fmt.Fprintf(os.Stderr, "mcpserver: %s _meta %s\n", p.Name, p.Meta)
+	}
 	switch p.Name {
 	case "echo":
 		// A log notification and a ping come first; the client must skip

@@ -156,6 +156,72 @@ kyro --resume "$id"        # goes on with it, here on the screen
 - When it ends, the `attention` hooks run.
 - Its answer (`result.txt`) and what it printed (`output.log`) are in `~/.kyro/run/<id>/`.
 
+## Driven by a program: `kyro --rpc`
+
+`kyro --rpc` serves one conversation to a program, such as an editor or a service that runs tasks for people: JSON commands on stdin, one event a line on stdout. It stays up between messages, so its background jobs, helpers and prompt cache live on. It ends when stdin closes (it stops what it started, as `/exit` does) or at a stop request (SIGTERM, `kyro --kill`: the turn stops, the session is saved and the jobs run on, see below).
+
+```sh
+kyro --rpc --unattended --untrusted --session-dir ~/chats/42 -c --mode bypass
+```
+
+### Options for a program
+
+| Option | What it does |
+| --- | --- |
+| `--session-dir <folder>` | With `--rpc` or `-p`: the sessions are in this folder, not the project's list, so each of the program's conversations can have a folder of its own in one project. With `-c` it goes on with the folder's last conversation, or starts one when it has none. It never goes on in a copy: a conversation another Kyro Code has open is an error. `--resume` does not go with it. |
+| `--unattended` | With `--rpc`: nobody is asked anything. Questions, permissions, plan approvals and a goal's criteria are answered as `-p` answers them, and no `ask` or `permission` event is sent: a call that needs a yes comes back to the model as not run, with why. Helpers in the background go on after the reply while the process runs; their reports come with the next message. |
+| `--untrusted` | With `--rpc` or `-p` (not with `--trust` or `-w`): none of the folder's own configuration is read: not its `.kyro/` settings, rules, hooks, MCP servers, skills, commands, agents, guides or plugins, not `.agents/skills`, not its `KYRO.md`, `AGENTS.md` or `CLAUDE.md`, nor those of the folders above it or inside it, and no language server starts. The folder is never trusted and the trust list is not written, so a file the model writes there changes no later run. Your own `~/.kyro/KYRO.md`, settings, skills and MCP servers still count. |
+
+`--agents <n>` holds a Kyro console's own number of helpers too: `--agents 1` runs one at a time on a model the console would give three.
+
+### Commands
+
+Each is one line of JSON with a `type`. Any command may carry an `id` of the program's own: what answers it carries it back.
+
+| Command | What it does |
+| --- | --- |
+| `{"type":"prompt","id":"k-1","text":"...","headers":{...}}` | A message. It is answered at once with `started` (or `error` when a turn runs or the headers are refused), then the turn's events, then `done`. |
+| `{"type":"steer","text":"..."}` | A message read at the turn's next step. |
+| `{"type":"abort"}` | Stops the turn or the compaction; `done` says `stopped`. |
+| `{"type":"compact","id":"c-1","focus":"...","headers":{...}}` | Compacts the conversation, like a turn; `compacted` when it ends. |
+| `{"type":"new"}` | A new conversation, in a new session file; `new_session`. |
+| `{"type":"get_messages"}`, `{"type":"get_state"}` | `messages` (the conversation's texts), `state` (model, context, running, mode, checks, effort, session). |
+| `{"type":"answer","id":"q1","text":"..."}`, `{"type":"permission_answer","id":"p1","allow":true}` | The answer to an `ask` or `permission` event (never sent with `--unattended`). |
+
+`headers` are request headers for the model server: every request made for that turn or compaction carries them (its own, a helper's started meanwhile, a compaction's, a side request's), and none once it ends, so a helper still at work after `done` sends none. At most 4; each name is `X-` and 1 to 64 letters, digits or dashes; each value 1 to 512 printable ASCII characters; never `Authorization`, `Cookie`, `Host`, `X-Api-Key` or a header Kyro sets itself. They are never logged, never written to the session and never sent on a redirect to another host.
+
+### Events
+
+| Event | Fields |
+| --- | --- |
+| `ready` | `model`, `messages` (in the conversation it goes on with), `session` (`id`, the file's name as `kyro sessions` shows it, and `path`) |
+| `started` | `id`: the prompt was taken |
+| `text`, `reasoning` | `text`: a piece of the reply, or of the model's reasoning |
+| `reply_done` | a reply is whole (`refusal` when the model declined) |
+| `draft` | the reply before the last was a draft: Kyro asked about the proof and the model wrote it again, whole; a program may fold or drop the draft |
+| `tool_args` | `call_id`, `tool`, `summary` (its file, once named), `size`: a call still being written |
+| `tool_start` | `call_id`, `tool`, `summary`, `args` (each string cut to 256 KiB; `args_cut` then), `flags`, `unasked` |
+| `tool_progress` | `call_id`, `tool`, `text`: the latest line of a command, at most ten a second, for a status line |
+| `tool_output` | `call_id`, `tool`, `text`: a command's output whole as it comes, in finished lines (blank ones too) with kept passwords hidden, up to 1 MiB a call |
+| `tool_end` | `call_id`, `tool`, `summary`, `result`, `error`, `display`, `output` (the end kept, at most 1 MiB; `output_more` bytes left out before it), `diff` and `diff_more` (lines left out) for a change, `duration_ms`, `flags`, `unasked`; for `run_shell_command` also `exit_code` (null when it did not end by itself: stopped, timed out, a background job) and `ran` |
+| `compaction` | `phase` (`start`, `end`, `failed`), `auto` (Kyro started it: the window filled), `tokens_before`, `tokens_after` (at the end), `error` |
+| `job` | `id`, `label`, `state`, `running`, `text`, and `left` for a job an earlier Kyro Code left running: a shell job's start and end |
+| `notice`, `goal` | a line from Kyro; a goal's change |
+| `turn_end` | `checks`, `suggestion`, `changed` (each file the turn changed by any means: `path`, `added`, `removed`, `binary`) |
+| `done` | `id`, `reply`, `refusal`, `error`, `stopped`, `tokens_in` (read afresh) and `tokens_out` of the turn, `calls` (the main agent's tool calls), `ms` |
+| `compacted` | `id`, `nothing` (fewer than 4 messages), `tokens_before`, `tokens_after`, `ms`, `error` (the week's limit among them), `stopped` |
+| `new_session`, `messages`, `state` | answers to `new`, `get_messages`, `get_state`; `new_session` and `state` with `session` |
+| `ask`, `permission` | a question or a permission to answer (never with `--unattended`) |
+| `error` | `error`, and the command's `id` |
+
+An event from a helper has its role as `agent`. `reasoning`, `draft`, `tool_args`, `tool_progress`, `tool_output`, `compaction` and `job`, and the fields of `tool_start`, `tool_end` and `turn_end` after `summary`, `result` and `suggestion`, are for `--rpc` only: `--output stream-json` keeps its lines as they were. Pass over types and fields you do not know: more may come.
+
+An MCP tool call carries the model's call id in its `_meta` as `kyro/call_id`, so a server that asks someone about a call can say which one. A server's `timeout_s` in `mcp_servers` (1 to 3600) is how long one call of its tools may take; 600 without it.
+
+### Jobs that outlive the process
+
+A stop request (SIGTERM, `kyro --kill`, `kyro stop`) leaves the shell jobs running, a server among them, and writes them to `~/.kyro/run/left/<project>.json`. The next Kyro Code in the project (with `--rpc` or the screen) takes those still running as its own: `jobs` lists them as left by an earlier session, reads their logs and can stop them, the stop check counts their processes as its own, and their logs stay through the scratch sweep. It never stops one at its own end, as it did not start it. A job is taken only while one of the processes it had runs in its group, so a process number used again by another program is never taken for it. Windows keeps a command's processes in a job object another process cannot take: there, nothing is written or taken.
+
 ## Examples
 
 **Fix the lint errors in CI, and nothing else.** Ask mode with two rules: it can edit and run the linter.

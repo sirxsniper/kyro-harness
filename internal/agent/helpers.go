@@ -392,6 +392,11 @@ func (a *Agent) SubagentsFixed() (n int, why string, ok bool) {
 	if pool && !withMain {
 		why += ", " + cut
 	}
+	if c := a.cfg.AgentsCap; c != nil && n > *c {
+		// --agents holds this run to fewer than the console would run.
+		n = max(*c, 0)
+		why += fmt.Sprintf("; this session runs at most %d (--agents %d)", n, n)
+	}
 	return n, why, true
 }
 

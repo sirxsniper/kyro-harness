@@ -40,6 +40,11 @@ func (a *Agent) StopAllBackground() []BackgroundItem {
 // among them, and returns them as they ended: a headless run's end.
 func (a *Agent) StopJobs() []BackgroundItem { return a.bg.StopShells("Kyro") }
 
+// TakeLeftJobs takes the shell jobs an earlier Kyro Code in this project
+// left running into this conversation's background work
+// (tools.TakeLeftJobs), and returns them.
+func (a *Agent) TakeLeftJobs() []BackgroundItem { return tools.TakeLeftJobs(a.bg) }
+
 // StopAllBackgroundWait stops every running job and agent, as
 // StopAllBackground does, and waits up to timeout in all for them to end,
 // so a server one of them ran has let go of its port when it returns.
@@ -109,6 +114,8 @@ func (a *Agent) finishNote() string {
 	switch {
 	case a.cfg.Headless && a.state.GoalActive():
 		still += "The goal keeps this run open: finish your turn, and Kyro gives you each report as it comes."
+	case a.cfg.Headless && a.cfg.StaysOpen:
+		still += "They go on after your reply while this session runs, and each report comes with the next message: use jobs wait if you need one in this reply."
 	case a.cfg.Headless:
 		still += "This run ends with your reply and stops them, so use jobs wait if you need their reports."
 	default:

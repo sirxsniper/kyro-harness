@@ -36,7 +36,8 @@ var sweptFiles = []string{"output-*.txt", "job-*.log", "shot-*.png", "web-*.md",
 // which commands of other sessions in the project may be running with, and
 // try_checks' copy of the last commit, reused while HEAD stays where it is,
 // which another session's checks may be running in. There is one of each
-// per project, and the copy is made afresh once HEAD moves.
+// per project, and the copy is made afresh once HEAD moves. The log of a
+// job an earlier Kyro Code left running (SetLeftFile) stays too.
 func SweepScratch(tmpDir string) { sweepScratch(tmpDir, time.Now(), sweepWalkLimit) }
 
 // sweepKept are the scratch entries the sweep leaves.
@@ -63,6 +64,7 @@ func sweepScratch(tmpDir string, now time.Time, limit int) {
 	if err != nil {
 		return
 	}
+	kept := leftLogs() // the logs of jobs an earlier Kyro Code left running
 	for _, e := range entries {
 		if e.IsDir() {
 			// A headless browser's profile goes when the browser does; one
@@ -75,7 +77,7 @@ func sweepScratch(tmpDir string, now time.Time, limit int) {
 			}
 			continue
 		}
-		if !sweptName(e.Name()) {
+		if !sweptName(e.Name()) || kept[filepath.Clean(filepath.Join(tmpDir, e.Name()))] {
 			continue
 		}
 		if fi, err := e.Info(); err == nil && fi.ModTime().Before(before) {

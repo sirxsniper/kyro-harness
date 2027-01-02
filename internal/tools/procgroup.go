@@ -24,6 +24,9 @@ type procGroup struct {
 	pid     int    // the command's own process
 	created string // its creation time: the group's processes began no earlier
 	sys     groupSys
+	// taken is set for a job an earlier Kyro Code left running (left.go):
+	// the group is its while one of the processes it knew runs in it.
+	taken *leftMembers
 }
 
 // consoleHost is the program Windows runs beside a console program, which

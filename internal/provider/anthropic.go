@@ -800,6 +800,7 @@ func (c *Client) antSend(ctx context.Context, params anthropic.MessageNewParams,
 	defer w.stop()
 	var header http.Header
 	mw := func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		withTurnHeaders(req)
 		resp, err := next(req)
 		if err != nil || resp == nil || resp.StatusCode/100 != 2 {
 			return resp, err
