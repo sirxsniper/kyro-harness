@@ -1,11 +1,14 @@
 package tools
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,8 +19,13 @@ import (
 // Jobs left running. A Kyro Code asked to stop (SIGTERM: kyro --kill, kyro
 // stop, a program that drives kyro --rpc) leaves the shell jobs it started
 // running (LeaveRunning), and writes them to its project's left file
-// (SetLeftFile): run/left/<project>.json in Kyro's folder. A later Kyro Code
-// in the same project takes those that still run into its own background
+// (SetLeftFile): run/left/<project>.json in Kyro's folder, or, for a program
+// that keeps each conversation in a folder of its own (--session-dir: one
+// console chat of the kyro-agent service), run/left/<project>.session-<hash
+// of the folder>.json, so a job stays the chat's that started it and
+// another chat in the same folder never lists or stops it (LeftFileFor). A
+// later Kyro Code in the same project (and session folder) takes those that
+// still run into its own background
 // work (TakeLeftJobs): the jobs tool lists them as left by an earlier
 // session and reads their logs, they count as its own for the stop check,
 // so it may stop them, and their logs are kept from the scratch sweep. It
@@ -25,7 +33,9 @@ import (
 // file for the next one. A job is its process group, with the processes it
 // had when it was left: one of those must still run in the group for the
 // job to be taken, so a process id used again by another program is never
-// taken for it. The file is locked while it is read or written. Windows
+// taken for it. The file is locked while it is read or written. The
+// scratch sweep keeps the logs of every left file of the project, each
+// session folder's too, as all of them share its scratch folder. Windows
 // holds a command's processes in a job object that a later process cannot
 // take: there, nothing is written or taken.
 
@@ -40,6 +50,35 @@ func SetLeftFile(path string) {
 	leftMu.Lock()
 	leftPath = path
 	leftMu.Unlock()
+}
+
+// LeftFileFor is the left file of the project slug in dir (Kyro's
+// run/left): <slug>.json, or with sessionDir (--session-dir)
+// <slug>.session-<12 hex of the folder's SHA-256>.json.
+func LeftFileFor(dir, slug, sessionDir string) string {
+	if sessionDir == "" {
+		return filepath.Join(dir, slug+".json")
+	}
+	h := sha256.Sum256([]byte(filepath.Clean(sessionDir)))
+	return filepath.Join(dir, slug+".session-"+hex.EncodeToString(h[:6])+".json")
+}
+
+// projectLeftFiles are the left files of the project whose left file is
+// path: its own and every session folder's (LeftFileFor).
+func projectLeftFiles(path string) []string {
+	dir, base := filepath.Dir(path), strings.TrimSuffix(filepath.Base(path), ".json")
+	if i := strings.Index(base, ".session-"); i >= 0 {
+		base = base[:i]
+	}
+	out := []string{filepath.Join(dir, base+".json")}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		n := e.Name()
+		if !e.IsDir() && strings.HasPrefix(n, base+".session-") && strings.HasSuffix(n, ".json") {
+			out = append(out, filepath.Join(dir, n))
+		}
+	}
+	return out
 }
 
 func leftFile() string {
@@ -310,23 +349,31 @@ func (b *Background) takeLeft(j leftJob) (BackgroundItem, bool) {
 	return snap, true
 }
 
-// leftLogs are the logs of the jobs in the left file, which the scratch
-// sweep keeps however old they are.
-func leftLogs() map[string]bool {
+// leftLogs are the logs of the jobs in the project's left files (each
+// session folder's too: they share the scratch folder), which the scratch
+// sweep keeps however old they are. nil when one cannot be read: then the
+// sweep keeps every log.
+func leftLogs() (map[string]bool, bool) {
 	path := leftFile()
 	if path == "" {
-		return nil
-	}
-	unlock, ok := lockLeft(path)
-	defer unlock()
-	if !ok {
-		return nil
+		return nil, true
 	}
 	out := map[string]bool{}
-	for _, j := range readLeft(path) {
-		if j.Log != "" {
-			out[filepath.Clean(j.Log)] = true
+	for _, p := range projectLeftFiles(path) {
+		if _, err := os.Stat(p); os.IsNotExist(err) {
+			continue
 		}
+		unlock, ok := lockLeft(p)
+		if !ok {
+			unlock()
+			return nil, false
+		}
+		for _, j := range readLeft(p) {
+			if j.Log != "" {
+				out[filepath.Clean(j.Log)] = true
+			}
+		}
+		unlock()
 	}
-	return out
+	return out, true
 }

@@ -121,6 +121,59 @@ func TestLeftJobLogSurvivesTheSweep(t *testing.T) {
 	}
 }
 
+// Review S2 (kyro-agent): with --session-dir each conversation folder has a
+// left file of its own, so a job one console chat left running is taken
+// only by that chat's next Kyro Code, never by another chat in the same
+// project; the sweep keeps the logs of every left file of the project.
+func TestLeftJobsStayTheSessionFolders(t *testing.T) {
+	tmp := t.TempDir()
+	run := filepath.Join(t.TempDir(), "run", "left")
+	chatA, chatB := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	fileA, fileB := LeftFileFor(run, "work-1a2b3c4d", chatA), LeftFileFor(run, "work-1a2b3c4d", chatB)
+	if fileA == fileB || filepath.Dir(fileA) != run || !strings.HasPrefix(filepath.Base(fileA), "work-1a2b3c4d.session-") ||
+		LeftFileFor(run, "work-1a2b3c4d", "") != filepath.Join(run, "work-1a2b3c4d.json") || LeftFileFor(run, "work-1a2b3c4d", chatA+"/") != fileA {
+		t.Fatalf("left files: %s %s", fileA, fileB)
+	}
+	t.Cleanup(func() { SetLeftFile("") })
+	SetLeftFile(fileA)
+	first := NewBackground()
+	it, err := first.StartJob(JobStart{Shell: DefaultShell(), Dir: tmp, Command: "echo serving; exec sleep 60", Tmp: tmp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { first.Stop(it.ID, "test") })
+	waitFor(t, func() bool { b, _ := os.ReadFile(it.Log); return strings.Contains(string(b), "serving") })
+	saveLeftJobs()
+
+	SetLeftFile(fileB) // another chat of the project
+	if got := TakeLeftJobs(NewBackground()); len(got) != 0 {
+		t.Fatalf("another chat took the job: %+v", got)
+	}
+	old := time.Now().Add(-4 * 24 * time.Hour)
+	os.Chtimes(it.Log, old, old)
+	gone := filepath.Join(tmp, "job-9-999.log")
+	os.WriteFile(gone, []byte("x\n"), 0o600)
+	os.Chtimes(gone, old, old)
+	sweepScratch(tmp, time.Now(), sweepWalkLimit) // chat B's sweep of the shared scratch
+	if _, err := os.Stat(it.Log); err != nil {
+		t.Fatalf("chat A's left job's log was swept by chat B: %v", err)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Fatal("an old log of no left job was kept")
+	}
+
+	SetLeftFile(fileA) // the chat's own next Kyro Code
+	later := NewBackground()
+	taken := TakeLeftJobs(later)
+	if len(taken) != 1 || !taken[0].Left || taken[0].Log != it.Log {
+		t.Fatalf("the chat's own next Kyro Code: %+v", taken)
+	}
+	if _, err := later.Stop(taken[0].ID, "you"); err != nil {
+		t.Fatal(err)
+	}
+	later.Wait(context.Background(), taken[0].ID, 10*time.Second)
+}
+
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

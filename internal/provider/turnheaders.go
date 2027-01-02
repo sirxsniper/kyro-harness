@@ -20,6 +20,11 @@ import (
 var (
 	turnMu      sync.Mutex
 	turnHeaders http.Header
+	// turnNames are the names of every turn header set in this process: a
+	// redirect drops them all, so one that comes after its turn ended (the
+	// headers taken off meanwhile) still never carries a turn's header to
+	// another host (kyro-agent review M-4).
+	turnNames = map[string]bool{}
 )
 
 // MaxTurnHeaders is how many headers a turn may carry.
@@ -82,6 +87,9 @@ func SetTurnHeaders(h http.Header) {
 		return
 	}
 	turnHeaders = h.Clone()
+	for k := range h {
+		turnNames[http.CanonicalHeaderKey(k)] = true
+	}
 }
 
 // TurnHeaders are the headers set now (nil for none): a copy.
@@ -102,9 +110,15 @@ func withTurnHeaders(req *http.Request) {
 }
 
 // dropTurnHeaders takes the turn's headers off a request that goes to
-// another host.
+// another host: every name a turn has set, whether or not a turn runs now.
 func dropTurnHeaders(req *http.Request) {
-	for k := range TurnHeaders() {
+	turnMu.Lock()
+	names := make([]string, 0, len(turnNames))
+	for k := range turnNames {
+		names = append(names, k)
+	}
+	turnMu.Unlock()
+	for _, k := range names {
 		req.Header.Del(k)
 	}
 }

@@ -70,3 +70,24 @@ func TestTurnHeaders(t *testing.T) {
 		t.Fatalf("seen %q\nwant %q", seen, want)
 	}
 }
+
+// kyro-agent review M-4: a redirect that comes after the turn ended (its
+// headers taken off between the request and the redirect) still drops the
+// turn's header the request carried; headers a turn never set stay.
+func TestTurnHeadersDroppedOnARedirectAfterTheTurn(t *testing.T) {
+	t.Cleanup(func() { SetTurnHeaders(nil) })
+	h, _ := CheckTurnHeaders(map[string]string{"X-Kyro-Agent-Turn": "t.chat.mac"})
+	SetTurnHeaders(h)
+	first, _ := http.NewRequest("GET", "https://console.example/v1/models", nil)
+	withTurnHeaders(first)
+	first.Header.Set("X-Other", "kept")
+	SetTurnHeaders(nil) // the turn ended while the request was on its way
+	next, _ := http.NewRequest("GET", "https://elsewhere.example/v1/models", nil)
+	next.Header = first.Header.Clone() // what Go copies onto the redirect
+	if err := keepKeyHome(next, []*http.Request{first}); err != nil {
+		t.Fatal(err)
+	}
+	if next.Header.Get("X-Kyro-Agent-Turn") != "" || next.Header.Get("X-Other") != "kept" {
+		t.Fatalf("the redirect's headers: %v", next.Header)
+	}
+}

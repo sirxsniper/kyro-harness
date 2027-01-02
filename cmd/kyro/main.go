@@ -1062,7 +1062,7 @@ func start(f *startFlags) (err error) {
 		Root: root, Main: main, Effort: sessionEffort, ContextLimit: s.ContextLimit,
 		Mode: permMode, Rules: permission.Rules{Allow: rules.Allow, Ask: rules.Ask, Deny: rules.Deny},
 		AllowDisasters: s.AllowDisasters, Web: webClient,
-		Snap: snapshot.Open(root, config.Path("snapshots", slug)), Log: log, Commands: cmds,
+		Snap: snapshot.OpenWith(root, config.Path("snapshots", slug), snapshot.Options{Exclude: s.SnapshotExclude, MaxFile: int64(s.SnapshotMaxFileMB) << 20}), Log: log, Commands: cmds,
 		// RPC asks the program, unless nobody answers there (--unattended).
 		Headless: headless && (!*rpcMode || f.unattended), StaysOpen: *rpcMode && f.unattended, Untrusted: f.untrusted,
 		System: system, Checks: agent.ChecksFromNotes(notes),
@@ -1086,8 +1086,10 @@ func start(f *startFlags) (err error) {
 		LSP: lsp.NewManager(root, lsp.Options{Allow: isTrusted}),
 	}
 	// Jobs left running when this process is asked to stop go in the
-	// project's left file, for the next Kyro Code here to take over.
-	tools.SetLeftFile(config.Path("run", "left", slug+".json"))
+	// project's left file, for the next Kyro Code here to take over; with
+	// --session-dir in that folder's own (each console chat of the
+	// kyro-agent service keeps its jobs: review S2).
+	tools.SetLeftFile(tools.LeftFileFor(config.Path("run", "left"), slug, f.sessionDir))
 	go tools.SweepScratch(cfg.TmpDir)
 	defer tools.CloseHosts()
 	if f.host != "" {

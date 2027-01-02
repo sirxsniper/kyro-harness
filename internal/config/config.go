@@ -133,6 +133,11 @@ type Settings struct {
 	// (gofmt, ruff, prettier...; off by default). Formatters sets the user's
 	// own for an extension: {".py": "black -q {file}"}.
 	FormatAfterEdit bool `json:"format_after_edit,omitempty"`
+	// SnapshotExclude are more patterns (gitignore's form) the undo
+	// snapshots leave out; SnapshotMaxFileMB leaves out each file larger
+	// than that many MB (0: none). Only read from the user's own settings.
+	SnapshotExclude   []string `json:"snapshot_exclude,omitempty"`
+	SnapshotMaxFileMB int      `json:"snapshot_max_file_mb,omitempty"`
 	// PlanReview has a fresh reviewer go through each plan before you are
 	// asked to approve it (off by default: you read the plan yourself).
 	PlanReview bool `json:"plan_review,omitempty"`

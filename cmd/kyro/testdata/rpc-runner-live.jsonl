@@ -1,0 +1,13 @@
+{"id":"k-1","type":"started"}
+{"text":"Counting.","type":"text"}
+{"call_id":"call_s1","size":52,"summary":"","tool":"run_shell_command","type":"tool_args"}
+{"type":"reply_done"}
+{"args":{"command":"for i in $(seq 1 30); do echo $i; done"},"call_id":"call_s1","flags":[],"summary":"for i in $(seq 1 30); do echo $i; done","tool":"run_shell_command","type":"tool_start","unasked":false}
+{"call_id":"call_s1","text":"1","tool":"run_shell_command","type":"tool_progress"}
+{"call_id":"call_s1","text":"30","tool":"run_shell_command","type":"tool_progress"}
+{"call_id":"call_s1","text":"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n","tool":"run_shell_command","type":"tool_output"}
+{"call_id":"call_s1","display":"exit 0 · 0.0s","duration_ms":0,"error":false,"exit_code":0,"flags":[],"output":"exit_code: 0\nstdout:\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n21\n22\n23\n24\n25\n26\n27\n28\n29\n30\n","output_more":0,"ran":true,"result":"exit 0 · 0.0s","summary":"for i in $(seq 1 30); do echo $i; done","tool":"run_shell_command","type":"tool_end","unasked":false}
+{"text":"It counted to 30. Not verified: nothing to check.","type":"text"}
+{"type":"reply_done"}
+{"changed":[],"checks":"checked","type":"turn_end"}
+{"calls":1,"id":"k-1","ms":0,"reply":"It counted to 30. Not verified: nothing to check.","stopped":false,"tokens_in":0,"tokens_out":0,"type":"done"}

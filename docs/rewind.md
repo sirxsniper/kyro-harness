@@ -12,6 +12,8 @@
 
 Your message goes back into the input box to change and send. A choice is offered only when it can be done: files need a snapshot (git installed, snapshots on), and a part of the conversation already summarised by a compaction cannot be cut back.
 
+What the snapshots leave out is never put back or removed: the files git ignores, the usual heavy folders (`node_modules`, `.venv` and the like), and what your own `~/.kyro/settings.json` leaves out: `"snapshot_exclude": ["/uploads/", "*.iso"]` (patterns as in `.gitignore`; a folder named whole, such as `/uploads/` at the top, is not even looked through) and `"snapshot_max_file_mb": 8` (every file larger than 8 MB; one that was smaller in an earlier snapshot keeps its content from then). Both keep the snapshots of a folder with big uploads or downloads from growing with each turn.
+
 ## Keeping a note
 
 A rewind usually follows an approach that did not work. Without a note, the model loses everything it found out after that point (the real cause of a bug, a command that failed and why) and may spend many tokens finding it again. With a note, it keeps the lesson without the wrong turn.

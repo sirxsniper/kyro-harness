@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -64,7 +65,7 @@ func sweepScratch(tmpDir string, now time.Time, limit int) {
 	if err != nil {
 		return
 	}
-	kept := leftLogs() // the logs of jobs an earlier Kyro Code left running
+	kept, known := leftLogs() // the logs of jobs an earlier Kyro Code left running
 	for _, e := range entries {
 		if e.IsDir() {
 			// A headless browser's profile goes when the browser does; one
@@ -79,6 +80,9 @@ func sweepScratch(tmpDir string, now time.Time, limit int) {
 		}
 		if !sweptName(e.Name()) || kept[filepath.Clean(filepath.Join(tmpDir, e.Name()))] {
 			continue
+		}
+		if !known && strings.HasPrefix(e.Name(), "job-") {
+			continue // a left file could not be read: its jobs' logs are kept
 		}
 		if fi, err := e.Info(); err == nil && fi.ModTime().Before(before) {
 			os.Remove(filepath.Join(tmpDir, e.Name()))

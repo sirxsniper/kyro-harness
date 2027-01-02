@@ -37,6 +37,62 @@ type Store struct {
 	fp     *fingerprint
 	trees  map[string]string
 	spawns atomic.Int64
+
+	// opts are the user's own leave-outs (OpenWith): skip the folders a
+	// walk leaves out whole besides skipDirs, maxFile the size above which
+	// a file is left out (0: none).
+	skip    folderSkip
+	maxFile int64
+}
+
+// Options are what the user's settings leave out of the snapshots
+// (snapshot_exclude, snapshot_max_file_mb), for a folder whose files are
+// not all worth keeping, such as the kyro-agent service's shared workspace
+// with its uploads (review S3: every turn's snapshot kept each zip once
+// more, forever).
+type Options struct {
+	// Exclude are more patterns in gitignore's form, added to the store's
+	// own excludes. A folder named whole ("uploads/", or "/uploads/" for
+	// the one at the top) is not walked either, nor counted.
+	Exclude []string
+	// MaxFile leaves out every file larger than this many bytes (0: none).
+	// One already in an earlier snapshot keeps its content from then.
+	MaxFile int64
+}
+
+// folderSkip are folders a walk leaves out whole: by name at any depth,
+// or only at the top.
+type folderSkip struct{ any, top map[string]bool }
+
+func (f folderSkip) skips(root, p, name string) bool {
+	if p == root {
+		return false
+	}
+	if skipDirs[name] || f.any[name] {
+		return true
+	}
+	return f.top[name] && filepath.Dir(p) == root
+}
+
+// skipOf are the folders of patterns that name a folder whole, with no
+// wildcard: "name/" anywhere, "/name/" at the top.
+func skipOf(patterns []string) folderSkip {
+	f := folderSkip{any: map[string]bool{}, top: map[string]bool{}}
+	for _, p := range patterns {
+		if !strings.HasSuffix(p, "/") || strings.ContainsAny(p, "*?[]\\!") {
+			continue
+		}
+		name := strings.Trim(p, "/")
+		if name == "" || strings.Contains(name, "/") || name == "." || name == ".." {
+			continue
+		}
+		if strings.HasPrefix(p, "/") {
+			f.top[name] = true
+		} else {
+			f.any[name] = true
+		}
+	}
+	return f
 }
 
 // maxFiles is the most files a folder may hold for snapshots to stay quick.
@@ -46,8 +102,9 @@ const maxFiles = 30000
 // heavy ones the store's excludes name.
 var skipDirs = map[string]bool{".git": true, "node_modules": true, ".venv": true, "venv": true, "__pycache__": true, ".next": true, ".nuxt": true, ".cache": true, "target": true}
 
-// tooBig counts files (skipping the usual heavy folders) and stops early.
-func tooBig(root string) bool {
+// tooBig counts files (skipping the usual heavy folders and skip's) and
+// stops early.
+func tooBig(root string, skip folderSkip) bool {
 	n := 0
 	errStop := errors.New("stop")
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
@@ -55,7 +112,7 @@ func tooBig(root string) bool {
 			return nil
 		}
 		if d.IsDir() {
-			if p != root && skipDirs[d.Name()] {
+			if skip.skips(root, p, d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -103,8 +160,11 @@ const storeConfig = `[user]
 
 // Open prepares the store in dir for the project at root. If git is missing
 // the store is unavailable and every call is a no-op.
-func Open(root, dir string) *Store {
-	s := &Store{root: root, dir: dir}
+func Open(root, dir string) *Store { return OpenWith(root, dir, Options{}) }
+
+// OpenWith is Open with the user's leave-outs (Options).
+func OpenWith(root, dir string, o Options) *Store {
+	s := &Store{root: root, dir: dir, skip: skipOf(o.Exclude), maxFile: max(o.MaxFile, 0)}
 	if _, err := exec.LookPath("git"); err != nil {
 		s.Reason = "git is not installed"
 		return s
@@ -114,7 +174,7 @@ func Open(root, dir string) *Store {
 		s.Reason = "this is the home folder or the top of the disk"
 		return s
 	}
-	if tooBig(root) {
+	if tooBig(root, s.skip) {
 		s.Reason = fmt.Sprintf("the folder has more than %d files", maxFiles)
 		return s
 	}
@@ -136,7 +196,16 @@ func Open(root, dir string) *Store {
 			s.configByGit()
 		}
 		os.MkdirAll(filepath.Join(dir, "info"), 0o700)
-		os.WriteFile(filepath.Join(dir, "info", "exclude"), []byte(excludes), 0o600)
+	}
+	// The excludes with the user's own, written again when they changed (an
+	// earlier store has the ones of its day).
+	want := excludes
+	if len(o.Exclude) > 0 {
+		want += "# the user's own (snapshot_exclude)\n" + strings.Join(o.Exclude, "\n") + "\n"
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "info", "exclude")); err != nil || string(b) != want {
+		os.MkdirAll(filepath.Join(dir, "info"), 0o700)
+		os.WriteFile(filepath.Join(dir, "info", "exclude"), []byte(want), 0o600)
 	}
 	s.ok = true
 	return s
@@ -270,7 +339,7 @@ func (s *Store) TreeCtx(ctx context.Context) string {
 		return s.fp.tree
 	}
 	s.fp = nil
-	if _, err := s.gitCtx(ctx, "add", "-A", "--ignore-errors", "."); err != nil {
+	if err := s.add(ctx, fp.big); err != nil {
 		return ""
 	}
 	t, err := s.gitCtx(ctx, "write-tree")
@@ -298,6 +367,36 @@ type fingerprint struct {
 	at   time.Time
 	racy map[string][sha256.Size]byte
 	tree string
+	big  []string // the files larger than the store's maxFile, left out
+}
+
+// add stages the project's files for a snapshot: all of them but the store's
+// excludes and big, the files over the size limit (their paths, slashed,
+// relative to the root), which go to git as pathspecs it leaves out.
+func (s *Store) add(ctx context.Context, big []string) error {
+	if len(big) == 0 {
+		_, err := s.gitCtx(ctx, "add", "-A", "--ignore-errors", ".")
+		return err
+	}
+	f, err := os.CreateTemp(s.dir, "bigfiles-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	var b strings.Builder
+	b.WriteString(".\x00")
+	for _, p := range big {
+		b.WriteString(":(exclude,literal)" + p + "\x00")
+	}
+	_, err = f.WriteString(b.String())
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	_, err = s.gitCtx(ctx, "add", "-A", "--ignore-errors", "--pathspec-from-file="+f.Name(), "--pathspec-file-nul")
+	return err
 }
 
 // racyAt reports whether a file written at mt was written within
@@ -321,7 +420,7 @@ func (s *Store) walk(prev *fingerprint) (fp fingerprint, same bool) {
 			return nil
 		}
 		if d.IsDir() {
-			if p != s.root && skipDirs[d.Name()] {
+			if s.skip.skips(s.root, p, d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -332,6 +431,9 @@ func (s *Store) walk(prev *fingerprint) (fp fingerprint, same bool) {
 			return nil
 		}
 		rel := strings.TrimLeft(strings.TrimPrefix(p, s.root), `\/`)
+		if s.maxFile > 0 && fi.Mode().IsRegular() && fi.Size() > s.maxFile {
+			fp.big = append(fp.big, filepath.ToSlash(rel))
+		}
 		mt := fi.ModTime()
 		io.WriteString(h, rel)
 		binary.LittleEndian.PutUint64(num[:8], uint64(fi.Size()))
