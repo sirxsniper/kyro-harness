@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -32,6 +33,11 @@ type clGate struct {
 	audited           bool      // the audit ran for the work as it is
 	auditAt           time.Time // when it ran
 	pending           string    // the block for this turn's reply
+	wrote             string    // the user's last message, as the gate read it
+	// ownHeld is the list Kyro locked itself (by its lock time) that was held
+	// once with nothing proven: such a list, often a small task the words
+	// made look big, is held once, not once per message.
+	ownHeld time.Time
 }
 
 // checklistOn reports the checklist setting.
@@ -95,13 +101,58 @@ func (a *Agent) completeHelper(ctx context.Context, system, prompt string) (stri
 	return res.Content, nil
 }
 
+// reDryRun is a command that says it changes nothing (pip install
+// --dry-run, -WhatIf): no change, whatever it would do.
+var reDryRun = regexp.MustCompile(`(?i)(^|\s)(--dry-?run|--what-?if|-whatif|--simulate|--no-act|--just-print|--check-only)\b`)
+
+// reRemoteChange is a command run over SSH that changes the machine it
+// runs on (the local check cannot judge a pct or qm command; its verb can).
+var (
+	reRemoteChange = regexp.MustCompile(`(?i)\b(create|destroy|start|stop|restart|reload|reboot|shutdown|poweroff|enable|disable|mask|install|remove|purge|upgrade|update|set|add|del|delete|rm|rmdir|mv|cp|mkdir|chmod|chown|tee|ln|useradd|usermod|userdel|passwd|mount|umount|apply|push|restore|rollback|snapshot|resize|migrate|clone|kill|pkill)\b|\bsed\s+-i|(^|[^0-9&>])>+\s*[^&\s]`)
+	reNullRedir    = regexp.MustCompile(`\d?>+\s*/dev/null|\d>&\d|&>\s*/dev/null`)
+)
+
+// sshCommand is what an ssh command line runs on the other machine ("" for
+// none, an interactive login), and whether it is an ssh line at all.
+func sshCommand(cmd string) (remote string, isSSH bool) {
+	f := strings.Fields(firstCmdLine(cmd))
+	if len(f) == 0 || strings.TrimSuffix(strings.ToLower(filepath.Base(f[0])), ".exe") != "ssh" {
+		return "", false
+	}
+	withArg := "bcDEeFIiJLlmOopQRSWw"
+	for i := 1; i < len(f); i++ {
+		a := f[i]
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			if strings.ContainsRune(withArg, rune(a[len(a)-1])) && len(a) == 2 {
+				i++ // the flag's value
+			}
+			continue
+		}
+		return strings.Trim(strings.Join(f[i+1:], " "), `"'`), true
+	}
+	return "", true
+}
+
+func firstCmdLine(cmd string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(cmd), "\n")
+	return line
+}
+
 // changeKind says what a call changes, as the checklist counts it: a
 // project file (a plan, Kyro's own files and a notes file aside), or the
-// system (a command that changes this machine or reaches another one, a
-// file written outside the project, anything done on a host).
+// system (a command that changes this machine or another one, a file
+// written outside the project, anything done on a host). Starting a
+// builder, or an agent of the user's that edits files, is a change of the
+// project: its work is the main agent's.
 func (a *Agent) changeKind(name string, args map[string]any, v permission.Verdict) (project, system bool) {
 	host := a.env.Remote.Get() != nil
 	switch name {
+	case "agent":
+		role := fmt.Sprint(args["role"])
+		if c, ok := a.customAgent(role); role == "builder" || ok && c.Edits() {
+			return true, false
+		}
+		return false, false
 	case "write_file", "edit":
 		if host {
 			return false, true
@@ -121,6 +172,10 @@ func (a *Agent) changeKind(name string, args map[string]any, v permission.Verdic
 		}
 		return true, false
 	case "run_shell_command":
+		cmd := fmt.Sprint(args["command"])
+		if reDryRun.MatchString(cmd) {
+			return false, false
+		}
 		if v.WritesProject && !v.PlansOnly {
 			return true, false
 		}
@@ -129,8 +184,20 @@ func (a *Agent) changeKind(name string, args map[string]any, v permission.Verdic
 		}
 		for _, c := range append([]permission.Category{v.Category}, v.Flags...) {
 			switch c {
-			case permission.CatSystem, permission.CatStop, permission.CatDelete, permission.CatLeave, permission.CatOtherStop, permission.CatDisaster:
+			case permission.CatSystem, permission.CatStop, permission.CatDelete, permission.CatOtherStop, permission.CatDisaster:
 				return false, true
+			case permission.CatLeave:
+				// Leaving this computer is no change by itself (a download,
+				// reading over SSH): what runs on the other machine is.
+				if remote, ok := sshCommand(cmd); ok {
+					if remote != "" && reRemoteChange.MatchString(reNullRedir.ReplaceAllString(remote, " ")) {
+						return false, true
+					}
+					continue
+				}
+				if base := strings.ToLower(filepath.Base(strings.Fields(firstCmdLine(cmd) + " x")[0])); base == "scp" || base == "rsync" || base == "sftp" || strings.Contains(base, "deploy") {
+					return false, true
+				}
 			}
 		}
 	}
@@ -141,7 +208,7 @@ func (a *Agent) changeKind(name string, args map[string]any, v permission.Verdic
 // refused result (the before nudge), note what its result gets after it
 // (the list Kyro locked). A call that is no change goes by untouched.
 func (a *Agent) checklistGate(name string, args map[string]any, v permission.Verdict) (refuse, note string) {
-	if a.sub != "" || v.Decision == permission.Deny {
+	if v.Decision == permission.Deny {
 		return "", ""
 	}
 	project, system := a.changeKind(name, args, v)
@@ -149,54 +216,113 @@ func (a *Agent) checklistGate(name string, args map[string]any, v permission.Ver
 		return "", ""
 	}
 	s := a.state
-	if !s.ChecklistActive() {
-		if !a.checklistOn() || a.turnCmd == "plan" || a.turnCmd == "ask" {
-			return "", ""
+	if a.sub != "" {
+		// A builder, or an agent that edits the main agent's files: its
+		// changes are the work's. It locks no list and is never refused
+		// (the main agent's call that started it was gated).
+		if a.sharesState {
+			s.NoteChangeCounted()
 		}
-		words := tools.ChecklistWords(s, strings.Join(a.userWords(), "\n"))
-		if checklist.Off(words) {
-			return "", ""
-		}
-		shapes := checklist.MergeShapes(s.Shapes(), checklist.Classify(words))
-		pending := s.DraftPending()
-		arm := pending || checklist.Strong(shapes) || system && len(shapes) > 0
-		if !arm {
-			return "", ""
-		}
-		if !checklist.Strong(shapes) && len(shapes) == 0 {
-			shapes = []checklist.Shape{{Name: "build", Strong: true}}
-		}
-		floor := checklist.Floor(checklist.FloorIn{Shapes: shapes, Text: words, Words: words, WebOn: a.env.Web != nil})
-		l := checklist.Merge(checklist.MergeIn{Floor: floor, Words: words})
-		l.Shapes = checklist.ShapeNames(shapes)
-		m3 := s.LockChecklist(a.env, l, "Kyro (no plan)", true)
-		c := s.Checklist().Counts()
-		a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: fmt.Sprintf("Checklist locked by Kyro (no plan was made): %d must. /checklist shows it.", c.Must)})
-		a.cfg.Log.Event("checklist_locked", map[string]any{"by": "Kyro (no plan)", "must": c.Must, "pending_draft": pending})
-		a.logState()
-		why := "no plan was approved"
-		if pending {
-			why = "the plan's checklist was not finished before the first change"
-		}
-		note = "\n\n[Kyro] This is " + checklist.ShapeWord(shapes) + " and " + why + ", so Kyro locked its own checklist. " + m3
+		return "", ""
 	}
-	msg, resent := a.beforeNudge(name, args)
+	if !s.ChecklistActive() {
+		if m3 := s.ActivateKeptChecklist(a.env); m3 != "" {
+			// A plan kept for later, built now without approve_plan: its
+			// locked list starts with the first change.
+			a.logState()
+			note = "\n\n[Kyro] The locked checklist of the plan kept for later starts with this change. " + m3
+		} else if note = a.lockOwnList("before"); note == "" {
+			return "", ""
+		}
+	}
+	msg, making := a.beforeNudge(name, args)
 	if msg != "" {
 		return strings.TrimSpace(note + "\n\n" + msg), ""
 	}
-	if !resent { // the call the nudge refused, sent again, makes the before item or only looks
+	if !making { // the refused call sent again, or the restore point being made
 		s.NoteChangeCounted()
 	}
 	return "", note
 }
 
+// checklistAfterShell is gate B after a command that wrote project files
+// the permission check could not see it would (a generator, a node or
+// python script): the note its result gets when Kyro locked its own list.
+func (a *Agent) checklistAfterShell(since time.Time) string {
+	if a.sub != "" || a.state.ChecklistActive() || !a.state.ChecklistLastWork().After(since) {
+		return ""
+	}
+	if m3 := a.state.ActivateKeptChecklist(a.env); m3 != "" {
+		a.logState()
+		return "\n\n[Kyro] The locked checklist of the plan kept for later starts with this change. " + m3
+	}
+	return a.lockOwnList("after")
+}
+
+// lockOwnList is gate B: for a big task with no locked list, at its first
+// change (when "before" the call runs, "after" one whose change showed only
+// once it ran), Kyro locks its own list. The note for the call's result,
+// or "" when it does not apply.
+func (a *Agent) lockOwnList(when string) string {
+	s := a.state
+	if !a.checklistOn() || a.turnCmd == "plan" || a.turnCmd == "ask" {
+		return ""
+	}
+	all := a.userWords()
+	words := tools.ChecklistWords(s, strings.Join(all, "\n"))
+	if checklist.Off(words) {
+		return ""
+	}
+	shapes := checklist.MergeShapes(s.Shapes(), checklist.Classify(words))
+	pending := s.DraftPending()
+	// Only a strong shape, or a plan whose draft was asked for: a weak one
+	// (install nginx, fix the printer) is a small job, and no list.
+	if !pending && !checklist.Strong(shapes) {
+		return ""
+	}
+	if len(shapes) == 0 { // a plan's draft was asked for on its size alone
+		shapes = []checklist.Shape{{Name: "build", Strong: true}}
+	}
+	first := ""
+	if len(all) > 0 {
+		first = all[0]
+	}
+	floor := checklist.Floor(checklist.FloorIn{Shapes: shapes, Text: words, Words: words, WebOn: a.env.Web != nil})
+	l := checklist.Merge(checklist.MergeIn{Floor: floor, Words: tools.ChecklistWords(s, first)})
+	l.Shapes = checklist.ShapeNames(shapes)
+	m3 := s.LockChecklist(a.env, l, "Kyro (no plan)", true)
+	c := s.Checklist().Counts()
+	a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: fmt.Sprintf("Checklist locked by Kyro (no plan was made): %d must-do items. /checklist shows them.", c.Must)})
+	a.cfg.Log.Event("checklist_locked", map[string]any{"by": "Kyro (no plan)", "must": c.Must, "pending_draft": pending, "when": when})
+	a.logState()
+	why := "no plan was approved"
+	if pending {
+		why = "the plan's checklist was not finished before the first change"
+	}
+	return "\n\n[Kyro] This is " + checklist.ShapeWord(shapes) + " and " + why + ", so Kyro locked its own checklist. " + m3
+}
+
+// DropChecklist is /checklist off, from the terminal and Kyro Desktop: the
+// list goes, its commands leave a running workflow's checks, and the
+// session log records it at once (a resume does not bring it back).
+func (a *Agent) DropChecklist(why string) bool {
+	if !a.state.DropChecklistAt(a.cfg.Root, why) {
+		return false
+	}
+	a.cfg.Log.Event("checklist_dropped", map[string]any{"why": why})
+	a.logState()
+	return true
+}
+
 // beforeNudge is M6: the first change after the lock, while a before item
-// is open, is refused once; the same call sent again passes (resent).
-func (a *Agent) beforeNudge(name string, args map[string]any) (msg string, resent bool) {
+// is open, is refused once; the same call sent again passes. making: the
+// call is no first change (the refused call sent again, or one made while
+// the before item is still open after the nudge).
+func (a *Agent) beforeNudge(name string, args map[string]any) (msg string, making bool) {
 	b, _ := json.Marshal(args)
-	due, resent := a.state.ChecklistBeforeDue(name + " " + string(b))
+	due, making := a.state.ChecklistBeforeDue(name + " " + string(b))
 	if len(due) == 0 {
-		return "", resent
+		return "", making
 	}
 	var what []string
 	for _, it := range due {
@@ -209,9 +335,10 @@ func (a *Agent) beforeNudge(name string, args map[string]any) (msg string, resen
 // checklistUserWrote starts the user's new message: the holds are theirs
 // again, and an audit is due again once something changed after it.
 func (a *Agent) checklistUserWrote(words string) {
-	if a.sub != "" || a.state == nil {
-		return
+	if a.sub != "" || a.state == nil || words == a.cl.wrote && words != "" {
+		return // the same message read twice (a goal's turn with one waiting)
 	}
+	a.cl.wrote = words
 	a.state.NoteWords(words)
 	a.state.ChecklistNewTurn()
 	a.cl.holds, a.cl.holdProven = 0, 0
@@ -240,18 +367,32 @@ func (a *Agent) checklistEnd(ctx context.Context, asking bool) string {
 	if !asking && !inFlow && (a.cl.gateAt.IsZero() || last.After(a.cl.gateAt)) {
 		if a.cl.rerunAt.IsZero() || last.After(a.cl.rerunAt) {
 			if stale := staleHeld(v); len(stale) > 0 {
-				// Kyro reruns the held commands itself: time, not tokens.
+				// Kyro reruns the held commands itself: time, not tokens,
+				// shown as its automatic checks are.
 				a.cl.rerunAt = time.Now()
-				res := tools.Verify{}.Run(ctx, a.env, map[string]any{})
+				e := *a.env
+				id := autoCallID()
+				e.Progress = func(line string) { a.ui.Event(Event{Kind: EvToolProgress, Tool: "verify", CallID: id, Text: line}) }
+				summary := "the locked checklist's " + fmt.Sprint(len(stale)) + " checks"
+				a.ui.Event(Event{Kind: EvToolStart, Tool: "verify", CallID: id, Args: map[string]any{"checks": anyList(stale)}, Summary: summary, Auto: true})
+				start := time.Now()
+				res := tools.Verify{}.Run(ctx, &e, map[string]any{})
+				a.ui.Event(Event{Kind: EvToolEnd, Tool: "verify", CallID: id, Took: time.Since(start), Summary: summary, Display: res.Display, IsError: res.IsError, Auto: true})
 				a.cfg.Log.Event("checklist_rerun", map[string]any{"stale": len(stale), "error": res.IsError})
 				v = a.state.Checklist()
 			}
 		}
 		open := v.Next(1000)
 		proven := v.Counts().Proven
-		if len(open) > 0 && a.cl.holds < 2 && (a.cl.holds == 0 || proven > a.cl.holdProven) {
+		// Kyro's own list that nothing was ever proven of is held once in
+		// all: the words may have made a small task look big.
+		ownIdle := v.By == "Kyro (no plan)" && proven == 0 && !a.cl.ownHeld.IsZero() && a.cl.ownHeld.Equal(v.LockedAt)
+		if len(open) > 0 && !ownIdle && a.cl.holds < 2 && (a.cl.holds == 0 || proven > a.cl.holdProven) {
 			a.cl.holds++
 			a.cl.holdProven = proven
+			if v.By == "Kyro (no plan)" && proven == 0 {
+				a.cl.ownHeld = v.LockedAt
+			}
 			a.cfg.Log.Event("checklist_hold", map[string]any{"open": len(open), "hold": a.cl.holds})
 			a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: fmt.Sprintf("The locked checklist is not done: %d must items open; the model is proving them.", len(open))})
 			return tools.OpenNote(v, "")
@@ -313,10 +454,11 @@ func (a *Agent) checklistAudit(ctx context.Context, v *checklist.List) string {
 	how := strings.Join(tools.ProjectChecks(a.env), "; ")
 	task := checklist.AuditTask(tools.ChecklistWords(a.state, strings.Join(a.userWords(), "\n")), v, how)
 	check := func(rep string) string {
-		if _, ok := checklist.ParseAudit(rep, v); ok {
+		got, ok := checklist.ParseAudit(rep, v)
+		if covered, asked := checklist.AuditCovers(got, v); ok && covered == asked {
 			return ""
 		}
-		return `End your reply with the JSON object asked for, covering every item: {"items":[{"id":"<ID>","met":true,"evidence":"<what you saw>"}]}`
+		return `End your reply with the JSON object asked for, covering every item listed (each ID once): {"items":[{"id":"<ID>","met":true,"evidence":"<what you saw>"}]}`
 	}
 	a.ui.Event(Event{Kind: EvNotice, Level: "info", Text: "A fresh auditor is checking the locked checklist against the result."})
 	rep, err := run(ctx, task, check)

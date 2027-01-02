@@ -2,8 +2,6 @@ package tools
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -39,19 +37,27 @@ type clState struct {
 	firstChange time.Time
 	cmdRuns     map[string]cmdRun // by command, as verify last ran it
 	proveFails  map[string]int    // refused proofs by item, this turn
+	proveWhy    map[string]string // the last refusal's reason, by item
 	proposals   int               // proposals asked this turn
 	declined    map[string]bool   // proposals the user declined this turn
 	told        map[string]bool   // research lines given, by item
 	unsafe      []string          // commands that turned a security control off
 	nudged      string            // the call M6 refused once (it passes when sent again)
+	// root is the project the list was locked in; checkSums the check
+	// scripts under .kyro/checks/ its item commands run, as they were at the
+	// lock or at their first pass: a script that changed proves nothing.
+	root      string
+	checkSums map[string]string
+	// cited are the run items each command proved when the model cited it:
+	// one command proves at most two.
+	cited map[string][]string
 }
 
 // clDraft is where a plan's draft is (memory only).
 type clDraft struct {
 	calls     int
-	m1, m2    bool // the draft request and the retry were given
-	self      bool // the self-review was given (no helper)
-	seen      bool // the user answered Change it on this plan's box
+	m1, m2    bool            // the draft request and the retry were given
+	marks     checklist.Marks // the user's own marks from Change it, applied by Kyro
 	shown     *checklist.List
 	criticSum string            // the list the critic last reviewed
 	rounds    int               // critic rounds run
@@ -148,15 +154,41 @@ func (s *State) NoteSystemChange() {
 // NoteChangeCounted records a change the checklist counts (of the project or
 // the system), about to run: the first after the lock ends the time of the
 // before items.
+// While the before nudge waits (the model is making the restore point a
+// change was refused for), a change with a before item still open is no
+// first change: that is the restore point being made.
 func (s *State) NoteChangeCounted() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cl.list != nil && s.cl.list.Active && s.cl.firstChange.IsZero() {
-		s.cl.firstChange = s.now()
+	if s.cl.list == nil || !s.cl.list.Active || !s.cl.firstChange.IsZero() {
+		return
 	}
+	if s.cl.nudged != "" && s.cl.nudged != "\x00" {
+		for _, it := range s.viewLocked(true).Items {
+			if it.Must && it.Has(checklist.FlagBefore) && it.Status == checklist.Open {
+				return
+			}
+		}
+	}
+	s.cl.firstChange = s.now()
 }
 
-var reUnsafe = regexp.MustCompile(`(?i)Set-MpPreference\s+.*-Disable\w*\s+(\$true|1)\b|Set-MpPreference\s+.*-Disable\w*(\s|$)|netsh\s+advfirewall\s+.*\bstate\s+off\b|Set-NetFirewallProfile\s+.*-Enabled\s+(\$?false|0)\b|\bufw\s+disable\b|\bsetenforce\s+0\b|\bsystemctl\s+(stop|disable|mask)\s+(firewalld|ufw|apparmor|auditd|fail2ban)\b|EnableLUA.*\b0\b|\bchmod\s+(-R\s+)?777\b`)
+// ActivateKeptChecklist starts a locked list kept for later (its plan
+// kept, then built without approve_plan) at the work's first change: M3
+// for the model, or "" when there is none to start.
+func (s *State) ActivateKeptChecklist(env *Env) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.cl.list
+	if l == nil || l.Active || l.Done {
+		return ""
+	}
+	l.Active = true
+	s.syncHeldLocked(env.Root)
+	return lockedNote(s.viewLocked(true))
+}
+
+var reUnsafe = regexp.MustCompile(`(?i)Set-MpPreference\s+.*-Disable\w*\s+(\$true|1)\b|netsh\s+advfirewall\s+.*\bstate\s+off\b|Set-NetFirewallProfile\s+.*-Enabled\s+(\$?false|0)\b|\bufw\s+disable\b|\bsetenforce\s+0\b|\bsystemctl\s+(stop|disable|mask)\s+(firewalld|ufw|apparmor|auditd|fail2ban)\b|EnableLUA.*\b0\b|\bchmod\s+(-R\s+)?777\b`)
 
 // NoteCommand checks a command the session ran for one that turns a
 // security control off: T.safe cannot pass after one.
@@ -179,12 +211,18 @@ func notesFile(p string) bool {
 // NotesFile is notesFile for the agent's change gate.
 func NotesFile(p string) bool { return notesFile(p) }
 
+// kyroFile reports a file of Kyro's own folder in a project (.kyro/: the
+// plans, the check scripts): writing one is no change of the work.
+func kyroFile(p string) bool {
+	return strings.Contains(strings.ToLower(filepath.ToSlash(p)), "/.kyro/")
+}
+
 // lastWorkLocked is when the work last changed: a project file (a notes
-// file aside) or the system.
+// file and Kyro's own files aside) or the system.
 func (s *State) lastWorkLocked() time.Time {
 	t := s.cl.systemAt
 	for p, at := range s.changedAt {
-		if p != "" && notesFile(p) {
+		if p != "" && (notesFile(p) || kyroFile(p)) {
 			continue
 		}
 		if at.After(t) {
@@ -347,10 +385,24 @@ func (s *State) ChecklistFlagged() bool {
 // its commands from the checks.
 func (s *State) DropChecklist(why string) bool {
 	s.mu.Lock()
-	had := s.cl.list != nil
-	s.cl.list, s.cl.drafts, s.cl.shapes = nil, nil, nil
-	s.syncHeldLocked("")
+	root := s.cl.root
 	s.mu.Unlock()
+	return s.DropChecklistAt(root, why)
+}
+
+// DropChecklistAt is DropChecklist in the project root: the held commands
+// leave a running workflow's checks unless its plan, its start or the goal
+// holds them too.
+func (s *State) DropChecklistAt(root, why string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	had := s.cl.list != nil
+	before := s.checklistHeldLocked()
+	s.cl.list, s.cl.drafts, s.cl.shapes, s.cl.checkSums, s.cl.cited = nil, nil, nil, nil, nil
+	if root == "" {
+		root = "."
+	}
+	s.syncHeldLocked(root, before)
 	return had
 }
 
@@ -366,38 +418,39 @@ func (s *State) FinishChecklist(done bool, audit string) {
 		s.cl.list.Audit = audit
 	}
 	if done && !s.cl.list.Done {
-		s.cl.list.Done = true
-		s.syncHeldLocked("")
+		s.cl.list.Done = true // its commands stay in a running workflow's checks
 	}
 }
 
 // ChecklistBeforeDue is the before nudge's test for a change about to run
 // (sig names the call): the open before items when the nudge is due, once
-// per list, before any counted change; resent when sig is the call it
-// refused, sent again.
-func (s *State) ChecklistBeforeDue(sig string) (due []checklist.Item, resent bool) {
+// per list, before any counted change. making: the call does not count as
+// the first change: it is the refused call sent again, or another call made
+// while a before item is still open after the nudge (the model making the
+// restore point with a command of its own).
+func (s *State) ChecklistBeforeDue(sig string) (due []checklist.Item, making bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l := s.cl.list
 	if l == nil || !l.Active || l.Done || !s.cl.firstChange.IsZero() {
 		return nil, false
 	}
-	if s.cl.nudged != "" {
-		resent = s.cl.nudged == sig
-		if resent {
-			s.cl.nudged = "\x00" // once: a later call counts as a change
-		}
-		return nil, resent
-	}
+	var open []checklist.Item
 	for _, it := range s.viewLocked(true).Items {
 		if it.Must && it.Has(checklist.FlagBefore) && it.Status == checklist.Open {
-			due = append(due, it)
+			open = append(open, it)
 		}
 	}
-	if len(due) > 0 {
+	switch {
+	case s.cl.nudged == sig:
+		s.cl.nudged = "\x00" // once: a later call counts as a change
+		return nil, true
+	case s.cl.nudged != "":
+		return nil, s.cl.nudged != "\x00" && len(open) > 0
+	case len(open) > 0:
 		s.cl.nudged = sig
 	}
-	return due, false
+	return open, false
 }
 
 // ---- held commands ------------------------------------------------------------------
@@ -412,11 +465,17 @@ func (s *State) checklistHeldLocked() []string {
 	}
 	var out []string
 	for _, it := range l.Items {
-		if it.Held && it.Must && it.Cmd != "" && it.Status != checklist.Blocked && it.Status != checklist.Skipped && it.Proof != checklist.ProofUser && !slices.Contains(out, it.Cmd) {
+		if it.Held && it.Must && it.Cmd != "" && runsProof(it) && it.Status != checklist.Blocked && it.Status != checklist.Skipped && !slices.Contains(out, it.Cmd) {
 			out = append(out, it.Cmd)
 		}
 	}
 	return out
+}
+
+// runsProof reports an item proven by running a command (cmd or run): the
+// only kind a command is held or recorded for.
+func runsProof(it checklist.Item) bool {
+	return it.Proof == checklist.ProofCmd || it.Proof == checklist.ProofRun
 }
 
 // ChecklistHeld is checklistHeldLocked for a caller without the lock.
@@ -427,10 +486,11 @@ func (s *State) ChecklistHeld() []string {
 }
 
 // syncHeldLocked brings a running workflow's checks in line with the held
-// commands: held ones are added, and a command of an item no longer held
-// goes unless the plan, the start or the goal holds it too (s.mu held).
-// root reads the plan; "" keeps every command the plan may hold.
-func (s *State) syncHeldLocked(root string) {
+// commands: held ones are added, and a command held before the change
+// (before: checklistHeldLocked then) or of an item no longer held goes,
+// unless the plan, the start or the goal holds it too (s.mu held). root
+// reads the plan; "" keeps every command the plan may hold.
+func (s *State) syncHeldLocked(root string, before ...[]string) {
 	w := s.Workflow
 	if w == nil || w.Phase == "done" {
 		return
@@ -445,11 +505,20 @@ func (s *State) syncHeldLocked(root string) {
 	keep := func(c string) bool {
 		return slices.Contains(held, c) || slices.Contains(plan, c) || slices.Contains(w.StartChecks, c) || slices.Contains(s.goalHeldLocked(), c) || root == ""
 	}
+	var gone []string
+	for _, b := range before {
+		gone = append(gone, b...)
+	}
 	if s.cl.list != nil {
 		for _, it := range s.cl.list.Items {
-			if it.Cmd != "" && !keep(it.Cmd) {
-				w.Checks = slices.DeleteFunc(w.Checks, func(c string) bool { return c == it.Cmd })
+			if it.Cmd != "" {
+				gone = append(gone, it.Cmd)
 			}
+		}
+	}
+	for _, g := range gone {
+		if !keep(g) {
+			w.Checks = slices.DeleteFunc(w.Checks, func(c string) bool { return c == g })
 		}
 	}
 	for _, c := range held {
@@ -464,12 +533,20 @@ func (s *State) syncHeldLocked(root string) {
 // RecordItemCheck notes how a check ran in verify, for the items whose
 // command it is and for proofs by command. A pass proves them; a failure
 // opens them again. An item the audit reopened is proven again only once
-// its command or the files it names changed.
+// the work changed after the audit. A pass counts only while the check
+// scripts under .kyro/checks/ it runs are as they were at the lock, or at
+// their first pass when written after it.
 func (s *State) RecordItemCheck(root, cmd string, ok bool, at time.Time, errLine string) {
 	c := strings.TrimSpace(cmd)
-	var sum string
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	changed := ""
+	if ok && s.cl.list != nil && s.cl.list.Active {
+		changed = s.checkScriptsLocked(root, c)
+		if changed != "" {
+			ok, errLine = false, changed+" changed after the checklist locked it"
+		}
+	}
 	if s.cl.cmdRuns == nil {
 		s.cl.cmdRuns = map[string]cmdRun{}
 	}
@@ -488,11 +565,14 @@ func (s *State) RecordItemCheck(root, cmd string, ok bool, at time.Time, errLine
 	if l == nil || !l.Active {
 		return
 	}
+	last := s.lastWorkLocked()
+	mine := false
 	for i := range l.Items {
 		it := &l.Items[i]
-		if strings.TrimSpace(it.Cmd) != c || it.Status == checklist.Blocked || it.Status == checklist.Skipped {
+		if strings.TrimSpace(it.Cmd) != c || !runsProof(*it) || it.Status == checklist.Blocked || it.Status == checklist.Skipped {
 			continue
 		}
+		mine = true
 		if !ok {
 			if it.Status == checklist.Proven {
 				it.Status = checklist.Open
@@ -504,42 +584,63 @@ func (s *State) RecordItemCheck(root, cmd string, ok bool, at time.Time, errLine
 			continue
 		}
 		if !it.ReopenedAt.IsZero() {
-			if sum == "" {
-				sum = cmdFilesSum(root, c)
+			if !last.After(it.ReopenedAt) {
+				continue // nothing changed since the audit: its word stands
 			}
-			if sum == it.ReopenSum {
-				continue // the same command on the same files: the audit's word stands
-			}
-			it.ReopenedAt, it.ReopenSum = time.Time{}, ""
+			it.ReopenedAt = time.Time{}
 		}
 		s.provenLocked(it, at, "`"+firstLine(c, 80)+"` passed")
 	}
+	if ok && mine {
+		s.lockScriptsLocked(root, c) // a script written after the lock is held from its first pass
+	}
+}
+
+// checkScriptsLocked names the first check script under .kyro/checks/ the
+// command runs that is no longer as the checklist locked it ("" for none).
+func (s *State) checkScriptsLocked(root, cmd string) string {
+	for _, p := range checkFilesIn([]string{cmd}) {
+		if sum, ok := s.cl.checkSums[p]; ok && checkSum(filepath.Join(root, p)) != sum {
+			return p
+		}
+	}
+	return ""
+}
+
+// lockScriptsLocked records the check scripts the command runs that are
+// not recorded yet, as they are now.
+func (s *State) lockScriptsLocked(root, cmd string) {
+	for _, p := range checkFilesIn([]string{cmd}) {
+		if _, ok := s.cl.checkSums[p]; ok {
+			continue
+		}
+		if sum := checkSum(filepath.Join(root, p)); sum != "missing" {
+			if s.cl.checkSums == nil {
+				s.cl.checkSums = map[string]string{}
+			}
+			s.cl.checkSums[p] = sum
+		}
+	}
+}
+
+// checklistScript reports a check script a locked, active checklist holds
+// as it was locked: no tool writes it while the list is active.
+func (s *State) checklistScript(rel string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.cl.list
+	if l == nil || !l.Active || l.Done {
+		return false
+	}
+	_, ok := s.cl.checkSums[filepath.ToSlash(rel)]
+	return ok
 }
 
 func (s *State) provenLocked(it *checklist.Item, at time.Time, evidence string) {
-	it.Status, it.At, it.Evidence, it.Why = checklist.Proven, at, evidence, ""
+	it.Status, it.At, it.Evidence, it.Why, it.ReopenedAt = checklist.Proven, at, evidence, "", time.Time{}
 	if it.Has(checklist.FlagBefore) && !s.cl.firstChange.IsZero() && at.After(s.cl.firstChange) {
 		it.Late = true
 	}
-}
-
-var reFileWord = regexp.MustCompile(`[\w./\\-]+\.[A-Za-z0-9]{1,8}\b`)
-
-// cmdFilesSum is a command and the project files it names, as they are now.
-func cmdFilesSum(root, cmd string) string {
-	h := sha256.New()
-	h.Write([]byte(cmd))
-	for _, w := range reFileWord.FindAllString(cmd, -1) {
-		p := Resolve(root, w)
-		if rel, err := filepath.Rel(root, p); err != nil || strings.HasPrefix(rel, "..") {
-			continue
-		}
-		if b, err := os.ReadFile(p); err == nil {
-			h.Write([]byte(w))
-			h.Write(b)
-		}
-	}
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 var reErrLine = regexp.MustCompile(`(?i)\b(error|fail\w*|denied|not found|exception|refused|cannot|can't|invalid|fatal|panic)\b`)
@@ -573,13 +674,13 @@ func checklistKey(plan string) string { return "checklist:" + plan }
 // RecordChecklist keeps a locked list's definitions with the approvals,
 // outside the project.
 func (a *Approvals) RecordChecklist(l *checklist.List) error {
-	if a == nil || l == nil {
-		return nil
+	if a == nil || l == nil || l.Plan == "" {
+		return nil // Kyro's own list of a task with no plan is never resumed from here
 	}
 	defs := l.Clone()
 	for i := range defs.Items {
 		it := &defs.Items[i]
-		it.Status, it.At, it.Evidence, it.Why, it.ReopenedAt, it.ReopenSum, it.Late, it.Pin = "", time.Time{}, "", "", time.Time{}, "", false, ""
+		it.Status, it.At, it.Evidence, it.Why, it.ReopenedAt, it.Late, it.Pin = "", time.Time{}, "", "", time.Time{}, false, ""
 	}
 	b, err := json.Marshal(storedList{Sum: defs.ComputeSum(), List: defs})
 	if err != nil {
@@ -626,7 +727,7 @@ func (s *State) LockChecklist(env *Env, l *checklist.List, by string, active boo
 	judge := func(cmd string) bool { return env != nil && env.JudgeCheck != nil && env.JudgeCheck(cmd) }
 	held := map[string]bool{}
 	for _, it := range l.Items {
-		if it.Must && it.Cmd != "" && !held[it.Cmd] && len(held) < checklist.MaxHeld && judge(it.Cmd) {
+		if it.Must && it.Cmd != "" && runsProof(it) && !held[it.Cmd] && len(held) < checklist.MaxHeld && judge(it.Cmd) {
 			held[it.Cmd] = true
 		}
 	}
@@ -634,7 +735,18 @@ func (s *State) LockChecklist(env *Env, l *checklist.List, by string, active boo
 	if env != nil {
 		root = env.Root
 	}
+	// The check scripts the items run, as they are now: from here on a
+	// script that changed proves nothing, and no tool writes it.
+	sums := map[string]string{}
+	for _, it := range l.Items {
+		for _, p := range checkFilesIn([]string{it.Cmd}) {
+			if sum := checkSum(filepath.Join(root, p)); root != "" && sum != "missing" {
+				sums[p] = sum
+			}
+		}
+	}
 	s.mu.Lock()
+	s.cl.root = root
 	old := s.cl.list
 	if old != nil && old.Active && !old.Done {
 		kept := old.Clone()
@@ -656,14 +768,22 @@ func (s *State) LockChecklist(env *Env, l *checklist.List, by string, active boo
 	} else {
 		for i := range l.Items {
 			it := &l.Items[i]
-			it.Status, it.At, it.Evidence, it.ReopenedAt, it.ReopenSum, it.Late, it.Pin = checklist.Open, time.Time{}, "", time.Time{}, "", false, ""
+			it.Status, it.At, it.Evidence, it.ReopenedAt, it.Late, it.Pin = checklist.Open, time.Time{}, "", time.Time{}, false, ""
 			if it.Why != checklist.NotResearched {
 				it.Why = ""
 			}
 			it.Held = it.Must && held[it.Cmd]
 		}
 		l.Done, l.Audit, l.Unapplied = false, "", nil
-		s.cl.firstChange, s.cl.nudged = time.Time{}, ""
+		s.cl.firstChange, s.cl.nudged, s.cl.checkSums, s.cl.cited = time.Time{}, "", nil, nil
+	}
+	for p, sum := range sums {
+		if _, ok := s.cl.checkSums[p]; !ok {
+			if s.cl.checkSums == nil {
+				s.cl.checkSums = map[string]string{}
+			}
+			s.cl.checkSums[p] = sum
+		}
 	}
 	if s.cl.webFails >= 2 || env != nil && env.Web == nil {
 		l.WebOff()
@@ -693,7 +813,7 @@ func lockedNote(v *checklist.List) string {
 	if held := heldCount(v); held > 0 {
 		msg += fmt.Sprintf("%s run in every verify. ", countText(held, "item command", "item commands"))
 	}
-	msg += "Prove the others with workflow action prove and result: the item's ID, then the evidence (#picture numbers, a `command` that passed in verify, or path:line of what you wrote; add the addresses of the pages you read for items marked src), e.g. result \"UI.look #12 #13\". Never reboot, stop a service or cut over to prove an item without asking the user first (ask_user); if you cannot ask, flag it (action flag, result: its ID, reason). To change an item, use action propose with result (its new line, drop ID or skip ID) and reason: only the user can approve it."
+	msg += "Prove the others with workflow action prove and result: the item's ID, then the evidence (#picture numbers, a `command` that passed in verify, or path:line of what you wrote; add the addresses of the pages you read for items marked src), one item per line to prove several in one call, e.g. result \"UI.look #12 #13\\nAUTH.hash src/auth.ts:14\". Each item needs evidence of its own: the project's own checks prove only U.check, and one command proves at most two items. Never reboot, stop a service or cut over to prove an item without asking the user first (ask_user); if you cannot ask, flag it (action flag, result: its ID, reason). To change an item, use action propose with result (its new line, drop ID or skip ID) and reason: only the user can approve it."
 	if len(first) > 0 {
 		msg += " First: " + strings.Join(first, "; ") + "."
 	}
@@ -867,7 +987,7 @@ func OpenNote(v *checklist.List, audit string) string {
 		}
 		open = append(open, itemBrief(it))
 	}
-	msg := fmt.Sprintf("[Kyro] The locked checklist is not done: %d of %d must items proven after the last change. Open: %s. Prove each now: verify runs the commands; workflow action prove, with result \"<ID> <evidence>\", takes pictures, a command that passed, or path:line. Never reboot, stop a service or cut over to prove one without asking the user first. If one cannot be done here, flag it (workflow action flag, result: its ID, reason).", c.Proven, c.Must-c.ForYou, strings.Join(open, "; "))
+	msg := fmt.Sprintf("[Kyro] The locked checklist is not done: %d of %d must items proven after the last change. Open: %s. Prove each now: verify runs the commands; workflow action prove, with result \"<ID> <evidence>\" (one item per line, several in one call), takes pictures, a command that passed, or path:line. Never reboot, stop a service or cut over to prove one without asking the user first. If one cannot be done here, flag it (workflow action flag, result: its ID, reason).", c.Proven, c.Must-c.ForYou, strings.Join(open, "; "))
 	if audit != "" {
 		msg += " The audit found: " + audit + "."
 	}
@@ -913,10 +1033,149 @@ func (s *State) ChecklistNewTurn() {
 	s.cl.proveFails, s.cl.proposals, s.cl.declined = nil, 0, nil
 }
 
+// proveItems is workflow action prove: one item, or several in one call,
+// one per line ("UI.look #12 #13", then "AUTH.hash src/auth.ts:14"), each
+// proven as if alone. It is an error only when none is proven.
+func proveItems(env *Env, args map[string]any) Result {
+	segs := proveSegments(env.State, str(args, "result"))
+	if len(segs) <= 1 || strings.TrimSpace(str(args, "item")) != "" {
+		return proveItem(env, args)
+	}
+	var out, disp []string
+	failed := 0
+	for _, seg := range segs {
+		r := proveItem(env, map[string]any{"result": seg})
+		out, disp = append(out, r.Content), append(disp, r.Display)
+		if r.IsError {
+			failed++
+		}
+	}
+	return Result{Content: strings.Join(out, "\n"), Display: strings.Join(disp, " · "), IsError: failed == len(segs)}
+}
+
+// proveSegments splits a prove call's result into one part per item: by
+// line, and at "; " before another item's ID outside a command. A line that
+// starts with no ID goes on the part before it.
+func proveSegments(s *State, res string) []string {
+	s.mu.Lock()
+	var ids []string
+	if s.cl.list != nil {
+		for _, it := range s.cl.list.Items {
+			ids = append(ids, strings.ToLower(it.ID))
+		}
+	}
+	s.mu.Unlock()
+	isID := func(part string) bool {
+		first, _, _ := strings.Cut(strings.TrimSpace(part), " ")
+		return slices.Contains(ids, strings.ToLower(strings.TrimRight(strings.Trim(first, "`*"), ":,")))
+	}
+	var parts []string
+	for _, line := range strings.Split(res, "\n") {
+		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*•"))
+		start, tick := 0, false
+		for i := 0; i < len(line); i++ {
+			switch {
+			case line[i] == '`':
+				tick = !tick
+			case !tick && line[i] == ';' && isID(line[i+1:]):
+				parts = append(parts, strings.TrimSpace(line[start:i]))
+				start = i + 1
+			}
+		}
+		parts = append(parts, strings.TrimSpace(line[start:]))
+	}
+	var segs []string
+	for _, p := range parts {
+		switch {
+		case p == "":
+		case len(segs) > 0 && !isID(p):
+			segs[len(segs)-1] += " " + p
+		default:
+			segs = append(segs, p)
+		}
+	}
+	return segs
+}
+
+// claimOnly reports a line that only claims an item ("AUTH.hash: done"):
+// it names the item, and what is left without its ID and words like done
+// is under four words. A line of code or of findings names no ID.
+func claimOnly(line, id string) bool {
+	low := strings.ToLower(line)
+	if !strings.Contains(low, strings.ToLower(id)) {
+		return false
+	}
+	low = strings.ReplaceAll(low, strings.ToLower(id), " ")
+	n := 0
+	for _, w := range strings.FieldsFunc(low, func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') }) {
+		switch w {
+		case "done", "ok", "yes", "proven", "complete", "completed", "fixed", "passed", "checked", "true", "x", "verified", "met", "todo":
+		default:
+			n++
+		}
+	}
+	return n < 4
+}
+
+// pathCand is a file and line a code proof may name.
+type pathCand struct {
+	abs, rel string
+	n        int
+	data     []byte
+}
+
+// pathLines are the files and lines a code proof names that can be read:
+// each path:line in the evidence, and for a path with spaces ("pc/C/Backup
+// Tools/run.cmd:11") the same with up to three words before it. why is the
+// first one's trouble, for when none will do.
+func pathLines(root, rest string) (out []pathCand, why string) {
+	for _, loc := range rePathLn.FindAllStringSubmatchIndex(rest, -1) {
+		n, _ := strconv.Atoi(rest[loc[4]:loc[5]])
+		cand, head := rest[loc[2]:loc[3]], rest[:loc[2]]
+		cands := []string{cand}
+		for i := 0; i < 3; i++ {
+			t := strings.TrimRight(head, " ")
+			if t == head || t == "" {
+				break // no space right before it: the path starts here
+			}
+			j := strings.LastIndexAny(t, " \t`\"'(")
+			cand = t[j+1:] + " " + cand
+			cands = append(cands, cand)
+			head = t[:j+1]
+		}
+		for _, c := range cands {
+			p := Resolve(root, c)
+			if r, err := filepath.Rel(root, p); err != nil || strings.HasPrefix(r, "..") {
+				if why == "" {
+					why = c + " is outside the project"
+				}
+				continue
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				if why == "" {
+					why = c + " cannot be read"
+				}
+				continue
+			}
+			out = append(out, pathCand{abs: p, rel: c, n: n, data: data})
+			break
+		}
+	}
+	if len(out) == 0 && why == "" {
+		why = "a file item is proven by path:line of what you wrote in this work"
+	}
+	return out, why
+}
+
 func proveItem(env *Env, args map[string]any) Result {
 	s := env.State
 	id, evidence := itemArgs(args)
 	browser := browserReady()
+	own := env.Checks // the project's own checks, which every verify runs
+	if len(own) == 0 {
+		own = DetectChecks(env.Root)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l := s.cl.list
@@ -928,15 +1187,21 @@ func proveItem(env *Env, args map[string]any) Result {
 		return errResult("the checklist has no item %q; workflow action status lists them", id)
 	}
 	if s.cl.proveFails[it.ID] >= maxProveFails {
-		return Result{Content: it.ID + " stays open this turn: go on with the rest, and say in your reply what it still needs.", Display: it.ID + " closed for this turn", IsError: true}
+		msg := it.ID + " stays open this turn"
+		if why := s.cl.proveWhy[it.ID]; why != "" {
+			msg += " (the last try: " + why + ")"
+		}
+		return Result{Content: msg + ": do not try it again now; go on with the rest, and say in your reply what it still needs.", Display: it.ID + " closed for this turn", IsError: true}
 	}
 	refuse := func(why string) Result {
 		if s.cl.proveFails == nil {
-			s.cl.proveFails = map[string]int{}
+			s.cl.proveFails, s.cl.proveWhy = map[string]int{}, map[string]string{}
 		}
 		s.cl.proveFails[it.ID]++
+		s.cl.proveWhy[it.ID] = clCut(why, 160)
 		return Result{Content: "Not proven: " + it.ID + ": " + why, Display: it.ID + " not proven", IsError: true}
 	}
+	last := s.lastWorkLocked()
 	switch {
 	case it.Status == checklist.Blocked || it.Status == checklist.Skipped:
 		return errResult("%s is %s (%s)", it.ID, it.Status, it.Why)
@@ -944,8 +1209,10 @@ func proveItem(env *Env, args map[string]any) Result {
 		return Result{Content: it.ID + " is for the user to check: Kyro lists it for them. Nothing to prove here.", Display: it.ID + " is for the user"}
 	case evidence == "":
 		return refuse("give the evidence in result: #picture numbers, a `command` that passed in verify, path:line, or the address of a page you read")
+	case !it.ReopenedAt.IsZero() && !last.After(it.ReopenedAt):
+		// Whatever is cited: the audit's word stands until the work changes.
+		return refuse("the audit found it not met (" + strings.TrimPrefix(it.Why, "audit: ") + ") and nothing changed since: change the work first")
 	}
-	last := s.lastWorkLocked()
 	// Pages named: each must have been read this session.
 	var urls []string
 	for _, u := range reWebAddr.FindAllString(evidence, -1) {
@@ -1027,22 +1294,30 @@ func proveItem(env *Env, args map[string]any) Result {
 		if m := reBackCmd.FindStringSubmatch(rest); m != nil {
 			c := strings.TrimSpace(m[1])
 			r, ok := s.cl.cmdRuns[c]
+			others := slices.DeleteFunc(slices.Clone(s.cl.cited[c]), func(x string) bool { return x == it.ID })
 			switch {
+			case it.Cmd != "" && c != strings.TrimSpace(it.Cmd):
+				return refuse("its own command is `" + it.Cmd + "`: it is proven when verify runs that one and it passes after the last change")
+			case checklist.NoOp(c) || inspectOnly(c, false, nil):
+				return refuse("`" + c + "` does nothing, or only looks at files or prints: it proves nothing")
 			case !ok:
 				return refuse("`" + c + "` has not run in verify: run verify with it in checks first")
 			case !r.ok:
 				return refuse("`" + c + "` failed at its last run in verify")
 			case !r.at.After(last):
 				return refuse("`" + c + "` passed before the last change: run verify with it again")
-			case checklist.NoOp(c) || inspectOnly(c, false, nil):
-				return refuse("`" + c + "` only looks at files or prints: it proves nothing")
+			case slices.Contains(own, c) && it.ID != "U.check":
+				return refuse("`" + c + "` is the project's own check, which every verify runs: it proves U.check, not this item; give it a check of its own (a test of just this, or a script under .kyro/checks/)")
+			case it.Cmd == "" && len(others) >= 2:
+				return refuse("`" + c + "` proves " + strings.Join(others, " and ") + " already: each item needs a check of its own that shows it")
 			}
-			if !it.ReopenedAt.IsZero() {
-				if cmdFilesSum(env.Root, c) == it.ReopenSum {
-					return refuse("the audit found `" + c + "` does not prove it, and neither it nor the files it runs changed since")
+			if it.Cmd == "" {
+				if s.cl.cited == nil {
+					s.cl.cited = map[string][]string{}
 				}
-				it.ReopenedAt, it.ReopenSum = time.Time{}, ""
+				s.cl.cited[c] = append(others, it.ID)
 			}
+			s.lockScriptsLocked(env.Root, c) // a script that proved an item stays as it was
 			return done("`" + firstLine(c, 80) + "` passed in verify")
 		}
 		if len(pics) > 0 {
@@ -1067,37 +1342,42 @@ func proveItem(env *Env, args map[string]any) Result {
 		}
 		return done("pictures " + strings.Join(picList, " "))
 	case checklist.ProofCode:
-		m := rePathLn.FindStringSubmatch(rest)
-		if m == nil {
-			if len(urls) > 0 {
-				return Result{Content: "Sources noted for " + it.ID + ". It still needs path:line of what you wrote.", Display: it.ID + " sources noted"}
+		cands, why := pathLines(env.Root, rest)
+		if len(cands) == 0 && !rePathLn.MatchString(rest) && len(urls) > 0 {
+			return Result{Content: "Sources noted for " + it.ID + ". It still needs path:line of what you wrote.", Display: it.ID + " sources noted"}
+		}
+		// The first file and line that holds: written in this work, and a
+		// line that says or does it, not one that only claims it.
+		first := ""
+		for _, c := range cands {
+			lines := strings.Split(strings.ReplaceAll(string(c.data), "\r\n", "\n"), "\n")
+			w := ""
+			switch {
+			case c.n < 1 || c.n > len(lines):
+				w = fmt.Sprintf("%s has %d lines", c.rel, len(lines))
+			case !s.changedAtLocked(c.abs).After(l.LockedAt):
+				w = c.rel + " was not written in this work (since the checklist was locked)"
+			case strings.TrimSpace(lines[c.n-1]) == "":
+				w = fmt.Sprintf("%s line %d is blank: name the line that says it", c.rel, c.n)
+			case claimOnly(lines[c.n-1], it.ID):
+				w = fmt.Sprintf("%s line %d only says it is done: name the line that does it or says how", c.rel, c.n)
 			}
-			return refuse("a file item is proven by path:line of what you wrote in this work")
+			if w != "" {
+				if first == "" {
+					first = w
+				}
+				continue
+			}
+			r := done(c.abs + ":" + strconv.Itoa(c.n))
+			if !r.IsError {
+				it.Pin = strings.TrimSpace(lines[c.n-1])
+			}
+			return r
 		}
-		p := Resolve(env.Root, m[1])
-		if rel, err := filepath.Rel(env.Root, p); err != nil || strings.HasPrefix(rel, "..") {
-			return refuse(m[1] + " is outside the project")
+		if first != "" {
+			why = first // a file that reads, but its line does not hold
 		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return refuse(m[1] + " cannot be read")
-		}
-		n, _ := strconv.Atoi(m[2])
-		if lines := strings.Count(string(b), "\n") + 1; n < 1 || n > lines {
-			return refuse(fmt.Sprintf("%s has %d lines", m[1], lines))
-		}
-		if !s.changedAtLocked(p).After(l.LockedAt) {
-			return refuse(m[1] + " was not written in this work (since the checklist was locked)")
-		}
-		line := strings.TrimSpace(strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")[n-1])
-		if line == "" {
-			return refuse(fmt.Sprintf("%s line %d is blank: name the line that says it", m[1], n))
-		}
-		r := done(p + ":" + m[2])
-		if !r.IsError {
-			it.Pin = line
-		}
-		return r
+		return refuse(why)
 	}
 	return refuse("this item cannot be proven with prove")
 }
@@ -1173,10 +1453,11 @@ func proposeItem(ctx context.Context, env *Env, args map[string]any) Result {
 		// No one can answer: an addition applies as nice; nothing else does.
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if kind == "add" {
+		if kind == "add" && s.cl.list == l {
 			item.Must, item.Status, item.From, item.Held = false, checklist.Open, "model", false
 			l.Items = append(l.Items, item)
 			l.Sum = l.ComputeSum()
+			env.Approvals.RecordChecklist(l) // a resume finds the list as it is
 			return Result{Content: "Added as a nice item (no one can approve more here): " + item.ID + ".", Display: "proposal added as nice"}
 		}
 		l.Unapplied = append(l.Unapplied, raw+" ("+clCut(reason, 80)+")")
@@ -1203,9 +1484,14 @@ func proposeItem(ctx context.Context, env *Env, args map[string]any) Result {
 		}
 		return Result{Content: msg, Display: "proposal declined", IsError: true}
 	}
-	held := kind != "drop" && kind != "skip" && item.Must && item.Cmd != "" && env.JudgeCheck != nil && env.JudgeCheck(item.Cmd)
+	held := kind != "drop" && kind != "skip" && item.Must && item.Cmd != "" && runsProof(item) && env.JudgeCheck != nil && env.JudgeCheck(item.Cmd)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.cl.list != l {
+		// /checklist off, or another lock, while the user was asked.
+		return errResult("the checklist changed while the user was asked: nothing was applied")
+	}
+	before := s.checklistHeldLocked()
 	switch kind {
 	case "drop":
 		l.Items = slices.DeleteFunc(l.Items, func(x checklist.Item) bool { return x.ID == id })
@@ -1223,7 +1509,7 @@ func proposeItem(ctx context.Context, env *Env, args map[string]any) Result {
 		l.Items = append(l.Items, item)
 	}
 	l.Sum = l.ComputeSum()
-	s.syncHeldLocked(env.Root)
+	s.syncHeldLocked(env.Root, before)
 	env.Approvals.RecordChecklist(l)
 	return Result{Content: "The user approved the change: " + shown + ".", Display: "checklist changed"}
 }
@@ -1235,40 +1521,76 @@ func tierWord(it checklist.Item) string {
 	return "nice"
 }
 
-func flagItem(env *Env, args map[string]any) Result {
+// flagItem is workflow action flag: an item that cannot be done here is
+// listed as blocked, never passed. Where the user can answer they decide
+// (leave it for them, or keep trying); with no one to ask it is blocked,
+// at most a third of the must items.
+func flagItem(ctx context.Context, env *Env, args map[string]any) Result {
 	s := env.State
 	id, _ := itemArgs(args)
 	reason := strings.TrimSpace(str(args, "reason"))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	l := s.cl.list
-	if l == nil {
-		return errResult("no checklist is locked here")
-	}
-	it := l.Find(id)
-	if it == nil {
-		return errResult("the checklist has no item %q", id)
-	}
-	if !it.Must || it.Proof == checklist.ProofUser {
-		return errResult("only a must item Kyro checks can be flagged")
-	}
-	if len([]rune(reason)) < 10 {
-		return errResult("give reason: why %s cannot be done here (at least a few words)", it.ID)
-	}
-	must, flagged := 0, 0
-	for _, x := range l.Items {
-		if x.Must {
-			must++
-			if x.Status == checklist.Blocked {
-				flagged++
+	check := func() (*checklist.List, *checklist.Item, string) {
+		l := s.cl.list
+		if l == nil {
+			return nil, nil, "no checklist is locked here"
+		}
+		it := l.Find(id)
+		switch {
+		case it == nil:
+			return l, nil, fmt.Sprintf("the checklist has no item %q", id)
+		case !it.Must || it.Proof == checklist.ProofUser:
+			return l, nil, "only a must item Kyro checks can be flagged"
+		case it.Status == checklist.Blocked:
+			return l, nil, it.ID + " is flagged already"
+		case len([]rune(reason)) < 10:
+			return l, nil, fmt.Sprintf("give reason: why %s cannot be done here (at least a few words)", it.ID)
+		}
+		must, flagged := 0, 0
+		for _, x := range l.Items {
+			if x.Must {
+				must++
+				if x.Status == checklist.Blocked {
+					flagged++
+				}
 			}
 		}
+		if (flagged+1)*3 > must {
+			return l, nil, "a third of the must items are flagged already: prove or propose the rest"
+		}
+		return l, it, ""
 	}
-	if (flagged+1)*3 > must {
-		return errResult("a third of the must items are flagged already: prove or propose the rest")
+	s.mu.Lock()
+	l, it, bad := check()
+	if bad != "" {
+		s.mu.Unlock()
+		return errResult("%s", bad)
 	}
-	it.Status, it.Why = checklist.Blocked, clCut(reason, 120)
-	s.syncHeldLocked(env.Root)
+	itemID, itemText := it.ID, it.Text
+	s.mu.Unlock()
+	why := clCut(reason, 120)
+	if env.Ask != nil {
+		ans, err := env.Ask(ctx, Question{Header: "Checklist", Show: "Item: " + itemID + " " + itemText, Text: "The model cannot do " + itemID + " here: " + why, Options: []string{"Leave it for me", "Keep trying"}, Recommended: -1})
+		if err != nil {
+			return errResult("could not ask: %v", err)
+		}
+		if a := strings.TrimSpace(ans); !strings.HasPrefix(strings.ToLower(a), "leave") {
+			msg := "The user wants you to keep trying " + itemID + "."
+			if a != "" && !strings.EqualFold(a, "Keep trying") && a != NoAnswer {
+				msg += " They said: " + a
+			}
+			return Result{Content: msg, Display: itemID + " not flagged", IsError: true}
+		}
+		why = "left for you: " + why
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	nl, it, bad := check()
+	if bad != "" || nl != l {
+		return errResult("the checklist changed while the user was asked: nothing was flagged")
+	}
+	before := s.checklistHeldLocked()
+	it.Status, it.Why = checklist.Blocked, why
+	s.syncHeldLocked(env.Root, before)
 	return Result{Content: "Flagged: " + it.ID + " is listed as blocked (" + it.Why + "). It is not passed: the user sees it at the end.", Display: it.ID + " blocked"}
 }
 
@@ -1295,6 +1617,7 @@ func (s *State) ApplyAudit(root string, got map[string]checklist.AuditItem) (int
 		return 0, ""
 	}
 	var found []string
+	covered, asked := checklist.AuditCovers(got, s.viewLocked(true))
 	for i := range l.Items {
 		it := &l.Items[i]
 		a, ok := got[it.ID]
@@ -1305,18 +1628,17 @@ func (s *State) ApplyAudit(root string, got map[string]checklist.AuditItem) (int
 		if why == "" {
 			why = "not met"
 		}
-		it.Status, it.Why, it.ReopenedAt = checklist.Open, "audit: "+clCut(why, 100), time.Now()
-		it.ReopenSum = ""
-		if it.Cmd != "" {
-			it.ReopenSum = cmdFilesSum(root, strings.TrimSpace(it.Cmd))
-		} else if m := reBackCmd.FindStringSubmatch(it.Evidence); m != nil {
-			it.ReopenSum = cmdFilesSum(root, strings.TrimSpace(m[1]))
-		}
+		it.Status, it.Why, it.ReopenedAt = checklist.Open, "audit: "+clCut(why, 100), s.now()
 		found = append(found, it.ID+": "+clCut(why, 100))
 	}
-	if len(found) > 0 {
+	// An item the reply does not cover is not audited: "passed" only when
+	// the audit covered every item it was asked about.
+	switch {
+	case len(found) > 0:
 		l.Audit = fmt.Sprintf("reopened %d", len(found))
-	} else {
+	case covered < asked:
+		l.Audit = fmt.Sprintf("partial: %d of %d items checked", covered, asked)
+	default:
 		l.Audit = "passed"
 	}
 	return len(found), strings.Join(found, "; ")
@@ -1425,23 +1747,29 @@ func (s *State) DraftPending() bool {
 	return false
 }
 
-// NoteSeen records that the user answered "Change it" on a plan's box:
-// from then on their changes to its list stand.
-func (s *State) NoteSeen(rel string) {
+// NoteMarks reads the user's marks from their "Change it" answer on a
+// plan's box (checklist.ParseMarks) and keeps them with its draft: Kyro
+// applies them itself to every list it shows for the plan from then on. It
+// returns them.
+func (s *State) NoteMarks(rel, answer string) checklist.Marks {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if d := s.cl.drafts[rel]; d != nil && d.shown != nil {
-		d.seen = true
+	d := s.cl.drafts[rel]
+	if d == nil || d.shown == nil {
+		return checklist.Marks{}
 	}
+	m := checklist.ParseMarks(answer, d.shown)
+	d.marks = d.marks.Join(m)
+	return m
 }
 
-// criticLimit is the wall time both critic rounds may take together.
-var criticLimit = 3 * time.Minute
+// criticLimit is the wall time the critic may take.
+var criticLimit = 2 * time.Minute
 
 // checklistStep is path A at approve_plan: the draft request (M1), one
-// retry (M2), Kyro's own list on the third call, the merge, and the critic.
-// It returns the list the user sees with the plan, or the result to give
-// the model instead (the draft request, the retry, or the self-review).
+// retry (M2), Kyro's own list on the third call, the merge, the user's own
+// marks, and the critic. It returns the list the user sees with the plan,
+// or the result to give the model instead (the draft request, the retry).
 func checklistStep(ctx context.Context, env *Env, rel, plan string, shapes []checklist.Shape) (*checklist.List, *Result) {
 	s := env.State
 	s.mu.Lock()
@@ -1454,9 +1782,11 @@ func checklistStep(ctx context.Context, env *Env, rel, plan string, shapes []che
 	d := s.draft(rel)
 	d.calls++
 	d.shapes = shapes
-	seen, prev := d.seen, d.shown.Clone()
+	marks, prev := d.marks, d.shown.Clone()
+	seen := prev != nil // the user saw a list for this plan and answered Change it
 	s.mu.Unlock()
 	words := userWords(env)
+	first := firstWords(env)
 	web := webOn(env)
 	floor := checklist.Floor(checklist.FloorIn{Shapes: shapes, Text: planSections(plan), Words: words, WebOn: web})
 	floor.Plan = rel
@@ -1477,34 +1807,67 @@ func checklistStep(ctx context.Context, env *Env, rel, plan string, shapes []che
 	if retry {
 		return nil, &Result{Content: "[Kyro] Kyro could not use the checklist: " + why + ". Fix it in the plan's ## Checklist section and call approve_plan again; next time Kyro uses its own list.", Display: "checklist draft retried", IsError: true}
 	}
-	l := checklist.Merge(checklist.MergeIn{Draft: parsed, Floor: floor, Seen: seen, Prev: prev, Words: words,
+	l := checklist.Merge(checklist.MergeIn{Draft: parsed, Floor: floor, Prev: prev, Words: first,
 		Fetched:   func(u string) bool { s.mu.Lock(); defer s.mu.Unlock(); return s.fetchedLocked(u) },
 		LooksOnly: func(c string) bool { return inspectOnly(c, false, nil) }})
 	l.Plan, l.Shapes = rel, checklist.ShapeNames(shapes)
 	if !web {
 		l.WebOff()
 	}
+	s.mu.Lock()
+	extra, notes := slices.Clone(d.extra), slices.Clone(d.notes)
+	s.mu.Unlock()
+	for _, it := range extra {
+		if l.Find(it.ID) == nil && !slices.ContainsFunc(l.LeftOut, func(x checklist.Left) bool { return strings.EqualFold(x.ID, it.ID) }) {
+			l.Items = append(l.Items, it)
+		}
+	}
+	for _, n := range notes {
+		l.Notes = appendNew(l.Notes, n)
+	}
 	if !seen {
-		s.mu.Lock()
-		extra, notes := slices.Clone(d.extra), slices.Clone(d.notes)
-		s.mu.Unlock()
-		for _, it := range extra {
-			if l.Find(it.ID) == nil {
-				l.Items = append(l.Items, it)
-			}
-		}
-		for _, n := range notes {
-			l.Notes = appendNew(l.Notes, n)
-		}
-		if res := runCritic(ctx, env, d, rel, plan, words, l); res != nil {
-			return nil, res
-		}
+		runCritic(ctx, env, d, rel, plan, words, l)
+	}
+	// The user's own marks last: what they took out stays out, whatever
+	// the model wrote, and only what they named is "(you asked)".
+	if checklist.ApplyMarks(l, marks) {
+		l.Notes = appendNew(l.Notes, "Your changes are applied: "+marksLine(marks)+".")
 	}
 	s.mu.Lock()
 	l.Reviewed = d.reviewed
 	d.shown = l.Clone()
 	s.mu.Unlock()
 	return l, nil
+}
+
+// marksLine says the user's marks in a few words.
+func marksLine(m checklist.Marks) string {
+	var parts []string
+	if len(m.Remove) > 0 {
+		parts = append(parts, "removed "+strings.Join(m.Remove, ", "))
+	}
+	if len(m.Must) > 0 {
+		parts = append(parts, "must "+strings.Join(m.Must, ", "))
+	}
+	if len(m.Nice) > 0 {
+		parts = append(parts, "nice "+strings.Join(m.Nice, ", "))
+	}
+	if len(m.Add) > 0 {
+		parts = append(parts, fmt.Sprintf("%d of your own added", len(m.Add)))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// firstWords is the user's first message of the turn (a goal's own text
+// under an active goal): the request the list's asked items come from.
+func firstWords(env *Env) string {
+	var w string
+	if env.UserWords != nil {
+		if all := env.UserWords(); len(all) > 0 {
+			w = all[0]
+		}
+	}
+	return ChecklistWords(env.State, w)
 }
 
 // researchMissing names the find-out items whose page no draft line shows
@@ -1541,7 +1904,7 @@ func draftRequest(rel string, shapes []checklist.Shape, floor *checklist.List, w
 	fmt.Fprintf(&b, "[Kyro] Before the user sees this plan, add a ## Checklist section to %s: what must be true when the work is done, so nothing is missed. This is %s. Start from Kyro's list below: keep each line that applies, fit its words to this project and add how it is proven; mark a line that does not apply \"- ID [left out] why\"; add a line for each thing the user asked for (asked) and anything else this work needs (needed).\n", rel, checklist.ShapeWord(shapes))
 	b.WriteString("One item per line: - ID [must|nice, asked|needed, proof] outcome\n")
 	b.WriteString("proof: cmd (a command in backticks that exits 0 only when it holds; anything longer than a short command is a script under .kyro/checks/; one script may prove several items; at most 12 different commands), run (a command that passes in verify, or pictures taken after acting), shot (whole-page pictures), code (a file and line you write; keep notes in one file such as FIX-NOTES.md), user (only the user can check it). before: proven before the first change.\n")
-	b.WriteString("About 30 must items at most; the rest are nice.\n")
+	b.WriteString("About 25 must items at most; the rest are nice.\n")
 	var finds []string
 	for _, it := range floor.Items {
 		if it.From == "find" {
@@ -1584,65 +1947,55 @@ func draftRequest(rel string, shapes []checklist.Shape, floor *checklist.List, w
 }
 
 // runCritic has the list checked for what is missing before the user sees
-// it: one completion on the helper model, at most two rounds (the second
-// only when the first added a must item), each list reviewed once, both
-// within criticLimit. With no helper the model checks its own list, once.
-func runCritic(ctx context.Context, env *Env, d *clDraft, rel, plan, words string, l *checklist.List) *Result {
+// it: one completion on the helper model, once per plan, within
+// criticLimit, shown on the call's line while it runs. A helper that
+// cannot run, or answers junk, leaves a note and never stalls the plan.
+func runCritic(ctx context.Context, env *Env, d *clDraft, rel, plan, words string, l *checklist.List) {
 	s := env.State
-	sum := l.ComputeSum()
 	s.mu.Lock()
-	rounds, last, self := d.rounds, d.criticSum, d.self
+	rounds := d.rounds
 	s.mu.Unlock()
-	if rounds >= 2 || sum == last {
-		return nil
+	if rounds >= 1 {
+		return
 	}
+	s.mu.Lock()
+	d.rounds = 1
+	s.mu.Unlock()
 	if env.Complete == nil {
-		if self {
-			return nil
-		}
 		s.mu.Lock()
-		d.self, d.rounds, d.criticSum, d.reviewed = true, 2, sum, "the model itself (no helper could start)"
+		d.reviewed = "not checked: no helper model could start"
 		s.mu.Unlock()
-		return &Result{Content: checklist.SelfReview(rel), Display: "checklist checked by the model itself", IsError: true}
+		return
+	}
+	if env.Progress != nil {
+		env.Progress("Checking the checklist for anything missing…")
 	}
 	cctx, cancel := context.WithTimeout(ctx, criticLimit)
 	defer cancel()
-	for rounds < 2 {
-		rounds++
-		reply, err := env.Complete(cctx, checklist.CriticRole, checklist.CriticTask(words, plan, l))
+	reply, err := env.Complete(cctx, checklist.CriticRole, checklist.CriticTask(words, plan, l))
+	if err != nil {
+		why := "the reviewer could not run (" + clCut(err.Error(), 80) + ")"
+		if cctx.Err() != nil {
+			why = "the reviewer was stopped after " + Took(criticLimit)
+		}
 		s.mu.Lock()
-		d.rounds = rounds
+		d.reviewed = "not checked: " + why
 		s.mu.Unlock()
-		if err != nil {
-			why := "the reviewer could not run (" + clCut(err.Error(), 80) + ")"
-			if cctx.Err() != nil {
-				why = "the reviewer was stopped after " + Took(criticLimit)
-			}
-			s.mu.Lock()
-			d.notes = appendNew(d.notes, "Not checked further: "+why+".")
-			d.reviewed, d.criticSum = orStr(d.reviewed, "nobody: "+why), l.ComputeSum()
-			s.mu.Unlock()
-			l.Notes = appendNew(l.Notes, "Not checked further: "+why+".")
-			return nil
-		}
-		before := len(l.Items)
-		r := checklist.ApplyCritic(l, reply)
-		s.mu.Lock()
-		d.extra = append(d.extra, l.Items[before:]...)
-		for _, n := range l.Notes {
-			if strings.HasPrefix(n, "Reviewer") {
-				d.notes = appendNew(d.notes, n)
-			}
-		}
-		if !r.Readable {
-			d.notes = appendNew(d.notes, "The reviewer's reply could not be read.")
-			l.Notes = appendNew(l.Notes, "The reviewer's reply could not be read.")
-		}
-		d.reviewed, d.criticSum = "a fresh reviewer", l.ComputeSum()
-		s.mu.Unlock()
-		if r.AddedMust == 0 {
-			break
+		return
+	}
+	before := len(l.Items)
+	r := checklist.ApplyCritic(l, reply)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d.extra = append(d.extra, l.Items[before:]...)
+	for _, n := range l.Notes {
+		if strings.HasPrefix(n, "Reviewer") {
+			d.notes = appendNew(d.notes, n)
 		}
 	}
-	return nil
+	if !r.Readable {
+		d.notes = appendNew(d.notes, "The reviewer's reply could not be read.")
+		l.Notes = appendNew(l.Notes, "The reviewer's reply could not be read.")
+	}
+	d.reviewed, d.criticSum = "a fresh reviewer", l.ComputeSum()
 }

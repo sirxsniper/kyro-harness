@@ -421,8 +421,12 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if !approved {
 		msg := "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then call approve_plan again."
 		if cl != nil && cl.LockedAt.IsZero() {
-			env.State.NoteSeen(rel)
-			msg += "\nThe checklist they saw is below: write it into the plan's ## Checklist section as they want it, one item line each (- ID [must|nice, asked|needed, proof] outcome; - ID [left out] why). From now on Kyro keeps what you write there and puts nothing back.\n" + cl.Render(checklist.Box)
+			m := env.State.NoteMarks(rel, raw)
+			msg += "\nKyro applies what they said of the checklist's items itself"
+			if !m.Empty() {
+				msg += " (" + marksLine(m) + ")"
+			}
+			msg += ", and puts back any item the plan's ## Checklist section leaves out that they did not name. Add an item line there only for something new they asked for (- ID [must|nice, asked|needed, proof] outcome)."
 		}
 		return Result{Content: msg, Display: "changes asked", IsError: true}
 	}
@@ -464,6 +468,15 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 			env.State.SetNowChecks(planChecks(string(b)))
 		}
 		return Result{Content: msg, Display: "approved · " + shownStep(next)}
+	}
+	// A list shown with the plan of the running workflow locks with its
+	// approval too, as the box said.
+	if cl != nil && cl.LockedAt.IsZero() {
+		by := "you"
+		if env.Ask == nil {
+			by = "Kyro (no one to ask)"
+		}
+		msg += " " + env.State.LockChecklist(env, cl, by, true)
 	}
 	// The running workflow now follows the checks the user approved with
 	// its plan, beside those given at its start.

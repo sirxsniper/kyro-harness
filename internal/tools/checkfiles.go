@@ -192,10 +192,14 @@ func UnusedCheckFiles(root string, wf *Workflow, from, to time.Time) []string {
 // lockedCheckFile says whether a check script may not be changed now: the
 // plan is approved and the script is locked as agreed, because it was there
 // at approval or the builder wrote it in build. A script the checks name
-// that is not written yet is the builder's to write.
+// that is not written yet is the builder's to write. A script an item of
+// the active locked checklist runs is locked too (lockedByChecklist).
 func lockedCheckFile(env *Env, path string) bool {
 	if !IsCheckFile(env.Root, path) {
 		return false
+	}
+	if lockedByChecklist(env, path) {
+		return true
 	}
 	s := env.State
 	s.mu.Lock()
@@ -206,6 +210,12 @@ func lockedCheckFile(env *Env, path string) bool {
 	}
 	_, ok := wf.CheckFiles[filepath.ToSlash(Rel(env.Root, path))]
 	return ok
+}
+
+// lockedByChecklist reports a check script an item of the active locked
+// checklist runs, held as it was at the lock or at its first pass.
+func lockedByChecklist(env *Env, path string) bool {
+	return IsCheckFile(env.Root, path) && env.State.checklistScript(Rel(env.Root, path))
 }
 
 // reCheckItem is one check under a plan's Checks heading: a list item whose

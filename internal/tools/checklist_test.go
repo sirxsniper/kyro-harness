@@ -76,7 +76,7 @@ func TestDraftRequestRetryFloor(t *testing.T) {
 
 func TestReadableSectionSkipsM1(t *testing.T) {
 	env, asked := clEnv(t, bigWords, "Build it now")
-	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, cmd] Bookings are saved: `sh -c 'exit 0'`", "- A2 [must, asked, run] The admin lists bookings"))
+	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, cmd] Bookings are saved: `sh -c 'test -d .'`", "- A2 [must, asked, run] The admin lists bookings"))
 	if r := approveCL(t, env, ".kyro/plans/shop.md", "now"); r.IsError || len(*asked) != 1 {
 		t.Fatalf("%+v", r)
 	}
@@ -119,7 +119,7 @@ func TestHeadlessLocksByItself(t *testing.T) {
 
 func TestKeepThenWorkflowActivates(t *testing.T) {
 	env, _ := clEnv(t, bigWords, "Keep it for later")
-	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, cmd] Bookings are saved: `sh -c 'exit 0'`"))
+	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, cmd] Bookings are saved: `sh -c 'test -d .'`"))
 	r := approveCL(t, env, ".kyro/plans/shop.md", "keep")
 	if v := env.State.Checklist(); r.IsError || v == nil || v.Active {
 		t.Fatalf("kept: %+v", v)
@@ -133,7 +133,7 @@ func TestKeepThenWorkflowActivates(t *testing.T) {
 	if v == nil || !v.Active || v.Find("A1") == nil {
 		t.Fatalf("activated: %+v", v)
 	}
-	if _, wf := env.State.Snapshot(); !slices.Contains(wf.Checks, "sh -c 'exit 0'") {
+	if _, wf := env.State.Snapshot(); !slices.Contains(wf.Checks, "sh -c 'test -d .'") {
 		t.Fatalf("held command in the workflow's checks: %v", wf.Checks)
 	}
 }
@@ -237,6 +237,7 @@ func TestHeldSurvivesProofAndFlagDrops(t *testing.T) {
 	if !slices.Contains(ProjectChecks(env), "sh -c 'exit 0'") {
 		t.Fatal("held command dropped after the proof")
 	}
+	env.Ask = nil // no one to ask: the model's flag stands
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "flag", "item": "A2", "reason": "needs your router to test"}); r.IsError {
 		t.Fatalf("flag: %+v", r)
 	}
@@ -247,20 +248,20 @@ func TestHeldSurvivesProofAndFlagDrops(t *testing.T) {
 
 func TestHeldInWorkflowChecks(t *testing.T) {
 	env, _ := clEnv(t, bigWords, "Build it with a workflow", "Approve")
-	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, cmd] Bookings are saved: `sh -c 'exit 0'`")+"## Checks\n- `true`: it runs\n")
+	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, cmd] Bookings are saved: `sh -c 'test -d .'`")+"## Checks\n- `true`: it runs\n")
 	approveCL(t, env, ".kyro/plans/shop.md", "workflow")
 	if r := run(t, env, WorkflowTool{}, map[string]any{"action": "start", "plan_file": ".kyro/plans/shop.md"}); r.IsError {
 		t.Fatalf("%+v", r)
 	}
 	_, wf := env.State.Snapshot()
-	if !slices.Contains(wf.Checks, "sh -c 'exit 0'") || !slices.Contains(wf.Checks, "true") {
+	if !slices.Contains(wf.Checks, "sh -c 'test -d .'") || !slices.Contains(wf.Checks, "true") {
 		t.Fatalf("checks: %v", wf.Checks)
 	}
 	// The running workflow's re-approval keeps it (adoptPlanChecksLocked).
-	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, cmd] Bookings are saved: `sh -c 'exit 0'`")+"## Checks\n- `true`: it runs\n- `sh -c 'exit 0 '`: more\n")
+	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, cmd] Bookings are saved: `sh -c 'test -d .'`")+"## Checks\n- `true`: it runs\n- `sh -c 'test -d . '`: more\n")
 	approveCL(t, env, ".kyro/plans/shop.md", "")
 	_, wf = env.State.Snapshot()
-	if !slices.Contains(wf.Checks, "sh -c 'exit 0'") {
+	if !slices.Contains(wf.Checks, "sh -c 'test -d .'") {
 		t.Fatalf("after re-approval: %v", wf.Checks)
 	}
 }
@@ -296,11 +297,11 @@ func TestProveRunPicturesCommandCodeAndSrc(t *testing.T) {
 	if r := prove("P1", "#2"); r.IsError {
 		t.Fatalf("acted picture: %+v", r)
 	}
-	if r := prove("P2", "`sh -c 'exit 0'`"); !r.IsError || !strings.Contains(r.Content, "has not run in verify") {
+	if r := prove("P2", "`sh -c 'test -d .'`"); !r.IsError || !strings.Contains(r.Content, "has not run in verify") {
 		t.Fatalf("not run: %+v", r)
 	}
-	run(t, env, Verify{}, map[string]any{"checks": []any{"sh -c 'exit 0'"}})
-	if r := prove("P2", "`sh -c 'exit 0'`"); r.IsError {
+	run(t, env, Verify{}, map[string]any{"checks": []any{"sh -c 'test -d .'"}})
+	if r := prove("P2", "`sh -c 'test -d .'`"); r.IsError {
 		t.Fatalf("run in verify: %+v", r)
 	}
 	notes := filepath.Join(env.Root, "FIX-NOTES.md")
@@ -409,6 +410,7 @@ func TestProposeInteractiveHeadlessAndLimit(t *testing.T) {
 
 func TestFlagCap(t *testing.T) {
 	env, _ := clEnv(t, bigWords)
+	env.Ask = nil // no one to ask: flagged by the model's word, a third at most
 	var items []checklist.Item
 	for _, id := range []string{"A1", "A2", "A3", "A4", "A5", "A6"} {
 		items = append(items, checklist.Item{ID: id, Must: true, Proof: "run"})
@@ -483,7 +485,7 @@ func TestRestoreFromApprovalsAndTamper(t *testing.T) {
 	}
 }
 
-func TestCriticAddsTwoRoundsAtMost(t *testing.T) {
+func TestCriticOneRound(t *testing.T) {
 	env, _ := clEnv(t, bigWords, "Build it now")
 	calls := 0
 	env.Complete = func(ctx context.Context, system, prompt string) (string, error) {
@@ -496,22 +498,18 @@ func TestCriticAddsTwoRoundsAtMost(t *testing.T) {
 	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, run] Bookings work"))
 	approveCL(t, env, ".kyro/plans/shop.md", "now")
 	v := env.State.Checklist()
-	if calls != 2 || v.Find("X1") == nil || v.Find("X2") == nil || v.Reviewed != "a fresh reviewer" {
+	if calls != 1 || v.Find("X1") == nil || v.Find("X2") != nil || v.Reviewed != "a fresh reviewer" {
 		t.Fatalf("calls %d: %v", calls, v.Render(checklist.Box))
 	}
 }
 
 func TestCriticFallbacks(t *testing.T) {
-	// No helper: the model checks its own list, once.
+	// No helper: the box comes at once and says it was not checked.
 	env, asked := clEnv(t, bigWords, "Build it now")
 	env.Complete = nil
 	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, run] Bookings work"))
-	r := approveCL(t, env, ".kyro/plans/shop.md", "now")
-	if !r.IsError || !strings.Contains(r.Content, "No helper can check the checklist") {
-		t.Fatalf("self review: %+v", r)
-	}
-	if r := approveCL(t, env, ".kyro/plans/shop.md", "now"); r.IsError || len(*asked) != 1 || !strings.Contains((*asked)[0].Show, "the model itself") {
-		t.Fatalf("once: %+v", r)
+	if r := approveCL(t, env, ".kyro/plans/shop.md", "now"); r.IsError || len(*asked) != 1 || !strings.Contains((*asked)[0].Show, "Not checked for what is missing: no helper model could start") {
+		t.Fatalf("no helper: %+v\n%s", r, (*asked)[0].Show)
 	}
 	// A helper that fails, or answers junk: a note, no stall.
 	for _, c := range []struct {
@@ -538,22 +536,31 @@ func TestCriticFallbacks(t *testing.T) {
 	}
 }
 
-// Change it: from then on what the user asked stands; no critic puts
-// anything back.
-func TestSeenChangesStand(t *testing.T) {
-	env, asked := clEnv(t, bigWords, "Change it", "Build it now")
+// Change it (B2): what the user names stands, applied by Kyro; what the
+// model's rewrite drops that they did not name is put back.
+func TestChangeItMarksStand(t *testing.T) {
+	env, asked := clEnv(t, bigWords, "Remove AUTH.reset, keep the rest", "Build it now")
 	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, run] Bookings work"))
 	r := approveCL(t, env, ".kyro/plans/shop.md", "now")
-	if !r.IsError || !strings.Contains(r.Content, "The checklist they saw is below") {
+	if !r.IsError || !strings.Contains(r.Content, "Kyro applies what they said of the checklist's items itself (removed AUTH.reset)") {
 		t.Fatalf("changes asked: %+v", r)
 	}
-	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, run] Bookings work", "- AUTH.mfa [left out] not asked"))
+	// The model sends the plan back with its own item alone.
+	writePlan(t, env, "shop.md", sectionPlan("- A1 [must, asked, run] Bookings work"))
 	if r := approveCL(t, env, ".kyro/plans/shop.md", "now"); r.IsError {
 		t.Fatalf("%+v", r)
 	}
 	v := env.State.Checklist()
-	if v.Find("AUTH.hash") != nil || len(*asked) != 2 {
-		t.Fatalf("what the user removed came back: %s", v.Render(checklist.Box))
+	if v.Find("AUTH.reset") != nil || v.Find("AUTH.hash") == nil || len(*asked) != 2 {
+		t.Fatalf("the user's removal, the rest back: %s", v.Render(checklist.Box))
+	}
+	for _, lo := range v.LeftOut {
+		if lo.Why == "you asked" && lo.ID != "AUTH.reset" {
+			t.Fatalf("%s said to be the user's choice", lo.ID)
+		}
+	}
+	if v.By != "you" || v.Counts().Must < 15 {
+		t.Fatalf("locked: %s", v.Render(checklist.Box))
 	}
 }
 

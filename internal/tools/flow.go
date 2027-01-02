@@ -441,11 +441,11 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 	case "checks":
 		return changeChecks(ctx, env, args)
 	case "prove":
-		return proveItem(env, args)
+		return proveItems(env, args)
 	case "propose":
 		return proposeItem(ctx, env, args)
 	case "flag":
-		return flagItem(env, args)
+		return flagItem(ctx, env, args)
 	case "status":
 		_, wf := s.Snapshot()
 		list := checklistStatus(env)
@@ -1111,6 +1111,9 @@ func heldByPhase(env *Env, path, real string, scratch, linked bool) (Result, boo
 	for _, p := range []string{path, inRoot(env, real)} {
 		if lockedCheckFile(env, p) {
 			rel := Rel(env.Root, p)
+			if lockedByChecklist(env, p) {
+				return errResult("%s is the check script of an item of the locked checklist, and it stays as it was locked: a changed script proves nothing. If it tests the wrong thing, write the corrected check as %s and propose the item with it (workflow action propose, result: the item's line with the new command, and reason): only the user can approve it.", rel, nextCheckName(env.Root, rel)), true
+			}
 			if env.Sub != "" { // a step agent: the checks are not its to change
 				return errResult("%s is a check script the approved plan's checks run, and only the user can change it. If it tests the wrong thing, write the corrected check as %s, say in your report which check is wrong and why, and finish the rest of your task: %s.", rel, nextCheckName(env.Root, rel), correctedThen(env, "this one")), true
 			}

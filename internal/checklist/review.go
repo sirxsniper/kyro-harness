@@ -106,12 +106,6 @@ func ApplyCritic(l *List, reply string) CriticResult {
 	return r
 }
 
-// SelfReview is the critic's task given to the main model when no helper
-// can start: it adds what is missing to its own section, once.
-func SelfReview(rel string) string {
-	return "[Kyro] No helper can check the checklist here, so check it yourself once before the user sees it: for each thing the user asked for, or that this kind of work always needs, that no item covers, add an item line to the ## Checklist section of " + rel + "; give an item that names a version, command or setting of an outside product the page you read (src). Never remove or weaken an item. Then call approve_plan again."
-}
-
 // The audit: once nothing is open, a fresh judge checks each must item
 // against the result, without the statuses.
 
@@ -133,7 +127,7 @@ func AuditTask(words string, l *List, howToRun string) string {
 	}
 	b.WriteString("The items:\n")
 	for _, it := range l.Items {
-		if !it.Must || it.Proof == ProofUser || it.Status == Blocked || it.Status == Skipped {
+		if !Audited(it) {
 			continue
 		}
 		line := fmt.Sprintf("- %s: %s (proven by %s", it.ID, it.Text, ProofWord(it))
@@ -142,6 +136,9 @@ func AuditTask(words string, l *List, howToRun string) string {
 			line += ": `" + it.Cmd + "`"
 		case it.Evidence != "":
 			line += ": " + cut(it.Evidence, 120)
+		}
+		if it.Pin != "" {
+			line += `; the line reads "` + cut(it.Pin, 120) + `"`
 		}
 		if len(it.Sources) > 0 {
 			line += "; source " + strings.Join(it.Sources, ", ")
@@ -152,9 +149,30 @@ func AuditTask(words string, l *List, howToRun string) string {
 	return b.String()
 }
 
+// Audited are the must items an audit asks about: those Kyro checks that
+// are not blocked or skipped.
+func Audited(it Item) bool {
+	return it.Must && it.Proof != ProofUser && it.Status != Blocked && it.Status != Skipped
+}
+
+// AuditCovers is how many of the items asked about a reply covers, of how
+// many.
+func AuditCovers(got map[string]AuditItem, l *List) (covered, asked int) {
+	for _, it := range l.Items {
+		if Audited(it) {
+			asked++
+			if _, ok := got[it.ID]; ok {
+				covered++
+			}
+		}
+	}
+	return covered, asked
+}
+
 // ParseAudit reads an auditor's reply: the last JSON object in it with an
-// items list. ok is false when there is none, or it covers fewer than half
-// of the items asked about; IDs not on the list are ignored.
+// items list. ok is false when there is none or it names no item of the
+// list; IDs not on the list are ignored. An item it does not cover is not
+// audited (AuditCovers), never passed.
 func ParseAudit(reply string, l *List) (map[string]AuditItem, bool) {
 	var got struct {
 		Items []AuditItem `json:"items"`
@@ -176,17 +194,11 @@ func ParseAudit(reply string, l *List) (map[string]AuditItem, bool) {
 		return nil, false
 	}
 	out := map[string]AuditItem{}
-	asked := 0
-	for _, it := range l.Items {
-		if it.Must && it.Proof != ProofUser && it.Status != Blocked && it.Status != Skipped {
-			asked++
-		}
-	}
 	for _, a := range got.Items {
-		if it := l.Find(a.ID); it != nil {
+		if it := l.Find(a.ID); it != nil && Audited(*it) {
 			a.ID = it.ID
 			out[it.ID] = a
 		}
 	}
-	return out, len(out)*2 >= asked && len(out) > 0
+	return out, len(out) > 0
 }

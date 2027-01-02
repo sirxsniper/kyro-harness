@@ -160,7 +160,10 @@ func ParseLine(line, from string) (it Item, left bool, ok bool) {
 		}
 	}
 	out := text
-	if c := reCode.FindStringSubmatch(text); c != nil {
+	// Only an item proven by running takes a command: in a code, pictures
+	// or user item the backticks name a file or a page ("hashed in
+	// `src/auth.ts`"), which stays in its text.
+	if c := reCode.FindStringSubmatch(text); c != nil && (proof == "" || proof == ProofCmd || proof == ProofRun) {
 		it.Cmd = strings.TrimSpace(c[1])
 		out = strings.Replace(out, c[0], "", 1)
 	}

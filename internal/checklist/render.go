@@ -105,7 +105,10 @@ func (l *List) box() string {
 	for _, n := range l.Notes {
 		b.WriteString(n + "\n")
 	}
-	if l.Reviewed != "" {
+	switch {
+	case strings.HasPrefix(l.Reviewed, "not checked: "):
+		b.WriteString("Not checked for what is missing: " + strings.TrimPrefix(l.Reviewed, "not checked: ") + ".\n")
+	case l.Reviewed != "":
 		b.WriteString("Checked for what is missing by " + l.Reviewed + ".\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
@@ -185,15 +188,18 @@ func orWord(s, def string) string {
 // count, never the model's.
 func (l *List) block() string {
 	c := l.Counts()
-	checkable := c.Must - c.ForYou
+	// Items skipped with the user's OK are no longer counted.
+	checkable := c.Must - c.ForYou - c.Skipped
+	agreed := ""
+	if l.Audit == "passed" {
+		agreed = "; a fresh audit agreed"
+	}
 	var b strings.Builder
 	switch {
-	case c.Proven == checkable && c.ForYou == 0 && l.Audit == "passed":
-		fmt.Fprintf(&b, "Checklist (Kyro): all %d must items proven after the last change; a fresh audit agreed.", c.Must)
 	case c.Proven == checkable && c.ForYou == 0:
-		fmt.Fprintf(&b, "Checklist (Kyro): all %d must items proven after the last change.", c.Must)
+		fmt.Fprintf(&b, "Checklist (Kyro): all %d must items proven after the last change%s.", checkable, agreed)
 	case c.Proven == checkable:
-		fmt.Fprintf(&b, "Checklist (Kyro): the %d must items Kyro can check are proven after the last change; %d for you to check.", checkable, c.ForYou)
+		fmt.Fprintf(&b, "Checklist (Kyro): the %d must items Kyro can check are proven after the last change%s; %d for you to check.", checkable, agreed, c.ForYou)
 	default:
 		fmt.Fprintf(&b, "Checklist (Kyro): %d of %d must items proven after the last change.", c.Proven, checkable)
 		if c.ForYou > 0 {

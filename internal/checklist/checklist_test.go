@@ -197,7 +197,7 @@ func TestFloorFactsStayInTheirShape(t *testing.T) {
 		has     []string
 		maxMust int
 	}{
-		{"Set me up a Postgres server, fully updated", []string{"DATA.", "AUTH.", "SEC.", "U."}, []string{"SVC.pkg", "O.before"}, 20},
+		{"Set me up a Postgres server, fully updated", []string{"DATA.", "AUTH.", "SEC.", "U."}, []string{"SVC.pkg", "O.access"}, 20},
 		{"build me a full LXC updated with Jellyfin on it and a strong password for the admin account", []string{"AUTH.", "SEC.", "ADM.", "DATA."}, []string{"LXC.template", "LXC.update"}, 25},
 		{"I can't log in to Windows since the update and I don't know why, the password is refused", []string{"AUTH.", "SEC.", "U."}, []string{"T.backup", "WIN.evidence"}, 16},
 		{"build me a full website with an admin dashboard", nil, []string{"AUTH.authz", "ADM.roles", "UI.look"}, 40},
@@ -330,10 +330,16 @@ func TestDroppedItemsBack(t *testing.T) {
 	if !slices.ContainsFunc(l.Notes, func(n string) bool { return strings.HasPrefix(n, "Kyro added: ") }) {
 		t.Fatal("no note of what Kyro added")
 	}
-	// After the user has seen it, what the draft dropped is left out as asked.
-	l = Merge(MergeIn{Draft: draftOf("- A1 [must, asked, run] Bookings work"), Floor: floor, Seen: true, Words: "x"})
-	if l.Find("AUTH.hash") != nil || !slices.ContainsFunc(l.LeftOut, func(x Left) bool { return x.ID == "AUTH.hash" && x.Why == "you asked" }) {
-		t.Fatalf("after seen: %v %v", ids(l), l.LeftOut)
+	// Only the user's own marks take a catalog item out, and only it is
+	// "you asked".
+	ApplyMarks(l, Marks{Remove: []string{"AUTH.hash"}})
+	if l.Find("AUTH.hash") != nil || l.Find("AUTH.session") == nil || !slices.ContainsFunc(l.LeftOut, func(x Left) bool { return x.ID == "AUTH.hash" && x.Why == "you asked" }) {
+		t.Fatalf("after the mark: %v %v", ids(l), l.LeftOut)
+	}
+	for _, lo := range l.LeftOut {
+		if lo.Why == "you asked" && lo.ID != "AUTH.hash" {
+			t.Fatalf("%s said to be the user's choice", lo.ID)
+		}
 	}
 }
 
@@ -348,10 +354,6 @@ func TestLeftOutCap(t *testing.T) {
 	l := Merge(MergeIn{Draft: draftOf(append(lines, "- A1 [must, asked, run] x y z")...), Floor: floor})
 	if len(l.LeftOut) != 0 || l.Find("AUTH.hash") == nil {
 		t.Fatalf("left-outs over a third stand: %v", l.LeftOut)
-	}
-	l = Merge(MergeIn{Draft: draftOf(append(lines, "- A1 [must, asked, run] x y z")...), Floor: floor, Seen: true})
-	if len(l.LeftOut) == 0 {
-		t.Fatal("after seen the marks stand")
 	}
 	one := Merge(MergeIn{Draft: draftOf("- A1 [must, asked, run] x y z", "- AUTH.reset [left out] one admin resets"), Floor: floor})
 	if one.Find("AUTH.reset") != nil || len(one.LeftOut) != 1 {
@@ -369,9 +371,11 @@ func TestTierAndProofRestored(t *testing.T) {
 	if it.Proof != ProofRun {
 		t.Fatalf("a cmd item with no command is run: %+v", it)
 	}
-	l = Merge(MergeIn{Draft: draftOf("- A1 [must, asked, run] x y z", "- AUTH.authz [nice, user] rights"), Floor: webFloor(), Seen: true})
-	if it := l.Find("AUTH.authz"); it.Must || it.Proof != ProofUser {
-		t.Fatalf("after seen the tiers stand: %+v", it)
+	// The user's own tier stands (their mark), the model's does not.
+	l = Merge(MergeIn{Draft: draftOf("- A1 [must, asked, run] x y z", "- AUTH.authz [nice, user] rights"), Floor: webFloor()})
+	ApplyMarks(l, Marks{Nice: []string{"AUTH.authz"}})
+	if it := l.Find("AUTH.authz"); it.Must || it.Proof != ProofRun {
+		t.Fatalf("the user's tier, the catalog's proof: %+v", it)
 	}
 }
 
@@ -450,7 +454,7 @@ func TestBrokenDraftFloorAndSeenKeepsPrev(t *testing.T) {
 		t.Fatalf("floor plus request: %v", ids(l))
 	}
 	prev := Merge(MergeIn{Draft: draftOf("- A1 [must, asked, run] x y z"), Floor: floor})
-	again := Merge(MergeIn{Draft: draftOf("- junk"), Floor: floor, Seen: true, Prev: prev})
+	again := Merge(MergeIn{Draft: draftOf("- junk"), Floor: floor, Prev: prev})
 	if again.Find("A1") == nil || again.Find("R1") != nil {
 		t.Fatalf("after seen an unreadable section keeps the list seen: %v", ids(again))
 	}
@@ -536,6 +540,13 @@ func TestAuditParse(t *testing.T) {
 	got, ok := ParseAudit("I looked.\n```json\n{\"items\":[{\"id\":\"a1\",\"met\":false,\"evidence\":\"the test asserts nothing\"},{\"id\":\"A2\",\"met\":true,\"evidence\":\"ok\"},{\"id\":\"ZZ\",\"met\":false}]}\n```", l)
 	if !ok || len(got) != 2 || got["A1"].Met || !got["A2"].Met {
 		t.Fatalf("%v %v", ok, got)
+	}
+	if c, a := AuditCovers(got, l); c != 2 || a != 2 {
+		t.Fatalf("covers %d of %d", c, a)
+	}
+	half, ok := ParseAudit(`{"items":[{"id":"A2","met":true,"evidence":"ok"}]}`, l)
+	if c, a := AuditCovers(half, l); !ok || c != 1 || a != 2 {
+		t.Fatalf("a half reply: %v covers %d of %d", ok, c, a)
 	}
 	if _, ok := ParseAudit("all good!", l); ok {
 		t.Fatal("junk")

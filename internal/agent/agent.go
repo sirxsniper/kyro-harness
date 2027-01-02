@@ -2407,9 +2407,11 @@ func (a *Agent) turn(ctx context.Context, in Input, readOnly bool) (err error) {
 					continue
 				}
 			}
-			if a.sub == "" && !busy {
+			if a.sub == "" && (!busy || !a.cfg.Wakes) {
 				// The locked checklist: Kyro's rerun, at most two holds, one
-				// audit, then its own block at the end of the reply.
+				// audit, then its own block at the end of the reply. Where no
+				// screen wakes Kyro (headless, RPC) the reply ends the run and
+				// stops the agents still at work, so it is checked now too.
 				if note := a.checklistEnd(ctx, asking); note != "" {
 					draft = words
 					a.add(provider.Message{Role: "user", Content: note})
@@ -3274,6 +3276,7 @@ type pendingCall struct {
 	// what its result gets after it (the list Kyro locked at it).
 	system bool
 	clNote string
+	start  time.Time // when it started running
 }
 
 // run runs the call's tool. It touches nothing of the agent's, so calls
@@ -3287,6 +3290,7 @@ func (p *pendingCall) run(ctx context.Context) {
 		ctx = context.WithValue(ctx, scriptMarksKey{}, marks)
 	}
 	start := time.Now()
+	p.start = start
 	p.res = p.tool.Run(ctx, p.env, p.args)
 	p.took = time.Since(start)
 	marks.onto(p)
@@ -3619,7 +3623,14 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		a.state.NoteSystemChange() // the checklist's proofs before it are stale
 	}
 	if name == "run_shell_command" {
-		a.state.NoteCommand(fmt.Sprint(args["command"]))
+		if !res.IsError { // a command that failed turned nothing off
+			a.state.NoteCommand(fmt.Sprint(args["command"]))
+		}
+		if p.clNote == "" && !p.start.IsZero() {
+			// A command whose writes showed only once it ran (a generator, a
+			// script): gate B after it.
+			p.clNote = a.checklistAfterShell(p.start)
+		}
 	}
 	if p.clNote != "" {
 		res.Content += p.clNote

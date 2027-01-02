@@ -11,9 +11,9 @@ import (
 
 // Limits of a list.
 const (
-	MaxMust    = 30 // must items; needed items of rank 4, then 3, move to nice over it
+	MaxMust    = 25 // must items; needed items of rank 4, then 3, move to nice over it
 	MaxItems   = 60 // items in all (a flood guard)
-	MaxRequest = 12 // request sentences made into items when the draft has none asked
+	MaxRequest = 8  // request sentences made into items when the draft has none asked
 	MaxHeld    = 12 // distinct item commands that run in every verify
 )
 
@@ -88,11 +88,10 @@ func (l *List) WebOff() {
 type MergeIn struct {
 	Draft *Parsed // the model's section; nil or Bad() != "": Kyro's list stands
 	Floor *List
-	// Seen: the user answered "Change it" on this plan's box. From then on
-	// their changes stand: nothing dropped is put back, tiers and proofs
-	// stand, and Prev (the list they saw) stands when the section cannot be
-	// read.
-	Seen bool
+	// Prev is the list the user saw, when they answered "Change it": it
+	// stands when the changed section cannot be read. Their own changes are
+	// Marks, which Kyro applies itself (ApplyMarks): a model's rewrite never
+	// drops an item they did not name.
 	Prev *List
 	// Fetched reports a page read this session; LooksOnly a command that
 	// does nothing or only looks at files (nil: Kyro's own test only).
@@ -102,13 +101,29 @@ type MergeIn struct {
 }
 
 var (
-	reNoOp  = regexp.MustCompile(`(?i)^\s*(true|:|exit( 0)?|echo\b.*|printf\b.*|rem\b.*|#.*|write-host\b.*|write-output\b.*|cat\s+\S+|ls\b.*|dir\b.*|type\s+\S+|test -[ef] \S+|\[ -[ef] \S+ \])\s*$`)
+	reNoOp  = regexp.MustCompile(`(?i)^\s*(true|:|0|pass|exit(\s+0)?|echo\b.*|printf\b.*|rem\b.*|#.*|write-host\b.*|write-output\b.*|cat\s+\S+|ls\b.*|dir\b.*|type\s+\S+|test -[ef] \S+|\[ -[ef] \S+ \]|[\w.-]+\s+(--?version|version|-v|-V))\s*$`)
 	reHedge = regexp.MustCompile(`(?i)\b(i think|probably|should work|not sure|might need|i believe|tbd|assum\w*|maybe|i guess)\b`)
+	// reWrapped is a command run through a shell or an interpreter: its
+	// body is judged as the command.
+	reWrapped = regexp.MustCompile(`(?i)^\s*(?:(?:ba|z|da)?sh|cmd(?:\.exe)?|pwsh|powershell(?:\.exe)?|node|python3?|py|perl|ruby)(?:\s+-noprofile)?\s+(?:-c|/c|/k|-command|-e)\s+(.+?)\s*$`)
 )
 
-// NoOp reports a command that proves nothing: it does nothing, or only
-// prints or looks at a file.
-func NoOp(cmd string) bool { return reNoOp.MatchString(cmd) }
+// NoOp reports a command that proves nothing: it does nothing, only prints
+// or looks at a file or a version, also when a shell or an interpreter
+// runs it (sh -c 'exit 0', node -e 0, cmd /c exit 0).
+func NoOp(cmd string) bool {
+	for i := 0; i < 3; i++ {
+		if reNoOp.MatchString(cmd) {
+			return true
+		}
+		m := reWrapped.FindStringSubmatch(cmd)
+		if m == nil {
+			return false
+		}
+		cmd = strings.Trim(strings.TrimSpace(m[1]), `"'`)
+	}
+	return false
+}
 
 // Merge applies the merge rules to a draft (docs/checklist.md §2.4) and
 // returns the list the user sees.
@@ -122,7 +137,7 @@ func Merge(in MergeIn) *List {
 	note := func(s string) { l.Notes = append(l.Notes, s) }
 	usable := in.Draft != nil && in.Draft.Bad() == ""
 	switch {
-	case !usable && in.Seen && in.Prev != nil:
+	case !usable && in.Prev != nil:
 		p := in.Prev.Clone()
 		p.Notes = appendNew(p.Notes, "The changed section could not be read, so the list you saw stands.")
 		return p
@@ -176,32 +191,26 @@ func Merge(in MergeIn) *List {
 			left[strings.ToLower(lo.ID)] = true
 		}
 		// Rule 3: a draft that leaves out more than a third of the floor's
-		// must items has its marks ignored, before the user has seen it.
-		if !in.Seen {
-			mustFloor, leftMust := 0, 0
-			for _, f := range floor.Items {
-				if f.Must {
-					mustFloor++
-					if left[strings.ToLower(f.ID)] {
-						leftMust++
-					}
+		// must items has its marks ignored.
+		mustFloor, leftMust := 0, 0
+		for _, f := range floor.Items {
+			if f.Must {
+				mustFloor++
+				if left[strings.ToLower(f.ID)] {
+					leftMust++
 				}
 			}
-			if mustFloor > 0 && leftMust*3 > mustFloor {
-				note(fmt.Sprintf("Kyro ignored the draft's %d left-out marks: more than a third of its must items.", leftMust))
-				l.LeftOut, left = nil, map[string]bool{}
-			}
 		}
-		// Rule 2: what the draft dropped is put back, before the user has
-		// seen it; after, it is left out as they asked.
+		if mustFloor > 0 && leftMust*3 > mustFloor {
+			note(fmt.Sprintf("Kyro ignored the draft's %d left-out marks: more than a third of its must items.", leftMust))
+			l.LeftOut, left = nil, map[string]bool{}
+		}
+		// Rule 2: what the draft dropped is put back. Only the user's own
+		// marks (ApplyMarks) take a catalog item out.
 		var back []string
 		for _, f := range floor.Items {
 			id := strings.ToLower(f.ID)
 			if has[id] || left[id] {
-				continue
-			}
-			if in.Seen {
-				l.LeftOut = append(l.LeftOut, Left{ID: f.ID, Why: "you asked"})
 				continue
 			}
 			l.Items = append(l.Items, f)
@@ -210,30 +219,46 @@ func Merge(in MergeIn) *List {
 		if len(back) > 0 {
 			note("Kyro added: " + strings.Join(back, ", ") + " (the draft left them out)")
 		}
-		// Rule 4: before the user has seen it, a catalog item keeps its tier
-		// and the stronger of the two proofs.
-		if !in.Seen {
-			for i := range l.Items {
-				it := &l.Items[i]
-				f, ok := floorByID[strings.ToLower(it.ID)]
-				if !ok {
-					continue
-				}
-				if f.Must && !it.Must {
-					it.Must = true
-				}
-				if proofRank[f.Proof] > proofRank[it.Proof] {
-					it.Proof = f.Proof
-				}
-				for _, fl := range f.Flags {
-					it.addFlag(fl)
-				}
+		// Rule 4: a catalog item keeps its tier and its own proof kind. A
+		// command the draft gives it counts only where the catalog proves
+		// it by running (cmd or run); pictures, a file and line or the
+		// user stay as they are.
+		for i := range l.Items {
+			it := &l.Items[i]
+			f, ok := floorByID[strings.ToLower(it.ID)]
+			if !ok {
+				continue
+			}
+			if f.Must && !it.Must {
+				it.Must = true
+			}
+			runs := f.Proof == ProofCmd || f.Proof == ProofRun
+			if !runs || proofRank[f.Proof] > proofRank[it.Proof] {
+				it.Proof = f.Proof
+			}
+			if !runs {
+				it.Cmd = ""
+			}
+			for _, fl := range f.Flags {
+				it.addFlag(fl)
 			}
 		}
 	}
-	// Rule 5: the request's own sentences when no item is asked.
+	// Rule 5: the request's own sentences when no item is asked, with IDs
+	// no other item has.
 	if !slices.ContainsFunc(l.Items, func(it Item) bool { return it.Asked }) {
-		l.Items = append(RequestItems(in.Words), l.Items...)
+		req := RequestItems(in.Words)
+		n := 0
+		for i := range req {
+			for {
+				n++
+				if id := "R" + itoa(n); l.Find(id) == nil {
+					req[i].ID = id
+					break
+				}
+			}
+		}
+		l.Items = append(req, l.Items...)
 	}
 	// Rule 6: commands that prove nothing go; a cmd item with none is run.
 	for i := range l.Items {
@@ -261,18 +286,43 @@ func Merge(in MergeIn) *List {
 			}
 		}
 		it.Sources = kept
-		// Rule 9: a hedge on the line means it rests on a guess.
-		if reHedge.MatchString(it.Text) {
+		// Rule 9: a hedge on a line the model wrote means it rests on a
+		// guess (the catalog's own words are no guess).
+		if it.From == "model" && reHedge.MatchString(it.Text) {
 			it.addFlag(FlagSrc)
 		}
 	}
-	// Rule 10, then rule 7.
-	if len(l.Items) > MaxItems {
-		note(fmt.Sprintf("Only the first %d items are kept.", MaxItems))
-		l.Items = l.Items[:MaxItems]
+	// Rule 10, then rule 7: over the flood guard the draft's own items go
+	// first, the last listed first, so the catalog's and the request's stay.
+	if over := len(l.Items) - MaxItems; over > 0 {
+		var cut []string
+		for i := len(l.Items) - 1; i >= 0 && over > 0; i-- {
+			if l.Items[i].From == "model" {
+				cut = append(cut, l.Items[i].ID)
+				l.Items = slices.Delete(l.Items, i, i+1)
+				over--
+			}
+		}
+		if over > 0 {
+			l.Items = l.Items[:MaxItems]
+		}
+		slices.Reverse(cut)
+		if len(cut) > 0 {
+			note(fmt.Sprintf("Only %d items are kept: the draft's last %d are cut (%s).", MaxItems, len(cut), idList(cut, 8)))
+		} else {
+			note(fmt.Sprintf("Only the first %d items are kept.", MaxItems))
+		}
 	}
 	capMust(l)
 	return l
+}
+
+// idList is a list of IDs: the first n, then how many more.
+func idList(ids []string, n int) string {
+	if len(ids) <= n {
+		return strings.Join(ids, ", ")
+	}
+	return strings.Join(ids[:n], ", ") + fmt.Sprintf(" and %d more", len(ids)-n)
 }
 
 // capMust moves needed items of rank 4, then 3, to nice, the last listed
@@ -304,16 +354,37 @@ func capMust(l *List) {
 	}
 }
 
-var reSentence = regexp.MustCompile(`[.!?]+\s+|\n+`)
+var (
+	reSentence = regexp.MustCompile(`[.!?]+\s+|[.!?]+$|\n+`)
+	// reTaskVerb is a sentence that asks for something: one with none
+	// ("How is everything going", "I will go to sleep") is talk, no item.
+	reTaskVerb = rx(`\b(build|make|create|add|set ?up|install|configure|fix|repair|solve|find|write|deploy|update|upgrade|migrate|move|remove|delete|show|list|allow|support|include|needs?|want|must|should|manage|book|pay|log ?in|sign ?up|send|store|save|keep|export|import|run|start|stop|restart|back ?up|restore|secure|protect|monitor|connect|reach|use|do|get|give|put|check|test|track|edit|change|host|serve|handle|display|upload|download|convert|generate|schedule|notify|email)\b`)
+	// reAsking is a question about how things are ("How is it going?"),
+	// not a request: "Can you fix it?" asks for work and is one.
+	reAsking = rx(`^\W*(how|what|why|when|where|who|which|is|are|was|were|does|did|has|have)\b`)
+)
 
 // RequestItems are the request's own sentences as asked items: those of
-// at least 3 words, at most MaxRequest, the rest in one more.
+// at least 3 words that ask for something (a task verb, and no question
+// about how things are), at most MaxRequest, the rest in one more. words
+// is the user's first message: what they write later is talk about the
+// work.
 func RequestItems(words string) []Item {
 	var out []Item
 	var rest bool
-	for _, s := range reSentence.Split(words, -1) {
+	idx := reSentence.FindAllStringIndex(words, -1)
+	start := 0
+	for i := 0; i <= len(idx); i++ {
+		end, delim := len(words), ""
+		if i < len(idx) {
+			end, delim = idx[i][0], words[idx[i][0]:idx[i][1]]
+		}
+		s := words[start:end]
+		if i < len(idx) {
+			start = idx[i][1]
+		}
 		s = strings.TrimSpace(strings.Trim(strings.TrimSpace(s), ".!?-*"))
-		if len(strings.Fields(s)) < 3 {
+		if len(strings.Fields(s)) < 3 || !reTaskVerb.MatchString(s) || strings.Contains(delim, "?") && reAsking.MatchString(s) {
 			continue
 		}
 		if len(out) == MaxRequest {

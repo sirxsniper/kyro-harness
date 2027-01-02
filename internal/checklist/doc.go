@@ -12,7 +12,7 @@
 // session (package tools):
 //
 //	l := state.Checklist()      // *checklist.List, a copy; nil when there is none
-//	state.DropChecklist(why)    // /checklist off: the user's way to drop it
+//	agent.DropChecklist(why)    // /checklist off: drops it and writes the session log
 //
 // On a list (this package):
 //
@@ -37,5 +37,7 @@
 // in a project file, and only Kyro's own code sets a status. The model can
 // prove an item (through verify, pictures, a file and line, a page it read),
 // propose a change (applied only on the user's yes), or flag an item it
-// cannot do here (listed as blocked, never passed).
+// cannot do here (the user agrees, or with no one to ask it is listed as
+// blocked; never passed). Before the lock the user's own marks on the
+// list they saw (Change it) are applied by Kyro (ParseMarks, ApplyMarks).
 package checklist

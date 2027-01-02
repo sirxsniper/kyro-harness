@@ -61,11 +61,9 @@ type Item struct {
 	Evidence string    `json:"evidence,omitempty"` // what proved it
 	Sources  []string  `json:"sources,omitempty"`  // pages read this session that it rests on
 	Why      string    `json:"why,omitempty"`      // blocked, skipped, reopened or not researched: why
-	// ReopenedAt is when the audit reopened it, and ReopenSum the command
-	// and the project files it names as they were then: a pass of the same
-	// command on the same files does not prove it again.
+	// ReopenedAt is when the audit reopened it: nothing proves it again
+	// until the work changed after that.
 	ReopenedAt time.Time `json:"reopened_at,omitzero"`
-	ReopenSum  string    `json:"reopen_sum,omitempty"`
 	// Late: a before item proven only after the first change.
 	Late bool `json:"late,omitempty"`
 	// Pin is the line a code item was proven by, as it read: the item goes
@@ -226,7 +224,7 @@ func (l *List) Line() string {
 		return ""
 	}
 	c := l.Counts()
-	parts := []string{fmt.Sprintf("%d/%d must", c.Proven, c.Must-c.ForYou)}
+	parts := []string{fmt.Sprintf("%d/%d must", c.Proven, c.Must-c.ForYou-c.Skipped)}
 	if c.Blocked > 0 {
 		parts = append(parts, fmt.Sprintf("%d blocked", c.Blocked))
 	}

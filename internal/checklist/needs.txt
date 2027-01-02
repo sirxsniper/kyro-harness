@@ -88,6 +88,9 @@ fact nesting           : \bdocker\b|nesting|\bnfs\b|\bsmb\b|\bcifs\b|\bgpu\b|pas
 fact corrupt           : corrupt\w*|\bsfc\b|\bdism\b|missing (dll|system file)|\bbsod\b|blue screen
 fact exposed  PRX      : (reachable|available|open|accessible) (from|on|to) (the )?(internet|outside|anywhere|public)|\bpublic(ly)? (url|address|site|access)|\bexpose\w*|from outside|my domain|\bport forward\w*
 fact backend           : \bservers?\b|\bbackend\b|\bapis?\b|\bdatabase\b|\bdb\b|\blog ?in\b|\bsign ?(in|up)\b|\baccounts?\b|\badmin\w*|\bdeploy\w*|\bproduction\b|\bhosting\b
+# existing: something is there already to back up first (a new machine has
+# nothing, so O.before is for changing what exists).
+fact existing          : \b(existing|already|upgrad\w*|migrat\w*|replac\w*|reinstall\w*|my (current|old|router|nas|server|pc|computer|laptop|proxmox|host|network|firewall|setup|lxc|vm|container|database|site)s?)\b|\bthe (current|old) \w+
 fact local             : \bthis (pc|computer|machine|laptop)\b|\bmy (own )?(pc|computer|laptop|desktop)\b|\blocally\b|\blocalhost\b
 
 # ---- universal: every build ----------------------------------------------
@@ -101,7 +104,7 @@ U.ci      | 4 | N | code | -      | -        | A CI config and a formatter confi
 
 # ---- universal: every ops task --------------------------------------------
 
-O.before  | 1 | M | cmd  | before | -        | A snapshot, backup or restore point of anything that exists already, made before it is changed
+O.before  | 1 | M | cmd  | before | existing | A snapshot, backup or restore point of anything that exists already, made before it is changed
 O.access  | 1 | M | cmd  | -      | -        | Access is never lost: console or out-of-band access kept while SSH, firewall or network change, and the new access tested before the old one is closed
 O.secrets | 1 | M | cmd  | -      | -        | Secrets are generated strong and kept in a root-only file or a secret store (a command shows its owner and mode), never in scripts, shell history, logs or chat
 O.script  | 3 | M | code | -      | -        | The steps are saved as a script or an exact command list that is safe to run again

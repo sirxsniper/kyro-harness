@@ -180,7 +180,7 @@ func (m *model) cmdChecklist(args string) tea.Cmd {
 		}
 		return tea.Sequence(gap, m.emit(checklistBlock(l)))
 	case "off", "drop":
-		if !m.a.State().DropChecklist("you dropped it with /checklist off") {
+		if !m.a.DropChecklist("you dropped it with /checklist off") {
 			return m.say("No checklist to drop.", "info")
 		}
 		m.sideAt, m.statusAt = time.Time{}, time.Time{}

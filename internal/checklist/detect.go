@@ -17,32 +17,55 @@ type Shape struct {
 
 // The classifier's patterns: Go RE2, case-insensitive, over the user's
 // words. Calibrated on the 46 bench tasks (none fires), the owner's own
-// prompts (every one fires, typos included) and about 30 ordinary
-// developer prompts (none is strong): see detect_test.go.
+// prompts (every one fires, typos included), the reviews' big tasks and
+// about 50 ordinary developer prompts (none is strong): see
+// checklist_test.go.
 var (
-	reSYS     = rx(`\b(win(dows|odws|dos|10|11)|pc|computer|laptop|servers?|services?|backups?|network|wi-?fi|internet|dns|printer|drivers?|boot|updates?|scheduled tasks?|task scheduler|nas|router|vm|lxc|containers?|proxmox|docker|nginx|apache|database|postgres\w*|mysql|ssh|vpn|firewall|disks?|drives?)\b`)
-	reUNKNOWN = rx(`\b((don'?t|do not) know (why|what|how)|i (do not|don'?t) know|no idea|not sure why|stopped working|(has|have) stopped|suddenly|out of nowhere)\b`)
+	reSYS = rx(`\b(win(dows|odws|dos|10|11)|pc|computer|laptop|servers?|services?|backups?|network|wi-?fi|internet|dns|printer|drivers?|boot|updates?|scheduled tasks?|task scheduler|nas|router|vm|lxc|containers?|proxmox|docker|nginx|apache|database|postgres\w*|mysql|ssh|vpn|firewall|disks?|drives?)\b`)
+	// reUNKNOWN: the cause is not known. "I don't know" counts only of the
+	// problem ("an issue I do not know", "I don't know why"), never of the
+	// user's doubt ("I don't know if this is right").
+	reUNKNOWN = rx(`\b((don'?t|do not) know (why|what|how to fix|the (cause|reason))|(issue|problem|error|fault)s?,? (that |which )?i (do not|don'?t) know|no idea (why|what)|not sure why|stopped working|(has|have) stopped|suddenly|out of nowhere)\b`)
 	reERRCODE = rx(`0x[0-9a-f]{8}|(^|[^\w])-?2147\d{6}\b|\bevent id \d+|\berror code\b|\bbsod\b|\bblue screen\b`)
 	reSYMPT   = rx(`\b(is (so |very |really |too )?slow|(so|very|really|too) slow|slow(s|ed)? down|runs? slow|freez\w*|keeps? (crashing|failing|freezing|dropping|rebooting|restarting|disconnecting|hanging))\b`)
 	reFIXV    = rx(`\b(fix|repair|solve|troubleshoot|diagnose|sort out|speed (it |this )?up)\b`)
 	rePROB    = rx(`\b(not working|broken|won'?t (start|boot|connect|open|load|run)|can'?t (connect|reach|boot|log ?in)|errors?|crash\w*|issues?|problems?|faults?|(fails|failed|failing) (to|at|on|when|every|since|with))\b|0x[0-9a-f]{8}`)
-	// reDEV is a fix of code: a test, the build, a page's button. It keeps
-	// an ordinary bug fix from being a troubleshooting task.
-	reDEV = rx(`\b(tests?|unit tests?|specs?|lint\w*|compil\w*|typo|readme|function|method|class|component|endpoint|button|css|migrations?|pull request|commit|branch|the build|stack trace|exception)\b`)
+	// reDEV is a task on code: a test, a build, a page, a toggle, the
+	// settings, a query, a file by its name. It keeps an ordinary bug fix
+	// from being a troubleshooting task, and a code change from being a
+	// setup.
+	reDEV = rx(`\b(tests?|unit tests?|specs?|lint\w*|compil\w*|typo|readme|function|method|class|component|endpoint|button|toggle|menu|pages?|settings|options?|(dark|light) mode|prompt|quer(y|ies)|apps?|css|migrations?|pull request|commit|branch|the (\w+ )?build|stack trace|exception)\b|\b[\w-]+\.(go|py|js|mjs|ts|tsx|jsx|rs|java|kt|rb|php|cs|cpp|c|h|json|ya?ml|toml|ini|md|sh|ps1|sql)\b`)
 
-	reOPSK = rx(`\b(lxc|proxmox|pve|docker|compose|kubernetes|k8s|reverse proxy|certificates?|vm|virtual machine|backups?|nas|vpn)\b|\bmigrat\w* (the |my |our |all )?(\w+ )?(data|database|server|site)s?\b`)
-	reOPSW = rx(`\b(servers?|services?|dns|cron|scheduled tasks?|systemd|firewall|postgres\w*|mysql|mariadb|nginx|redis|samba|wireguard|jellyfin|plex|nextcloud|home assistant|pi-?hole|mosquitto)\b`)
+	// reOPSK: a machine or a whole setup, a big ops task in itself. reOPSW:
+	// one service, big only with a word for a whole setup (reBIGC).
+	reOPSK = rx(`\b(lxc|proxmox|pve|kubernetes|k8s|reverse proxy|vm|virtual machine|nas|vpn|wireguard|openvpn)\b|\bmigrat\w* (the |my |our |all )?(\w+ )?(data|database|server|site)s?\b`)
+	reOPSW = rx(`\b(servers?|services?|dns|cron|scheduled tasks?|systemd|firewall|docker|compose|certificates?|backups?|postgres\w*|mysql|mariadb|nginx|redis|samba|jellyfin|plex|nextcloud|home assistant|pi-?hole|mosquitto)\b`)
 	// reSETV: setting up. build, make and create count only for a machine
 	// ("build me a full lxc"), never for a file or an image (reSETVM).
-	reSETV    = rx(`\b(set ?(me |it |this )?up|install|deploy|provision|configure)\b`)
-	reSETVM   = rx(`\b(build|make|create|spin up)\b(\s+[\w-]+){0,4}?\s+(servers?|hosts?|lxcs?|vms?|machines?|containers?|nas|cluster|box)\b`)
-	reBIGC    = rx(`\b(fully|properly|secure|production|updated|latest|up to date|from scratch|full)\b|with .{1,40} on it`)
-	reDEVOPS  = rx(`\b(dockerfile|docker build|docker image|image size|layers?|ci|pipeline|github actions|tests?|lint\w*|migration file)\b`)
-	reBIGK    = rx(`\b(web ?sites?|web ?apps?|dashboard|admin (panel|dashboard|area|pages?|section|site|ui)|online (shop|store)|web ?shop|e-?commerce|apis?|desktop app|pwa|game|library|cli|apps?|portal|saas|crm|platform|system)\b`)
-	reBUILDV  = rx(`\b(build|create|make|write|develop|code|design)\b`)
-	reBIGW    = rx(`\b(full|complete|whole|entire|from scratch|production|fully|multi-?page|end to end)\b|with (an? )?(admin|dashboard|log ?in|accounts|payments?)`)
-	reBUILDNO = rx(`\b(full|complete|whole|entire)\s+([\w-]+\s+)?(docs?|documentation|readme|tests?|test suite|changelog|comments?|list|log|report|path|name|output|text|review|refactor|rewrite|width|height|screen|size|stop)\b|\bfull[- ](width|height|screen|size|page)\b|\b(write|create|make|update)\s+(the\s+|a\s+)?(\w+\s+)?(docs?|documentation|readme|tests?|changelog)\b`)
-	reOFF     = rx(`\b(no|without( a)?|skip the) checklist\b`)
+	reSETV   = rx(`\b(set ?(me |it |this )?up|install|deploy|provision|configure)\b`)
+	reSETVM  = rx(`\b(build|make|create|spin up)\b(\s+[\w-]+){0,4}?\s+(servers?|hosts?|lxcs?|vms?|machines?|containers?|nas|cluster|box)\b`)
+	reBIGC   = rx(`\b(fully|properly|secure|production|updated|latest|up to date|from scratch|full|https|ssl|tls|nightly|daily|weekly|every (night|day|week|hour)|on boot|at boot|automatic(ally)?)\b|with .{1,40} on it`)
+	reDEVOPS = rx(`\b(dockerfile|docker build|docker image|image size|layers?|ci|pipeline|github actions|tests?|lint\w*|migration file|settings|options?|socket)\b|\b[\w-]+\.(go|py|js|ts|rs|java|rb|php|cs|json|toml|ini)\b`)
+
+	// A build: a thing to build, the object of the verb ("build me a full
+	// website"), and either a word for the whole of it or the features a
+	// big one has. reBIGK are things that are big in themselves (a website,
+	// a shop); reBIGK2 can be small (an app, a game, a CLI, an API), so
+	// whole, entire or complete alone do not make them big ("make the whole
+	// app work with the new api"), and features count only for a new one
+	// ("a REST API ... with auth and a Postgres database").
+	reBIGK    = rx(`\b(` + bigNouns + `)\b`)
+	reBIGK2   = rx(`\b(` + smallNouns + `)\b`)
+	reOBJ     = rx(`\b(?:build|create|make|write|develop|code|design|need|want|like)\s+(?:(?:me|us)\s+)?(?:(?:an?|the|my|our|one|some)\s+)?(?:[\w'-]+\s+){0,2}?(?:` + bigNouns + `|` + smallNouns + `)\b`)
+	reNEWOBJ  = rx(`\b(?:build|create|make|write|develop|code|design|need|want|like)\s+(?:(?:me|us)\s+)?(?:an?|one)\s+(?:[\w'-]+\s+){0,2}?(?:` + smallNouns + `)\b`)
+	reBIGW    = rx(`\b(full|from scratch|production|fully|multi-?page|end to end)\b|with (an? )?(admin|dashboard|log ?in|accounts|payments?)`)
+	reBIGW2   = rx(`\b(complete|whole|entire)\b`)
+	reFEATURE = rx(`\b(accounts?|payments?|admin|log ?-?in|sign ?-?up|auth\w*|database|db|sqlite|postgres\w*|dashboard|bookings?|booking|cart|checkout|orders|users|leaderboard|reports|inventory|notifications|roles|registration|subscriptions?)\b`)
+	reBUILDNO = rx(`\b(full|complete|whole|entire)\s+([\w-]+\s+)?(docs?|documentation|readme|tests?|test suite|changelog|comments?|list|log|report|path|name|output|text|review|refactor|rewrite|width|height|screen|size|stop|config\w*|prompt|client|module|file|script|function|class|component|query|mode)\b|\bfull[- ](width|height|screen|size|page)\b|\b(write|create|make|update)\s+(the\s+|a\s+)?(\w+\s+)?(docs?|documentation|readme|tests?|changelog)\b`)
+	// reBUILDSKIP: a change of what is there (a plan's goal "Rename the
+	// variable across the whole app"), never a build.
+	reBUILDSKIP = rx(`^\W*(rename|refactor|move|update|upgrade|fix|clean ?up|tidy|port|reformat)\b`)
+	reOFF       = rx(`\b(no|without( a)?|skip the) checklist\b`)
 )
 
 func rx(s string) *regexp.Regexp { return regexp.MustCompile("(?i)" + s) }
@@ -83,10 +106,50 @@ func classify(w string, plan bool) []Shape {
 	// "build me a full lxc" builds a machine: its verb is the setup's, not a
 	// build's.
 	bw := reSETVM.ReplaceAllString(w, " ")
-	if reBIGK.MatchString(bw) && reBIGW.MatchString(bw) && !reBUILDNO.MatchString(bw) && (plan || reBUILDV.MatchString(bw)) {
-		out = append(out, Shape{Name: "build", Strong: true})
+	if !reBUILDNO.MatchString(bw) && !reBUILDSKIP.MatchString(bw) {
+		obj := bw // a plan is there to build: its nouns need no verb
+		if !plan {
+			obj = strings.Join(reOBJ.FindAllString(bw, -1), " ")
+		}
+		big, small, whole := reBIGK.MatchString(obj), reBIGK2.MatchString(obj), reBIGW.MatchString(bw)
+		feats := features(bw)
+		if big && (whole || reBIGW2.MatchString(bw) || feats >= 2) || small && (whole || !plan && feats >= 2 && reNEWOBJ.MatchString(bw)) {
+			out = append(out, Shape{Name: "build", Strong: true})
+		}
 	}
 	return out
+}
+
+// The things a build makes (reOBJ).
+const (
+	bigNouns   = `web ?sites?|web ?apps?|online (?:shop|store)|web ?shop|e-?commerce|portal|saas|crm|(?:management|booking|inventory|ordering|ticketing|reservation|point of sale|pos) (?:system|app|site|platform)`
+	smallNouns = `dashboard|admin (?:panel|dashboard|area|pages?|section|site|ui)|apis?|desktop app|pwa|games?|library|cli|apps?|platform|system|bot|service`
+)
+
+// features counts the different features a build names (accounts and
+// log-in are one).
+func features(w string) int {
+	seen := map[string]bool{}
+	for _, f := range reFEATURE.FindAllString(w, -1) {
+		seen[featureKey(f)] = true
+	}
+	return len(seen)
+}
+
+// featureKey folds a feature's forms into one ("log-in", "login").
+func featureKey(f string) string {
+	f = strings.ToLower(strings.NewReplacer(" ", "", "-", "").Replace(f))
+	switch {
+	case strings.HasPrefix(f, "auth"), f == "login", f == "signup", f == "registration", f == "accounts", f == "account", f == "users":
+		return "accounts"
+	case f == "db", f == "sqlite", strings.HasPrefix(f, "postgres"):
+		return "database"
+	case strings.HasPrefix(f, "booking"):
+		return "bookings"
+	case strings.HasPrefix(f, "payment"), f == "checkout", f == "cart", strings.HasPrefix(f, "subscription"):
+		return "payments"
+	}
+	return f
 }
 
 // Strong reports whether any shape is strong.
