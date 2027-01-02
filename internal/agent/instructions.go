@@ -242,8 +242,8 @@ func projectChecks(root, sys string) ([]string, bool) {
 // that a tool call reaches, the first time each is reached in this
 // conversation, as a note for the end of the tool's result.
 func (a *Agent) nestedNotes(name string, args map[string]any) string {
-	if a.sub != "" && a.sub != "builder" {
-		return ""
+	if a.sub != "" && a.sub != "builder" || a.cfg.Untrusted {
+		return "" // an untrusted folder's own instructions are never read
 	}
 	p, _ := args["file_path"].(string)
 	if p == "" {

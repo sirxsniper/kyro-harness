@@ -21,6 +21,9 @@ type MCPServer struct {
 	// not give ids out by itself.
 	ClientID string `json:"client_id,omitempty"`
 	Enabled  *bool  `json:"enabled,omitempty"` // missing = on
+	// TimeoutS is how long one call of its tools may take, in seconds: 1
+	// to 3600 (missing, or another number: 600).
+	TimeoutS int `json:"timeout_s,omitempty"`
 }
 
 // IsEnabled reports whether the server should be connected.

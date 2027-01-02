@@ -82,6 +82,10 @@ type BackgroundItem struct {
 	// them, a server started with & or nohup: they are the job now ("" for
 	// none).
 	Procs string
+	// Left: an earlier Kyro Code in this project left it running when it
+	// was asked to stop, and this one took it over (TakeLeftJobs). It is
+	// never stopped at this one's end.
+	Left bool
 }
 
 // Name is how the item is called on screen and to the model: "job 3", "agent 4".
@@ -125,6 +129,9 @@ func (it BackgroundItem) line(activity string) string {
 		s += fmt.Sprintf(" · %d tool calls", it.Tools)
 	}
 	s += " · " + it.Label
+	if it.Left {
+		s += " · left by an earlier session"
+	}
 	if l := it.Listens(); it.Running && l != "" {
 		s += " · " + l
 	}
@@ -428,7 +435,7 @@ func (b *Background) Stop(id int, by string) (BackgroundItem, error) {
 func (b *Background) StopAll() {
 	var stopped []int
 	for _, it := range b.List() {
-		if it.Running {
+		if it.Running && !it.Left { // a job an earlier Kyro Code left is not this one's to end
 			b.Stop(it.ID, "Kyro")
 			stopped = append(stopped, it.ID)
 		}
@@ -472,7 +479,7 @@ func (b *Background) StopShells(by string) []BackgroundItem {
 	b.LearnPorts()
 	var stopped []BackgroundItem
 	for _, it := range b.List() {
-		if it.Kind == KindShell && it.Running {
+		if it.Kind == KindShell && it.Running && !it.Left {
 			b.Stop(it.ID, by)
 			stopped = append(stopped, it)
 		}
@@ -782,6 +789,7 @@ func (b *Background) RunningAgents() []BackgroundItem {
 // (LeaveRunning): then the jobs run on.
 func StopAllJobs() {
 	if Leaving() {
+		saveLeftJobs() // a later Kyro Code in the project takes them over
 		return
 	}
 	allMu.Lock()
@@ -1444,6 +1452,8 @@ func describe(it BackgroundItem, lines int) string {
 		b.WriteString(".")
 	}
 	switch {
+	case it.Left && it.Running:
+		b.WriteString(" An earlier session left it running: " + it.Procs + ". It is yours to read and stop now.")
 	case it.Procs != "" && it.Running:
 		b.WriteString(" Left running by its command: " + it.Procs + ".")
 	case it.Procs != "":

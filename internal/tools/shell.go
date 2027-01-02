@@ -196,6 +196,13 @@ func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result
 		cmd.Stdout = io.MultiWriter(cmd.Stdout, feed.stream())
 		cmd.Stderr = io.MultiWriter(cmd.Stderr, feed.stream())
 	}
+	var raw *rawFeed
+	if env.Output != nil {
+		// A program that shows the whole output gets all of it as it comes.
+		raw = newRawFeed(env.Output, env.Secrets.Scrub)
+		cmd.Stdout = io.MultiWriter(cmd.Stdout, raw.stream())
+		cmd.Stderr = io.MultiWriter(cmd.Stderr, raw.stream())
+	}
 	start := time.Now()
 	g, err := startGroup(cmd)
 	if err != nil {
@@ -215,6 +222,7 @@ func (t RunShell) Run(ctx context.Context, env *Env, args map[string]any) Result
 	}
 	took := time.Since(start)
 	feed.flush()
+	raw.flush()
 
 	code := 0
 	timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded)

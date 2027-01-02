@@ -233,6 +233,10 @@ type Env struct {
 	// Progress takes a line of output from the tool now running, for the
 	// screen; nil where nothing shows it.
 	Progress func(line string)
+	// Output takes a command's output whole as it comes, in finished lines
+	// with kept passwords hidden, for a program that shows all of it (kyro
+	// --rpc); nil where nothing takes it.
+	Output func(text string)
 	// Nested runs a tool a codemode script calls, through the agent's own
 	// checks; nil where scripts cannot call tools.
 	Nested NestedFunc

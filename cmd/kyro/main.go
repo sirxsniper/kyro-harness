@@ -155,6 +155,13 @@ type startFlags struct {
 	bg     bool
 	bgEnd  bg.Ended
 	script scripted // the options of kyro -p for scripts (scripted.go)
+	// For a program that drives Kyro (kyro --rpc, or -p): sessionDir keeps
+	// the sessions in a folder of the program's own (--session-dir);
+	// unattended answers every question and permission as -p does
+	// (--unattended, with --rpc); untrusted reads nothing of the folder's
+	// own configuration and trusts it for nothing (--untrusted).
+	sessionDir            string
+	unattended, untrusted bool
 	// command is a kyro command written after the flags, as in
 	// `kyro -C ~/proj sessions`; it runs in that folder instead of a task.
 	command func() error
@@ -229,6 +236,9 @@ func parseInto(f *startFlags, args []string) (*startFlags, error) {
 	fs.IntVar(&f.goalTurns, "goal-turns", -1, "with -p: automatic turns a goal may take (default 20)")
 	fs.StringVar(&f.output, "output", "text", "with -p: text, json, or stream-json (events as JSON lines)")
 	fs.BoolVar(&f.rpc, "rpc", false, "serve JSON commands on stdin, events on stdout")
+	fs.StringVar(&f.sessionDir, "session-dir", "", "with --rpc or -p: keep the sessions in this folder")
+	fs.BoolVar(&f.unattended, "unattended", false, "with --rpc: nobody is asked; questions and permissions are answered as -p answers them")
+	fs.BoolVar(&f.untrusted, "untrusted", false, "with --rpc or -p: read none of the folder's own configuration")
 	f.script.flags(fs)
 	// --kill is an option like the others, so it is never read out of a
 	// task's words ("kyro explain the --kill flag"): the flags stop at the
@@ -337,6 +347,9 @@ func parseInto(f *startFlags, args []string) (*startFlags, error) {
 
 // checkStartFlags refuses options that say different things.
 func checkStartFlags(f *startFlags) error {
+	if err := checkProgramFlags(f); err != nil {
+		return err
+	}
 	if f.bypass {
 		switch m, ok := permission.ParseMode(f.mode); {
 		case f.mode == "":
@@ -372,6 +385,27 @@ func checkStartFlags(f *startFlags) error {
 		return errors.New("--remote-control runs a session of its own: leave out --rpc.")
 	case f.resume && f.resumeName == "" && f.bgChild == "":
 		return errors.New("Name the conversation: kyro --rc --resume <n, id or name>. kyro sessions lists them.")
+	}
+	return nil
+}
+
+// checkProgramFlags refuses --session-dir, --unattended and --untrusted
+// where they do not apply: they are for a program that drives Kyro.
+func checkProgramFlags(f *startFlags) error {
+	program := f.rpc || f.prompt != ""
+	switch {
+	case f.sessionDir != "" && (f.rc || !program):
+		return errors.New("--session-dir goes with --rpc or -p.")
+	case f.sessionDir != "" && f.resume:
+		return errors.New("--session-dir goes on with the last conversation in its folder (-c), or starts one: leave out --resume.")
+	case f.unattended && (f.rc || !f.rpc):
+		return errors.New("--unattended goes with --rpc (-p never asks anyone).")
+	case f.untrusted && (f.rc || !program):
+		return errors.New("--untrusted goes with --rpc or -p.")
+	case f.untrusted && f.trust:
+		return errors.New("--untrusted and --trust say different things: give one.")
+	case f.untrusted && f.worktree:
+		return errors.New("--untrusted works in the folder as it is: leave out -w.")
 	}
 	return nil
 }
@@ -488,6 +522,9 @@ Usage:
   kyro -p "task" --schema <file>  the answer is JSON that fits this JSON Schema (else exit code 8)
   kyro -p "task" --name <name>   name the session (--no-save: leave no session file)
   kyro --rpc                     JSON commands on stdin, events on stdout (for editors)
+  kyro --rpc --unattended --untrusted --session-dir <folder> -c
+                          for a program that drives Kyro: nobody is asked, the folder's own
+                          configuration is not read, the sessions are in that folder (docs/headless.md)
   kyro sessions           list the sessions in this folder
   kyro diff [turn|session|uncommitted]  what the latest session changed, as a patch
                           (turn, its latest one, is the default; uncommitted is git's)
@@ -540,6 +577,12 @@ func start(f *startFlags) (err error) {
 	mode, modelFlag, prompt, cont, trust, resume, dir, effort, agents, output :=
 		&f.mode, &f.model, &f.prompt, &f.cont, &f.trust, &f.resume, &f.dir, &f.effort, &f.agents, &f.output
 	rpcMode := &f.rpc
+	if f.sessionDir != "" {
+		// Named from where kyro was started, before -C moves it.
+		if abs, err := filepath.Abs(f.sessionDir); err == nil {
+			f.sessionDir = abs
+		}
+	}
 	if *dir != "" {
 		if err := os.Chdir(*dir); err != nil {
 			return fmt.Errorf("cannot start in %s: %v", *dir, err)
@@ -641,8 +684,11 @@ func start(f *startFlags) (err error) {
 	}
 
 	// Folder trust: headless needs it settled up front; the screen asks inside.
-	trusted := config.IsTrusted(root)
-	if headless && !trusted {
+	// --untrusted reads none of the folder's own configuration and never
+	// trusts it: a file the model writes there changes no later run.
+	isTrusted := func() bool { return !f.untrusted && config.IsTrusted(root) }
+	trusted := isTrusted()
+	if headless && !trusted && !f.untrusted {
 		if !*trust {
 			return fmt.Errorf("this folder is not trusted yet: run kyro here once, or pass --trust")
 		}
@@ -747,7 +793,7 @@ func start(f *startFlags) (err error) {
 	loadSkills := func() map[string]*commands.Command {
 		skillsMu.Lock()
 		defer skillsMu.Unlock()
-		trusted := config.IsTrusted(root)
+		trusted := isTrusted()
 		projSkills, projCommands, projPlugins, projGuides, projAgents := "", "", "", "", ""
 		if trusted {
 			projSkills = filepath.Join(root, ".kyro", "skills")
@@ -786,7 +832,7 @@ func start(f *startFlags) (err error) {
 		var projServers map[string]config.MCPServer
 		var projHooks config.Hooks
 		parents := ""
-		if config.IsTrusted(root) {
+		if isTrusted() {
 			notesName, notes, userNotes = agent.ProjectNotes(root, config.Path("KYRO.md"))
 			parents = agent.ParentNotes(root)
 			rules = config.WorktreeRules(root, config.ProjectRules(root))
@@ -818,7 +864,7 @@ func start(f *startFlags) (err error) {
 	// read afresh, nothing else restarted.
 	rebuild := func() string {
 		var nn, nt, un, parents string
-		if config.IsTrusted(root) {
+		if isTrusted() {
 			nn, nt, un = agent.ProjectNotes(root, config.Path("KYRO.md"))
 			parents = agent.ParentNotes(root)
 		} else if b, err := os.ReadFile(config.Path("KYRO.md")); err == nil {
@@ -849,7 +895,7 @@ func start(f *startFlags) (err error) {
 		if d := config.SharedPluginsDir(s); d != "" {
 			pluginRoots = append(pluginRoots, d)
 		}
-		if config.IsTrusted(root) {
+		if isTrusted() {
 			skillRoots = append(skillRoots, filepath.Join(root, ".kyro", "skills"), filepath.Join(root, ".agents", "skills"))
 			pluginRoots = append(pluginRoots, config.ProjectPluginsDir(root))
 		}
@@ -864,6 +910,9 @@ func start(f *startFlags) (err error) {
 	notesName, notes, system, rules, cmds := project()
 
 	sessDir := config.Path("sessions", slug)
+	if f.sessionDir != "" {
+		sessDir = f.sessionDir // the program's own folder for this conversation
+	}
 	var log *session.Log
 	var resumed []provider.Message
 	startNotice, copyOf := "", ""
@@ -904,6 +953,12 @@ func start(f *startFlags) (err error) {
 			return err
 		}
 		copyOf = f.copyOf
+	case *cont && f.sessionDir != "":
+		// The folder's last conversation, or a new one when it has none;
+		// never a copy of one another Kyro Code has open.
+		if log, resumed, err = openInFolder(sessDir); err != nil {
+			return err
+		}
 	case *cont:
 		o, err := openLast(sessDir)
 		if err != nil {
@@ -1008,10 +1063,17 @@ func start(f *startFlags) (err error) {
 		Mode: permMode, Rules: permission.Rules{Allow: rules.Allow, Ask: rules.Ask, Deny: rules.Deny},
 		AllowDisasters: s.AllowDisasters, Web: webClient,
 		Snap: snapshot.Open(root, config.Path("snapshots", slug)), Log: log, Commands: cmds,
-		Headless: headless && !*rpcMode, System: system, Checks: agent.ChecksFromNotes(notes), // RPC asks the program
+		// RPC asks the program, unless nobody answers there (--unattended).
+		Headless: headless && (!*rpcMode || f.unattended), StaysOpen: *rpcMode && f.unattended, Untrusted: f.untrusted,
+		System: system, Checks: agent.ChecksFromNotes(notes),
 		MemDir: memDir, SessionsDir: sessDir, TmpDir: config.Path("tmp", slug), Shell: shell, KyroHome: config.Dir(),
-		InstructionFiles: func() []string { return agent.InstructionFiles(root, config.Path("KYRO.md")) },
-		Format:           s.FormatAfterEdit, Formatters: s.Formatters,
+		InstructionFiles: func() []string {
+			if f.untrusted {
+				return []string{config.Path("KYRO.md")} // only the user's own
+			}
+			return agent.InstructionFiles(root, config.Path("KYRO.md"))
+		},
+		Format: s.FormatAfterEdit, Formatters: s.Formatters,
 		MCPTools: s.MCPTools, MCPConfigured: len(ex.MCP.Status()) > 0,
 		Rebuild:      rebuild,
 		MaxSubagents: s.Subagents(), Ext: ex,
@@ -1021,8 +1083,11 @@ func start(f *startFlags) (err error) {
 		SkillsFingerprint: skillsPrint, ReloadSkills: reloadSkills,
 		Cloud: newCloudLive(cloudNow, s), CloudCaps: cloudNow.caps,
 		// Language servers start on first use, and only in a trusted folder.
-		LSP: lsp.NewManager(root, lsp.Options{Allow: func() bool { return config.IsTrusted(root) }}),
+		LSP: lsp.NewManager(root, lsp.Options{Allow: isTrusted}),
 	}
+	// Jobs left running when this process is asked to stop go in the
+	// project's left file, for the next Kyro Code here to take over.
+	tools.SetLeftFile(config.Path("run", "left", slug+".json"))
 	go tools.SweepScratch(cfg.TmpDir)
 	defer tools.CloseHosts()
 	if f.host != "" {
@@ -1055,6 +1120,8 @@ func start(f *startFlags) (err error) {
 	}
 	if *agents >= 0 {
 		cfg.MaxSubagents = min(*agents, 8)
+		limit := cfg.MaxSubagents // a Kyro console's number is held to it too
+		cfg.AgentsCap = &limit
 	}
 	if f.goalTurns >= 0 && headless {
 		cfg.GoalTurns = &f.goalTurns
@@ -1105,6 +1172,7 @@ func start(f *startFlags) (err error) {
 	cfg.Wakes = true // the screen wakes Kyro when background work ends
 	a := agent.New(cfg, bridge)
 	a.SetAgents(customAgents)
+	a.TakeLeftJobs() // what an earlier Kyro Code here left running is this one's to read and stop
 	resumeNote, resumeSuggest := "", ""
 	if resumed != nil {
 		a.LoadMessages(resumed)

@@ -26,7 +26,8 @@ var runningTable = everyProc
 // RunningProcs lists every process this computer runs, each marked Own
 // when this Kyro Code started it: it runs as this user, in this sign-in
 // session (Windows), and began after this process did or descends from
-// it. An error when the list, or this process's own start, cannot be read:
+// it, or it is in a job an earlier Kyro Code left running that this one
+// took over (TakeGroup). An error when the list, or this process's own start, cannot be read:
 // the stop check then leaves every stop to the mode.
 func RunningProcs() ([]Running, error) {
 	all, err := runningTable()
@@ -37,7 +38,7 @@ func RunningProcs() ([]Running, error) {
 	if created == "" {
 		return nil, errNoSelf
 	}
-	return markOwn(all, os.Getpid(), created, selfSession()), nil
+	return markTaken(markOwn(all, os.Getpid(), created, selfSession())), nil
 }
 
 // markOwn marks the processes of all that self (created at created, in

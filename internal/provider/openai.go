@@ -81,7 +81,8 @@ func NewKind(kind, baseURL, apiKey string) *Client {
 }
 
 // keepKeyHome follows a server's redirects without its key: a redirect to
-// another host, or from https to http, has the key headers taken off. Go
+// another host, or from https to http, has the key headers taken off, and
+// the turn's headers (SetTurnHeaders). Go
 // takes off Authorization itself, but not x-api-key, which Anthropic and
 // many other servers read. At most 10 redirects are followed, as by default.
 func keepKeyHome(req *http.Request, via []*http.Request) error {
@@ -93,6 +94,7 @@ func keepKeyHome(req *http.Request, via []*http.Request) error {
 		for _, h := range []string{"Authorization", "X-Api-Key"} {
 			req.Header.Del(h)
 		}
+		dropTurnHeaders(req)
 	}
 	return nil
 }
@@ -227,6 +229,7 @@ func (c *Client) newReq(ctx context.Context, method, path string, body io.Reader
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 		req.Header.Set("x-api-key", c.APIKey)
 	}
+	withTurnHeaders(req) // a program's headers for the turn (kyro --rpc), when it gave some
 	return req, nil
 }
 

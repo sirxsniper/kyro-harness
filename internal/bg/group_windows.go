@@ -27,3 +27,7 @@ func JobProcs(pids []int, after string) []Running {
 	}
 	return out
 }
+
+// GroupProcs: Windows holds a command's processes in a job object, which
+// a later process cannot take; no process group is known here.
+func GroupProcs(pgid int, after string) []Running { return nil }

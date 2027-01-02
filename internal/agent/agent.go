@@ -228,8 +228,17 @@ type Config struct {
 	// Conv names this conversation for the server's turn order ("main" when
 	// empty); Unattended makes it take its turn like a subagent, as no one
 	// waits to read it (a benchmark task among others).
-	Conv          string
-	Unattended    bool
+	Conv       string
+	Unattended bool
+	// StaysOpen: with Headless, the process takes more messages after this
+	// turn (kyro --rpc --unattended), so background work goes on after it.
+	StaysOpen bool
+	// Untrusted: nothing of the folder's own configuration is read, the
+	// instructions of its folders among it (kyro --untrusted).
+	Untrusted bool
+	// RawOutput sends the output of a command as it comes (EvToolOutput),
+	// beside the sampled line (EvToolProgress): kyro --rpc.
+	RawOutput     bool
 	MCPConfigured bool              // MCP servers are set up: mcp_search and mcp_call are listed from the start
 	Formatters    map[string]string // the user's own formatters by extension
 	// InstructionFiles lists the instruction files to watch; when one
@@ -242,6 +251,10 @@ type Config struct {
 	// MaxSubagents is the most subagents that may run at once: 0 turns
 	// them off, and a negative number is automatic (HelpersAtOnce).
 	MaxSubagents int
+	// AgentsCap is the most subagents at once given for this run on the
+	// command line (--agents), which a Kyro console's own number is held to
+	// as well (SubagentsFixed); nil when none was given.
+	AgentsCap *int
 	// Sandbox has the system hold the commands the model runs to the
 	// folders they may write to (nil: off).
 	Sandbox *sandbox.Box
@@ -3255,7 +3268,7 @@ func (p *pendingCall) run(ctx context.Context) {
 		ctx = context.WithValue(ctx, scriptMarksKey{}, marks)
 	}
 	start := time.Now()
-	p.res = p.tool.Run(ctx, p.env, p.args)
+	p.res = p.tool.Run(tools.WithCallID(ctx, p.tc.ID), p.env, p.args) // an MCP server gets the call's id
 	p.took = time.Since(start)
 	marks.onto(p)
 }
@@ -3522,6 +3535,9 @@ func (a *Agent) prepTool(ctx context.Context, tc provider.ToolCall, out *provide
 		// A long command or verify shows its latest output lines meanwhile.
 		e := *a.env
 		e.Progress = func(line string) { a.ui.Event(Event{Kind: EvToolProgress, Tool: name, CallID: tc.ID, Text: line}) }
+		if a.cfg.RawOutput {
+			e.Output = func(text string) { a.ui.Event(Event{Kind: EvToolOutput, Tool: name, CallID: tc.ID, Text: text}) }
+		}
 		env = &e
 	}
 	if a.sub != "" && name == "todo_write" {
@@ -3618,7 +3634,7 @@ func (a *Agent) finishTool(ctx context.Context, p *pendingCall) []tools.Image {
 		disp = firstLine(said, n)
 	}
 	end := Event{Kind: EvToolEnd, Tool: name, CallID: p.tc.ID, Took: p.took, Summary: summary, Display: disp, Diff: res.Diff, Output: output, IsError: res.IsError, Sub: a.sub, Link: res.Link, Images: res.Images,
-		Flags: p.flags, Unasked: p.unasked, Media: res.Media}
+		Flags: p.flags, Unasked: p.unasked, Media: res.Media, Exit: res.Exit, Ran: res.Ran}
 	if a.sub != "" && res.Change != nil && !res.IsError {
 		end.ChangedFile, end.Added, end.Removed = changedFile(a.cfg.Root, res.Change)
 	}

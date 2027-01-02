@@ -57,7 +57,26 @@ const (
 	// again, whole and with no calls: a screen may fold the draft, as the
 	// reply that ends the turn says it all again.
 	EvDraft
+	// EvToolOutput: output of the command now running, whole as it comes
+	// (Config.RawOutput): Tool and Text, one or more finished lines, each
+	// ending in a newline, with kept passwords hidden. EvToolProgress is
+	// the sampled line a screen shows.
+	EvToolOutput
+	// EvCompaction: a compaction starts, ends or fails; Compaction says
+	// which and how far it went. EvCompacted follows one that ended.
+	EvCompaction
 )
+
+// Compaction is a compaction's phase for EvCompaction: "start", "end" or
+// "failed"; Auto when Kyro started it (the window filled) rather than a
+// request; the context's estimated size before and after (after only at
+// the end); Err why it failed.
+type Compaction struct {
+	Phase         string
+	Auto          bool
+	Before, After int
+	Err           string
+}
 
 // CompactProgress is how far a compaction has come: the conversation is
 // read (from the server's cache, mostly), the model thinks, then writes
@@ -142,6 +161,13 @@ type Event struct {
 	Args map[string]any
 	// Took, on EvToolEnd, is how long the call ran.
 	Took time.Duration
+	// Exit and Ran, on EvToolEnd of run_shell_command: its exit code (-1
+	// when it did not end by itself: stopped, timed out, left running, a
+	// background job) and whether it started at all (tools.Result).
+	Exit int
+	Ran  bool
+	// Compaction is the phase of an EvCompaction.
+	Compaction *Compaction
 	// Run is the subagent's run id when the event is a subagent's (0 for
 	// the main agent's).
 	Run int

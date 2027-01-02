@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -27,9 +28,13 @@ import (
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
 
+// CallIDMeta is the _meta key of a tools/call that carries the model's
+// call id.
+const CallIDMeta = "kyro/call_id"
+
 const (
 	connectTimeout = 10 * time.Second // per server, at start
-	callTimeout    = 10 * time.Minute // one tool call
+	callTimeout    = 10 * time.Minute // one tool call, unless the server's timeout_s says otherwise
 	maxImageBytes  = 8 << 20
 	maxDescription = 1500
 	logTailBytes   = 8 << 10 // how much of a log's end LogTail reads
@@ -394,6 +399,9 @@ func (m *MCP) connect(s *server, cfg config.MCPServer) {
 		m.taken[name] = true
 		nt := newTool(name, s.status.Name, s.client, t)
 		nt.refused = func(err error) string { return m.refused(s, err) }
+		if cfg.TimeoutS >= 1 && cfg.TimeoutS <= 3600 {
+			nt.timeout = CallTimeout(cfg) // else the 10 minutes every call has
+		}
 		ts = append(ts, nt)
 	}
 	s.status.Took = time.Since(start)
@@ -622,6 +630,15 @@ func expand(s string) string {
 	})
 }
 
+// CallTimeout is how long one call of a server's tools may take: its
+// timeout_s, 1 to 3600 seconds, else 10 minutes.
+func CallTimeout(cfg config.MCPServer) time.Duration {
+	if cfg.TimeoutS >= 1 && cfg.TimeoutS <= 3600 {
+		return time.Duration(cfg.TimeoutS) * time.Second
+	}
+	return callTimeout
+}
+
 // ---- the tool wrapper -------------------------------------------------------
 
 // mcpTool is one tool of an MCP server, registered as <server>__<tool>.
@@ -634,6 +651,7 @@ type mcpTool struct {
 	client     *mcp.Client
 	cat        permission.Category
 	refused    func(error) string // what the user can do about a missing sign-in; "" for other errors
+	timeout    time.Duration      // how long one call may take (0: callTimeout)
 }
 
 func newTool(name, server string, c *mcp.Client, t mcp.Tool) *mcpTool {
@@ -677,9 +695,26 @@ func (t *mcpTool) CheckSchema() map[string]any {
 func (t *mcpTool) Category() permission.Category { return t.cat }
 
 func (t *mcpTool) Run(ctx context.Context, env *tools.Env, args map[string]any) tools.Result {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	limit := t.timeout
+	if limit <= 0 {
+		limit = callTimeout
+	}
+	var meta map[string]any
+	if id := tools.CallID(ctx); id != "" {
+		// The model's call id, so a server that asks the user about the
+		// call can say which of the calls it is.
+		meta = map[string]any{CallIDMeta: id}
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	res, err := t.client.CallTool(ctx, t.remote, args)
+	res, err := t.client.CallToolMeta(ctx, t.remote, args, meta)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		why := fmt.Sprintf("The %s MCP server did not answer %s within %d seconds", t.server, t.remote, int(limit.Seconds()))
+		if t.timeout > 0 {
+			why += " (its timeout_s)"
+		}
+		return tools.Result{Content: why + ".", IsError: true}
+	}
 	if err != nil {
 		why := strings.TrimPrefix(err.Error(), "mcp: ")
 		if t.refused != nil {

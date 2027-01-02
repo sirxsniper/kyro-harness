@@ -239,10 +239,20 @@ func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
 
 // CallTool calls the named tool with args.
 func (c *Client) CallTool(ctx context.Context, name string, args map[string]any) (*CallResult, error) {
+	return c.CallToolMeta(ctx, name, args, nil)
+}
+
+// CallToolMeta is CallTool with the request's _meta (nil for none), such
+// as the id of the model's call it answers.
+func (c *Client) CallToolMeta(ctx context.Context, name string, args map[string]any, meta map[string]any) (*CallResult, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
-	raw, err := c.call(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
+	params := map[string]any{"name": name, "arguments": args}
+	if len(meta) > 0 {
+		params["_meta"] = meta
+	}
+	raw, err := c.call(ctx, "tools/call", params)
 	if err != nil {
 		return nil, err
 	}
