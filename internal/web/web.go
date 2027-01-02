@@ -381,10 +381,13 @@ func localHost(ctx context.Context, host string, lookup func(context.Context, st
 }
 
 // localIP reports whether an address is on this machine or a private or
-// link-local network.
+// link-local network, or in 100.64.0.0/10 (carrier-grade NAT, the range
+// Tailscale gives its machines: a MagicDNS host is private too).
 func localIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || cgnat.Contains(ip)
 }
+
+var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10, 32)}
 
 func (c *Client) exaFetch(ctx context.Context, pageURL string, maxChars int) (string, error) {
 	setupCtx, cancel := context.WithTimeout(ctx, exaSetupTimeout)

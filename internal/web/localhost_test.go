@@ -34,6 +34,8 @@ func TestLocalHost(t *testing.T) {
 		"intranet.example.com": true,
 		"mixed.example.com":    false, "public.example.com": false, "unknown.example.com": false,
 		"8.8.8.8": false, "2001:4860:4860::8888": false, "": false,
+		"100.64.0.1": true, "100.101.102.103": true, "100.127.255.254": true, // Tailscale (CGNAT)
+		"100.63.255.255": false, "100.128.0.1": false, "::ffff:100.100.1.1": true,
 	} {
 		if got := localHost(context.Background(), host, lookup); got != want {
 			t.Errorf("%q: local %v, want %v", host, got, want)

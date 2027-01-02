@@ -20,7 +20,14 @@ package web
 //
 // Where an answer came from is never silent: the source says it (with the
 // console's own provider and fallback), and when an earlier source failed
-// the answer starts with a Note line naming why.
+// the answer starts with a Note line naming why; a cached answer keeps it.
+//
+// SearXNG reads its own syntax anywhere in a query (a bang "!mwmbl" or
+// "!general" overrides the pinned engines: 2 Jan 2027, "!mwmbl proxmox
+// backup" with engines=yahoo gave 28 of 28 from Mwmbl), so each word's
+// leading !, ?, :, < and backslashes are taken off before it goes
+// (plainQuery). Words are read with accents folded ("rețetă" is "reteta"),
+// and a filler word ("set", "up", "today") counts a third of a hit.
 
 import (
 	"bytes"
@@ -87,7 +94,8 @@ var (
 	reNeg    = regexp.MustCompile(`(?:^|\s)-([A-Za-z0-9][\w.+#-]*)`)
 	rePhrase = regexp.MustCompile(`"([^"]{2,200})"`)
 	reOps    = regexp.MustCompile(`(?:^|\s)(?:(?i:site:)\S+|-[A-Za-z0-9][\w.+#-]*)`)
-	reWord   = regexp.MustCompile(`[a-z0-9]+(?:[+#]+)?`)
+	reWord   = regexp.MustCompile(`[\p{L}\p{N}]+(?:[+#]+)?`)
+	reSyntax = regexp.MustCompile(`(^|\s)[!?:<\\]+`)
 	reNewsy  = regexp.MustCompile(`(?i)\b(latest|news|headlines?|today|tonight|yesterday|this week|breaking|current|recent|right now|score|scores|results?|live|price|prices|20[2-3]\d)\b`)
 	reAsk    = regexp.MustCompile(`(?i)^(?:(?:hey|ok|okay) )?(?:(?:can|could|would|will) you (?:please )?(?:try to )?)?(?:please )?(?:search(?: the web| online)? for|look up|look for|find me|find|google|search)\s+`)
 	// A news search, as the console reads one: "(the) latest news on X"
@@ -104,9 +112,59 @@ type query struct {
 	phrases   []string
 	ops       bool
 	stems     map[string]bool
+	real      map[string]bool // the stems that are not filler words
 	terms     int
 	newsy     bool // news-like: recency counts, cached 30 minutes
 	news      bool // a news search: the news engines first
+}
+
+// fillerWords narrow little: a third of a hit in the gate, as the console
+// counts them.
+var fillerWords = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields("set up get make use using way ways step steps guide tutorial today tonight tomorrow yesterday latest current now new no named") {
+		m[w], m[stem(w)] = true, true
+	}
+	return m
+}()
+
+// folder takes accents off, as the console's fold: "rețetă" reads "reteta",
+// "ş" and "ș" both "s", "Köln" "koln".
+var folder = func() *strings.Replacer {
+	var pairs []string
+	for _, tf := range [][2]string{
+		{"a", "àáâãäåāăąǎ"}, {"c", "çćĉċč"}, {"d", "ďđð"}, {"e", "èéêëēĕėęě"}, {"g", "ĝğġģ"}, {"h", "ĥħ"},
+		{"i", "ìíîïĩīĭįı"}, {"j", "ĵ"}, {"k", "ķ"}, {"l", "ĺļľŀł"}, {"n", "ñńņňŉ"}, {"o", "òóôõöøōŏőǒ"},
+		{"r", "ŕŗř"}, {"s", "śŝşšș"}, {"t", "ţťŧț"}, {"u", "ùúûüũūŭůűųǔ"}, {"w", "ŵ"}, {"y", "ýÿŷ"},
+		{"z", "źżž"}, {"ae", "æ"}, {"oe", "œ"}, {"ss", "ß"}, {"th", "þ"},
+	} {
+		for _, r := range tf[1] {
+			pairs = append(pairs, string(r), tf[0])
+		}
+	}
+	return strings.NewReplacer(pairs...)
+}()
+
+func fold(s string) string {
+	if isASCII(s) {
+		return s
+	}
+	return folder.Replace(s)
+}
+
+// plainQuery is the query without SearXNG's own syntax: each word's leading
+// !, ?, :, < and backslashes taken off (a word of only those dropped).
+func plainQuery(q string) string {
+	out := collapseSpace(reSyntax.ReplaceAllString(q, "$1"))
+	if out == "" {
+		return "search"
+	}
+	return out
+}
+
+// words are the lower-case words of a text, accents folded.
+func words(text string) []string {
+	return reWord.FindAllString(fold(strings.ToLower(text)), -1)
 }
 
 func parseQuery(raw string) query {
@@ -134,13 +192,21 @@ func parseQuery(raw string) query {
 		}
 		q.news = q.news || reNewsWord.MatchString(q.text)
 	}
-	q.stems = map[string]bool{}
-	for _, w := range reWord.FindAllString(strings.ToLower(reOps.ReplaceAllString(q.text, " ")), -1) {
-		if stopWords[w] || (len(w) < 2 && !isDigits(w)) {
+	q.stems, q.real = map[string]bool{}, map[string]bool{}
+	for _, w := range words(reOps.ReplaceAllString(q.text, " ")) {
+		if stopWords[w] || (len([]rune(w)) < 2 && !isDigits(w)) {
 			continue
 		}
 		q.terms++
 		q.stems[stem(w)] = true
+		if !fillerWords[stem(w)] {
+			q.real[stem(w)] = true
+		}
+	}
+	if len(q.real) == 0 {
+		for k := range q.stems {
+			q.real[k] = true
+		}
 	}
 	q.newsy = q.news || reNewsy.MatchString(q.text)
 	return q
@@ -164,10 +230,15 @@ func isDigits(s string) bool {
 	return s != ""
 }
 
+// keepS are words whose final s is no plural: "news" is not "new".
+var keepS = map[string]bool{"news": true, "series": true, "species": true, "status": true, "analysis": true, "bus": true,
+	"gas": true, "lens": true, "bias": true, "atlas": true, "canvas": true, "chaos": true, "alias": true, "axis": true}
+
 // stem is a small English stemmer, enough for whole-word overlap:
-// "replacing", "replaced", "replaces" and "replace" all read "replac".
+// "replacing", "replaced", "replaces" and "replace" all read "replac";
+// "news" stays "news", "speed" "speed", and a 4-letter word keeps its e.
 func stem(w string) string {
-	if len(w) <= 3 {
+	if len(w) <= 3 || keepS[w] {
 		return w
 	}
 	for _, r := range w {
@@ -178,6 +249,10 @@ func stem(w string) string {
 	done := false
 	for _, s := range [][2]string{{"ies", "y"}, {"sses", "ss"}, {"ings", ""}, {"ing", ""}, {"edly", ""}, {"ed", ""}, {"ly", ""}} {
 		if strings.HasSuffix(w, s[0]) && len(w)-len(s[0]) >= 3 {
+			if s[0] == "ed" && strings.HasSuffix(w, "eed") && len(w) <= 5 {
+				done = true // speed, need, feed: no "ed" to take off
+				break
+			}
 			w, done = w[:len(w)-len(s[0])]+s[1], true
 			break
 		}
@@ -190,7 +265,7 @@ func stem(w string) string {
 			w = w[:len(w)-1]
 		}
 	}
-	if strings.HasSuffix(w, "e") && len(w) > 3 {
+	if strings.HasSuffix(w, "e") && len(w) > 4 {
 		w = w[:len(w)-1]
 	}
 	return w
@@ -198,7 +273,7 @@ func stem(w string) string {
 
 func stems(text string) map[string]bool {
 	m := map[string]bool{}
-	for _, w := range reWord.FindAllString(strings.ToLower(text), -1) {
+	for _, w := range words(text) {
 		m[stem(w)] = true
 	}
 	return m
@@ -240,22 +315,20 @@ func (q query) allowed(r hit) bool {
 		}
 	}
 	if len(q.neg) > 0 {
-		words := stemsRaw(r.Title + " " + r.Snippet + " " + r.URL)
+		hay := r.Title + " " + r.Snippet + " " + r.URL
+		st := stems(hay)
+		low := fold(strings.ToLower(hay))
 		for _, w := range q.neg {
-			if words[w] {
+			ws := words(w)
+			switch {
+			case len(ws) == 1 && st[stem(ws[0])]: // -car leaves out "Cars" too
+				return false
+			case len(ws) > 1 && strings.Contains(low, fold(w)): // -example.com: its address
 				return false
 			}
 		}
 	}
 	return true
-}
-
-func stemsRaw(text string) map[string]bool {
-	m := map[string]bool{}
-	for _, w := range reWord.FindAllString(strings.ToLower(text), -1) {
-		m[w] = true
-	}
-	return m
 }
 
 func (q query) fields(r hit) (title, body map[string]bool) {
@@ -293,10 +366,21 @@ func (q query) relevant(r hit, soft bool) bool {
 		body[k] = true
 	}
 	need := 1
-	if !soft && len(q.stems) >= 4 {
+	if !soft && len(q.stems) >= 4 && len(q.real) >= 2 {
 		need = 2
 	}
-	return overlap(q.stems, body) >= need
+	// a filler word ("set", "up", "today") is a third of a hit
+	hits3 := 0
+	for k := range q.stems {
+		if body[k] {
+			if q.real[k] {
+				hits3 += 3
+			} else {
+				hits3++
+			}
+		}
+	}
+	return hits3 >= 3*need
 }
 
 var domainTier = map[string]float64{
@@ -428,7 +512,8 @@ type cacheEntry struct {
 	until   time.Time
 	results []searchResult
 	source  string
-	asked   int // results the source was asked for
+	asked   int    // results the source was asked for
+	note    string // the Note line the answer came with ("" for none)
 }
 
 type searchCache struct {
@@ -454,7 +539,7 @@ func (c *searchCache) get(k string, num int, now time.Time) (cacheEntry, bool) {
 
 // put keeps up to cacheKeep results for their own ttl; past cacheMax the
 // oldest entries go (never one still fresh before an older one).
-func (c *searchCache) put(k string, rs []searchResult, source string, asked int, ttl time.Duration, now time.Time) {
+func (c *searchCache) put(k string, rs []searchResult, source string, asked int, ttl time.Duration, now time.Time, note ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil {
@@ -463,7 +548,11 @@ func (c *searchCache) put(k string, rs []searchResult, source string, asked int,
 	if len(rs) > cacheKeep {
 		rs = rs[:cacheKeep]
 	}
-	c.m[k] = cacheEntry{at: now, until: now.Add(ttl), results: rs, source: source, asked: asked}
+	e := cacheEntry{at: now, until: now.Add(ttl), results: rs, source: source, asked: asked}
+	if len(note) > 0 {
+		e.note = note[0]
+	}
+	c.m[k] = e
 	for len(c.m) > cacheMax {
 		oldK, oldAt := "", now.Add(time.Hour)
 		for kk, e := range c.m {
@@ -725,7 +814,7 @@ type sxAnswer struct {
 }
 
 func (s *sxSource) call(ctx context.Context, q string, engines []string, lang string) ([]hit, error) {
-	v := url.Values{"q": {q}, "format": {"json"}, "safesearch": {"0"}, "pageno": {"1"}}
+	v := url.Values{"q": {plainQuery(q)}, "format": {"json"}, "safesearch": {"0"}, "pageno": {"1"}}
 	if len(engines) > 0 {
 		v.Set("engines", strings.Join(engines, ",")) // never with categories
 	}
@@ -928,7 +1017,11 @@ func (c *Client) SearchSource(ctx context.Context, query string, num int) (strin
 	k := q.key()
 	now := time.Now()
 	if e, ok := c.cache.get(k, num, now); ok {
-		return formatResults(e.results, num), "cache: " + e.source, nil
+		text := formatResults(e.results, num)
+		if e.note != "" { // a cached answer Exa gave says so still
+			text = e.note + "\n\n" + text
+		}
+		return text, "cache: " + e.source, nil
 	}
 	ttl := cacheLong
 	if q.newsy {
@@ -936,36 +1029,50 @@ func (c *Client) SearchSource(ctx context.Context, query string, num int) (strin
 	}
 	console, sx := c.sources()
 	var why []string
-	noted := func(text, by string) string {
+	note := func(by string) string {
 		if len(why) == 0 {
+			return ""
+		}
+		return "Note: " + strings.Join(why, "; ") + "; answered by " + by + "."
+	}
+	noted := func(text, n string) string {
+		if n == "" {
 			return text
 		}
-		return "Note: " + strings.Join(why, "; ") + "; answered by " + by + ".\n\n" + text
+		return n + "\n\n" + text
 	}
 	if console != nil && console.usable(now) {
 		// The most the console gives, so the cache answers any count.
 		a, err := console.search(ctx, query, q.kind(), maxResults)
-		if err == nil {
+		if err == nil && len(a.results) > 0 {
 			src := a.via()
-			if len(a.results) > 0 {
-				c.cache.put(k, a.results, src, maxResults, ttl, now)
-			}
-			text := formatResults(a.results, num)
+			n := ""
 			if a.fallback != "" && strings.EqualFold(a.provider, "exa") {
-				text = "Note: on the Kyro console, " + a.fallback + "; answered by Exa.\n\n" + text
+				n = "Note: on the Kyro console, " + a.fallback + "; answered by Exa."
 			}
-			return text, src, nil
+			c.cache.put(k, a.results, src, maxResults, ttl, now, n)
+			return noted(formatResults(a.results, num), n), src, nil
 		}
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
 		}
-		why = append(why, err.Error())
+		if err != nil {
+			why = append(why, err.Error())
+		} else {
+			// an empty answer: the SearXNG set up here, then the user's own Exa, may still find it
+			nothing := "the Kyro console found nothing"
+			if a.fallback != "" {
+				nothing += " (" + a.fallback + ")"
+			}
+			why = append(why, nothing)
+		}
 	}
 	if sx != nil {
 		rs, err := sx.search(ctx, q, cacheKeep)
 		if err == nil && len(rs) > 0 {
-			c.cache.put(k, rs, "searxng", cacheKeep, ttl, now)
-			return noted(formatResults(rs, num), "SearXNG"), "searxng", nil
+			n := note("SearXNG")
+			c.cache.put(k, rs, "searxng", cacheKeep, ttl, now) // no note kept: the earlier failure is past
+			return noted(formatResults(rs, num), n), "searxng", nil
 		}
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
@@ -984,10 +1091,11 @@ func (c *Client) SearchSource(ctx context.Context, query string, num int) (strin
 		}
 		return "", "", err
 	}
+	n := note("Exa")
 	if rs := parseSearch(raw); len(rs) > 0 {
-		c.cache.put(k, rs, "exa", num, ttl, now)
+		c.cache.put(k, rs, "exa", num, ttl, now, n)
 	}
-	return noted(formatSearch(raw, num), "Exa"), "exa", nil
+	return noted(formatSearch(raw, num), n), "exa", nil
 }
 
 // Sources says where searches go, in order: "Kyro console", "SearXNG",
