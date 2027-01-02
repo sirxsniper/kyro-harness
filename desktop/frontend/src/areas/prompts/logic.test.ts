@@ -344,4 +344,17 @@ describe("lines", () => {
     expect(noticeLook("warn", "", "Subagents: none now.").quiet).toBe(false);
     expect(noticeLook("ok", "", "Restored 3 files").quiet).toBe(false);
   });
+
+  it("gives the locked checklist's lines its lock: ok only when Kyro's own count has nothing open", () => {
+    const all = noticeLook("info", "", "Checklist (Kyro): all 24 must items proven after the last change; a fresh audit agreed.");
+    expect(all).toEqual({ quiet: false, icon: "lock", tone: "ok", lines: true });
+    expect(noticeLook("info", "", "Checklist (Kyro): the 20 must items Kyro can check are proven after the last change; 4 for you to check.\nFor you to check: O.bootme.").tone).toBe("ok");
+    const open = noticeLook("info", "", "Checklist (Kyro): 9 of 24 must items proven after the last change.\nNot proven: AUTH.reset. Blocked: LXC.fw (needs your router).");
+    expect(open).toMatchObject({ icon: "lock", tone: "warn", lines: true });
+    expect(noticeLook("info", "", "Checklist (Kyro): all 24 must items proven after the last change.\nAudit: reopened 1.").tone).toBe("warn");
+    expect(noticeLook("info", "", "Checklist locked by Kyro (no plan was made): 17 must. /checklist shows it.")).toEqual({ quiet: false, icon: "lock", tone: "info" });
+    expect(noticeLook("info", "", "The locked checklist is not done: 3 must items open; the model is proving them.").icon).toBe("lock");
+    expect(noticeLook("info", "", "A fresh auditor is checking the locked checklist against the result.").icon).toBe("lock");
+    expect(noticeLook("info", "", "A checklist of mine").icon).toBe("info");
+  });
 });

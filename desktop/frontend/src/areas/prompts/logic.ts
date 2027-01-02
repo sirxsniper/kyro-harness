@@ -840,8 +840,10 @@ export function titleWords(t: DesktopPart["title"] | undefined, status?: string)
 
 export interface NoticeLook {
   quiet: boolean;
-  icon: "info" | "check" | "warn" | "close" | "bench" | "target" | "sparkle" | "";
+  icon: "info" | "check" | "warn" | "close" | "bench" | "target" | "sparkle" | "lock" | "";
   tone: "info" | "ok" | "warn" | "bad" | "limit" | "goal";
+  /** Its lines drawn as lines (the checklist's block), not run together. */
+  lines?: boolean;
 }
 
 /** A notice's look (design spec 4, notice line): its level's icon and
@@ -853,6 +855,8 @@ const settingSaid = /^(?:(?:Ask|Auto|Bypass|Plan)(?: mode)?: |Reasoning effort: 
 
 export function noticeLook(level: string, tag = "", text = ""): NoticeLook {
   if (tag === "goal") return { quiet: false, icon: "target", tone: "goal" };
+  const cl = checklistLook(text);
+  if (cl) return cl;
   if (tag === "bypass" || tag === "carry_on" || tag === "mode") return { quiet: true, icon: "", tone: "info" };
   if ((level === "ok" || level === "info" || !level) && !tag && settingSaid.test(text.trim())) return { quiet: true, icon: "", tone: "info" };
   switch (level) {
@@ -866,6 +870,22 @@ export function noticeLook(level: string, tag = "", text = ""): NoticeLook {
       return { quiet: false, icon: "bench", tone: "limit" };
   }
   return { quiet: false, icon: "info", tone: "info" };
+}
+
+// The locked checklist's lines (internal/agent/checklist.go), with its
+// lock: Kyro's own count that ends a reply (checklist.Render(Block): ok
+// when every must item it can check is proven and nothing is open, blocked
+// or reopened; else warn, line by line), the list Kyro locked by itself,
+// the hold while items are open, the audit starting.
+function checklistLook(text: string): NoticeLook | undefined {
+  const t = text.trimStart();
+  if (t.startsWith("Checklist (Kyro):")) {
+    const all = /^Checklist \(Kyro\): (all \d+ must items proven|the \d+ must items Kyro can check are proven)/.test(t);
+    const open = /\b(Not proven|Blocked|Audit):/.test(t);
+    return { quiet: false, icon: "lock", tone: all && !open ? "ok" : "warn", lines: true };
+  }
+  if (/^(Checklist locked by Kyro\b|The locked checklist is not done\b|A fresh auditor is checking the locked checklist\b)/.test(t)) return { quiet: false, icon: "lock", tone: "info" };
+  return undefined;
 }
 
 // ---------------------------------------------------------------- small helpers

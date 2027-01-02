@@ -268,6 +268,11 @@ func (m *model) deskPart() map[string]any {
 	if g := m.goalShown(); g != nil {
 		p["goal"] = deskGoal(g)
 	}
+	if st := m.a.State(); st != nil {
+		if l := deskChecklist(st.Checklist()); l != nil {
+			p["checklist"] = l // the locked checklist (desktop_checklist.go)
+		}
+	}
 	t := map[string]any{"state": "idle"}
 	switch {
 	case m.perm != nil || m.ask != nil:

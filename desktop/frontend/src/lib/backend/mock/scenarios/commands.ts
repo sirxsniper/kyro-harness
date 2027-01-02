@@ -43,6 +43,7 @@ const settingsGroups = [
       { key: "idlecompact", label: "Compact when idle", value: "after 30 min idle, past 50%" },
       { key: "format", label: "Format after edits", value: "off" },
       { key: "planreview", label: "Review plans before approval", value: "off" },
+      { key: "checklist", label: "Locked checklist for big tasks", value: "on: a locked list for big builds, setups and fixes" },
       { key: "benchopen", label: "Open bench results in the browser", value: "on: what a bench made, then its report" },
       { key: "idle", label: "Wait for a silent server", value: "10 min" },
       { key: "updates", label: "Updates", value: "tell me", desktop: "hidden" as const },

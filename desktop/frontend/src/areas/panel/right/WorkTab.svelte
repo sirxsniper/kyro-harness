@@ -1,7 +1,9 @@
 <script lang="ts">
-  // The right panel's Work tab (design spec 5f): GOAL, WORKFLOW, TASKS and
-  // RUNNING, from the session's items and its desktop part; empty, one line
-  // says what shows here.
+  // The right panel's Work tab (design spec 5f): GOAL, CHECKLIST (the locked
+  // checklist of a big task), WORKFLOW, TASKS and RUNNING, from the
+  // session's items and its desktop part; empty, one line says what shows
+  // here.
+  import ChecklistSection from "./ChecklistSection.svelte";
   import GoalSection from "./GoalSection.svelte";
   import RunningSection from "./RunningSection.svelte";
   import Mark from "../Mark.svelte";
@@ -15,6 +17,7 @@
 
   const work = $derived(readWork(session.t.items));
   const goal = $derived(session.t.state.desktop?.goal);
+  const checklist = $derived(session.t.state.desktop?.checklist);
   const working = $derived(session.status?.state === "working");
   const waiting = $derived(session.status?.state === "waiting");
   // The bench (/bench) runs beside the conversation: RUNNING lists it.
@@ -49,11 +52,15 @@
     work.todos.reduce((s, t) => s + (t.took ?? (t.status === "in_progress" && t.started_at ? now - t.started_at : 0)), 0),
   );
 
-  const nothing = $derived(!goal && !wf && !work.todos.length && !runningJobs.length && !runningAgents.length && !ended.length && !benchRuns);
+  const nothing = $derived(!goal && !checklist && !wf && !work.todos.length && !runningJobs.length && !runningAgents.length && !ended.length && !benchRuns);
 </script>
 
 {#if goal}
   <GoalSection {session} {goal} {toasts} {now} workflowLine={wf ? workflowLine : undefined} />
+{/if}
+
+{#if checklist}
+  <ChecklistSection {session} list={checklist} {toasts} />
 {/if}
 
 {#if wf}

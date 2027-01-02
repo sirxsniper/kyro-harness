@@ -210,6 +210,21 @@
           disabled={engine.busy !== "" && engine.busy !== "planreview"}
           onchange={(v) => toggle("planreview", v)} />
       </Row>
+      {#if engine.has("checklist")}
+        <!-- the engine's /settings row (docs/checklist.md): off stops new lists; /checklist off drops the current one -->
+        <Row
+          label="Locked checklist for big tasks"
+          desc="For a big build, setup or fix, Kyro lists everything the work needs with the plan, locks it when you approve, and calls the work done only once each item is proven. Off: no new lists; a list already locked stays until /checklist off."
+          said={engine.said.checklist}>
+          <span class="state-word">{on("checklist") ? "On" : "Off"}</span>
+          <Toggle
+            label="Locked checklist for big tasks"
+            checked={on("checklist")}
+            busy={engine.busy === "checklist"}
+            disabled={engine.busy !== "" && engine.busy !== "checklist"}
+            onchange={(v) => toggle("checklist", v)} />
+        </Row>
+      {/if}
       <Row
         label="Goal turn limit"
         labelFor="kds-goal-turns"

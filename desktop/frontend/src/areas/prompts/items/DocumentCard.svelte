@@ -1,8 +1,8 @@
 <script lang="ts">
   // The document shown before a question (design spec 7, Document card): a
   // PLAN (its sections side by side with their titles, as the board draws
-  // it), a GOAL and its success criteria, a change of CHECKS (now and
-  // proposed), an import's preview as written (the one code block the
+  // it; its Checklist section as the list Kyro will lock), a GOAL and its
+  // success criteria, a change of CHECKS (now and proposed), an import's preview as written (the one code block the
   // engine sends it as: what its hooks run, long lines wrapped so nothing
   // hides off to the side), or any other text as Markdown. The
   // conversation draws `document` items with it.
@@ -10,6 +10,8 @@
   import type { Session } from "../../../lib/session/store.svelte";
   import Icon from "../Icon.svelte";
   import Markdown from "./Markdown.svelte";
+  import ChecklistBox from "./ChecklistBox.svelte";
+  import { checklistBox } from "../../panel/lib/checklist";
   import { promptsBackend } from "../app";
   import { checksDoc, goalDoc, planSections, questionParts, verbatimDoc } from "../logic";
 
@@ -66,8 +68,14 @@
       {#if plan.title}<h3 class="title">{plan.title}</h3>{/if}
       <dl class="sections">
         {#each plan.sections as s, i (i)}
-          <dt>{s.name}</dt>
-          <dd><Markdown text={s.body} compact /></dd>
+          {const box = $derived(checklistBox(s.name, s.body))}
+          {#if box}
+            <dt>Checklist<span class="lock">{box.locked ? "locked" : "locks when you approve"}</span></dt>
+            <dd><ChecklistBox {box} /></dd>
+          {:else}
+            <dt>{s.name}</dt>
+            <dd><Markdown text={s.body} compact /></dd>
+          {/if}
         {/each}
       </dl>
     {:else if goal}
@@ -172,6 +180,11 @@
   }
   dd {
     margin: 0;
+  }
+  dt .lock {
+    display: block;
+    font: 400 12px/18px var(--font);
+    color: var(--text-3);
   }
   .goal-head {
     display: flex;

@@ -72,6 +72,12 @@ export const catalogue: Cmd[] = [
     choices: ["status", "pause", "resume", "clear"],
     how: "composer",
   }),
+  // the engine's /checklist (docs/checklist.md): shown once the session lists it
+  c("checklist", "Work", "checks", "The locked checklist of a big task: every item and how Kyro proved it", {
+    usage: "/checklist · off: drop the list",
+    choices: ["off"],
+    offered: true,
+  }),
   c("review", "Work", "eye", "Fresh-eyes review by a reviewer with a clean context: verdict, findings, fixes", {
     usage: "/review [what to look at] · empty: the changes so far · a reviewer with a fresh context",
     waits: true,

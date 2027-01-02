@@ -614,6 +614,8 @@ export interface DesktopPart {
     why?: string;
     criteria: { text: string; proves?: string; last?: "pass" | "fail" | string; met?: boolean; when?: string }[];
   };
+  /** The locked checklist of a big task, once locked (internal/tui/desktop_checklist.go): Kyro's own view of it. */
+  checklist?: DesktopChecklist;
   /** The window title's state: idle, working (with the phase), needs_you (a
    * box waits), done (a turn ended while the window did not show it). */
   title: { state: "idle" | "working" | "needs_you" | "done"; phase?: string };
@@ -639,6 +641,58 @@ export interface DesktopPart {
     /** What it came to, once ended, in the result card's words. */
     came_to?: { score?: string; files: string; checks: string; last_run: string };
   };
+}
+
+/** The locked checklist (docs/checklist.md): what must be true when the
+ * work is done, each item ticked only by Kyro once proven. The window only
+ * shows it; /checklist off drops it. */
+export interface DesktopChecklist {
+  /** "9/24 must · 1 blocked · next AUTH.reset" */
+  line: string;
+  locked: boolean;
+  /** The build started (a list kept with a plan for later waits). */
+  active: boolean;
+  done: boolean;
+  /** "you", "Kyro (no one to ask)", "Kyro (no plan)" */
+  by?: string;
+  /** "" (not run), "passed", "reopened N", "not run: <why>" */
+  audit?: string;
+  /** How it was checked for what is missing before the lock. */
+  reviewed?: string;
+  /** The plan file it came with. */
+  plan?: string;
+  counts: { must: number; proven: number; open: number; stale: number; blocked: number; skipped: number; for_you: number; nice: number; left_out: number };
+  items: DesktopChecklistItem[];
+  left_out: { id: string; why: string }[];
+  /** Kyro added, moved to nice, assumed ("Assumed: …"), reviewer notes. */
+  notes?: string[];
+  /** Proposals that did not apply (no one could answer). */
+  unapplied?: string[];
+}
+
+export interface DesktopChecklistItem {
+  id: string;
+  text: string;
+  must: boolean;
+  /** The user asked for it (else the work needs it). */
+  asked: boolean;
+  /** cmd, run, shot, code, user */
+  kind: string;
+  /** How it is proven, in words ("test", "pictures, wide and narrow"). */
+  proof: string;
+  /** open, proven, stale (changed since its proof), blocked, skipped, "for you" */
+  status: "open" | "proven" | "stale" | "blocked" | "skipped" | "for you" | string;
+  cmd?: string;
+  /** Blocked, skipped, reopened or not researched: why. */
+  why?: string;
+  /** What proved it. */
+  evidence?: string;
+  /** The pages read that it rests on. */
+  sources?: string[];
+  /** A before item proven only after the first change. */
+  late?: boolean;
+  /** When it was proven (RFC 3339). */
+  at?: string;
 }
 
 /** Kyro Cloud for this account (the desktop part's cloud). no_console: no Kyro console is set up (the card is hidden). */

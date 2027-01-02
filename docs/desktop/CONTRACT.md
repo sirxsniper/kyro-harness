@@ -422,7 +422,15 @@ Kyro Cloud call failed; Settings › Models' Kyro Cloud card, hidden for
 no_console; the model picker's "Kyro Cloud" group comes with the model
 control's options, a group like any server's) · `goal`
 {text, status, turns, auto, why, criteria[{text, proves, last pass/fail,
-met, when}]} · `title` {state idle/working/needs_you/done, phase} (the
+met, when}]} · `checklist` {line, locked, active, done, by, audit,
+reviewed, plan, counts {must, proven, open, stale, blocked, skipped,
+for_you, nice, left_out}, items[{id, text, must, asked, kind, proof,
+status open/proven/stale/blocked/skipped/"for you", cmd, why, evidence,
+sources, late, at}], left_out[{id, why}], notes, unapplied} (the locked
+checklist of a big task, once locked, as Kyro's own gate counts it:
+internal/tui/desktop_checklist.go, docs/checklist.md; the Work tab's
+Checklist section and the status bar's chip; Drop list runs
+`/checklist off`) · `title` {state idle/working/needs_you/done, phase} (the
 window title and the taskbar; done: a turn ended while the window did not
 show the session, until it does) · `tip` (a new one each turn) · `bench`
 {name, category, prompt, folder, started_at, doing (while it runs),

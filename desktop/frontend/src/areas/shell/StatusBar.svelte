@@ -38,6 +38,9 @@
   });
   const goal = $derived(desk?.goal);
   const goalMet = $derived(goal ? goal.criteria.filter((c) => c.met || c.last === "pass").length : 0);
+  // The locked checklist, as the terminal's narrow line counts it (Kyro's own count): the Work tab shows it whole.
+  const cl = $derived(desk?.checklist);
+  const clWhole = $derived(cl ? Math.max(0, cl.counts.must - cl.counts.for_you) : 0);
   const remote = $derived(desk?.remote && desk.remote.state !== "ended" ? desk.remote : undefined);
   const week = $derived(st?.week_used_percent);
 
@@ -125,6 +128,11 @@
           icon="target"
           onclick={() => toggleRight("work")}>
           {goal.status === "met" ? "goal met" : goal.status === "paused" ? "goal paused" : goal.status === "blocked" ? "goal blocked" : goal.criteria.length ? `goal ${goalMet}/${goal.criteria.length}` : "goal"}
+        </Chip>
+      {/if}
+      {#if cl}
+        <Chip kind={cl.counts.blocked ? "warn" : cl.done ? "met" : "info"} icon="checks" onclick={() => toggleRight("work")} title={"Locked checklist: " + cl.line}>
+          {cl.counts.blocked ? `checklist ${cl.counts.proven}/${clWhole} · ${cl.counts.blocked} blocked` : cl.done ? "checklist done" : `checklist ${cl.counts.proven}/${clWhole}`}
         </Chip>
       {/if}
       {#if jobs}<Chip kind="warn" icon="job" onclick={() => app.openView("work")}>{jobs} job{jobs === 1 ? "" : "s"}</Chip>{/if}
