@@ -49,10 +49,18 @@ func (m *model) flowPanel() string {
 	todos, wf := m.a.State().Snapshot()
 	todos = drawableTodos(todos)
 	var parts []string
+	// The checklist's row, where no sidebar shows it: under the tasks, or
+	// a panel of its own while Kyro works.
+	list := m.checklistRow(max(m.width-6, 30))
 	if wf != nil && wf.Phase != "done" {
 		parts = append(parts, m.workflowPanel(wf))
 	} else if p := m.tasksPanel(todos); p != "" {
+		if list != "" {
+			p = panel(append(m.tasksPanelLines(todos, max(m.width-6, 30)), list), m.width)
+		}
 		parts = append(parts, p)
+	} else if list != "" && m.running {
+		parts = append(parts, panel([]string{list}, m.width))
 	}
 	if p := m.runningPanel(wf != nil && wf.Phase != "done"); p != "" {
 		parts = append(parts, p)

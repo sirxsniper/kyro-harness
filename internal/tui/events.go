@@ -271,6 +271,11 @@ func (m *model) onEvent(e agent.Event) tea.Cmd {
 		if e.Sub != "" && (e.Level == "info" || e.Level == "ok" || e.Level == "") {
 			return nil // a subagent's own news ("started with a clean context") is in the work view
 		}
+		if e.Sub == "" && isChecklistBlock(e.Text) {
+			// Kyro's own count that ends the reply: a card (checklist.go).
+			m.sideAt, m.statusAt = time.Time{}, time.Time{}
+			return m.emit(func(w int) string { return renderChecklistBlock(e.Text, w) })
+		}
 		return m.emit(func(w int) string { return renderNotice(e, w) })
 	case agent.EvGuide:
 		m.guidesGiven[e.Summary]++

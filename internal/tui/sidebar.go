@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sirxsniper/kyro-harness/internal/agent"
+	"github.com/sirxsniper/kyro-harness/internal/checklist"
 	"github.com/sirxsniper/kyro-harness/internal/snapshot"
 	"github.com/sirxsniper/kyro-harness/internal/tools"
 )
@@ -46,6 +47,11 @@ type frameExtra struct {
 	gitAgain  bool
 	gitWanted bool
 	hwArmed   bool
+	// checklist stands in for the session's checklist when set (a test's
+	// list with statuses of its own); clDoneAt is when the list shown was
+	// first seen done (checklist.go).
+	checklist func() *checklist.List
+	clDoneAt  time.Time
 }
 
 // The sidebar's git section and the header's machine are refreshed off the
@@ -391,6 +397,9 @@ func (m *model) viewSidebar(sw, rows int) []string {
 	working := wf != nil && wf.Phase != "done"
 	if g := m.goalShown(); g != nil {
 		add(m.sideGoal(g, inner))
+	}
+	if l := m.clShown(); l != nil {
+		add(m.sideChecklist(l, inner))
 	}
 	if working || m.doneKept(wf) {
 		add(m.sideWorkflow(wf, inner))

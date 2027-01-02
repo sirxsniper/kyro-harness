@@ -117,6 +117,8 @@ func (m *model) slash(text string) tea.Cmd {
 		return m.say("Unknown level "+args+". This model takes: "+strings.Join(m.effortNames(), ", ")+".", "warn")
 	case "config", "settings":
 		return m.cmdConfig()
+	case "checklist":
+		return m.cmdChecklist(args)
 	case "ultracode", "filter":
 		return m.cmdSwitch(name, args)
 	case "agents":

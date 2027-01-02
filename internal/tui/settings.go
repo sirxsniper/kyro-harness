@@ -365,6 +365,7 @@ func (m *model) settingsSections() []settingsSection {
 			{"Compact when idle", idleCompactText(s), "idlecompact"},
 			{"Format after edits", map[bool]string{true: "on: the project's formatter after each edit", false: "off"}[s.FormatAfterEdit], "format"},
 			{"Review plans before approval", map[bool]string{true: "on: a fresh reviewer reads each plan first", false: "off"}[s.PlanReview], "planreview"},
+			{"Locked checklist for big tasks", map[bool]string{true: "on: listed with the plan, each item proven", false: "off"}[s.Checklist != "off"], "checklist"},
 			{"Open bench results in the browser", map[bool]string{true: "on: what a bench made, then its report", false: "off: the card gives the paths"}[s.OpenBenchResults()], "benchopen"},
 			{"Wait for a silent server", fmt.Sprintf("%d min", s.IdleTimeoutSec/60), "idle"},
 			{"Updates", map[string]string{"": "tell me", "notify": "tell me", "auto": "install automatically", "off": "off"}[s.Updates] + heldText(), "updates"},
@@ -649,6 +650,17 @@ func (m *model) configItem(key string) tea.Cmd {
 			return tea.Batch(m.save(), m.say("Review plans before approval: "+map[bool]string{true: "on", false: "off"}[s.PlanReview], "ok"), m.back())
 		}}
 		m.pick.markCurrent(func(it pickItem) bool { return it.Value == s.PlanReview })
+	case "checklist":
+		m.pick = &picker{title: "Locked checklist for big tasks", items: []pickItem{
+			{"On", "a big build, setup or fix gets a list with its plan of everything it needs; Kyro calls it done only when each item is proven", true},
+			{"Off", "no new lists; one already locked stays until it is done or /checklist off drops it", false},
+		}, onPick: func(it pickItem) tea.Cmd {
+			on := it.Value.(bool)
+			s.Checklist = map[bool]string{true: "", false: "off"}[on]
+			m.a.SetChecklist(on)
+			return tea.Batch(m.save(), m.say("Locked checklist for big tasks: "+map[bool]string{true: "on", false: "off"}[on], "ok"), m.back())
+		}}
+		m.pick.markCurrent(func(it pickItem) bool { return it.Value == (s.Checklist != "off") })
 	case "benchopen":
 		m.pick = &picker{title: "Open bench results in the browser", items: []pickItem{
 			{"On", "once a bench is judged: what it made (a page, a server Kyro starts, or the folder), then its report in a second tab", true},

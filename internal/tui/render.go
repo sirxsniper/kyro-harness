@@ -1593,6 +1593,8 @@ func renderShown(title, text string, w int, plain bool) string {
 	body := renderDoc(text, max(w-4, 30))
 	if plain {
 		body = wrap(strings.TrimRight(text, "\n"), max(w-4, 30))
+	} else if cl, ok := renderShownChecklist(title, text, max(w-4, 30)); ok {
+		body = cl // a plan with its checklist, or a proposal to change one (checklist.go)
 	}
 	return leftBar(sAccent.Bold(true).Render(strings.ToUpper(title))+"\n"+body, cAccent)
 }

@@ -356,6 +356,7 @@ func (m *model) statusBar() string {
 	if goal != "" {
 		chips = append(chips, goal)
 	}
+	list := m.checklistChip() // none beside the sidebar, which shows the list
 	benching := m.benchRunning()
 	if benching {
 		b := chip("◷ bench", cLight, cInfoBG)
@@ -415,6 +416,9 @@ func (m *model) statusBar() string {
 		if goal != "" {
 			segs = append(segs, goal)
 		}
+		if list != "" {
+			segs = append(segs, list)
+		}
 		if wk := m.weekText(); wk != "" {
 			segs = append(segs, wk)
 		}
@@ -463,6 +467,9 @@ func (m *model) statusBar() string {
 	}
 	if goal != "" {
 		l1 = append(l1, goal)
+	}
+	if list != "" {
+		l1 = append(l1, list)
 	}
 	if s.CachePct > 0 {
 		l1 = append(l1, sDim.Render("cache ")+sWhite.Render(fmt.Sprintf("%d%%", s.CachePct)))

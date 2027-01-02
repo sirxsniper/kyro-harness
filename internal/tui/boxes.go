@@ -56,6 +56,7 @@ type askState struct {
 	taken  bool   // a key has reached the box: typing no longer holds it
 	text   string // kept for tests; the field holds the typed answer
 	field  textinput.Model
+	cl     *clEditor // a plan's checklist the user can mark changes in (checklist.go)
 }
 
 // newAsk opens a question: on the recommended option, or straight in the
@@ -71,6 +72,9 @@ func newAsk(q tools.Question, reply chan string) *askState {
 	if len(q.Options) == 0 {
 		a.typing = true
 		a.field.Focus()
+	}
+	if q.Header == "Plan" {
+		a.cl = newClEditor(q.Show)
 	}
 	return a
 }
@@ -1130,6 +1134,9 @@ func (m *model) keyAsk(msg tea.KeyMsg) tea.Cmd {
 		return wake
 	}
 	a.taken = true
+	if a.cl != nil && (a.cl.open || !a.typing && msg.String() == "c") {
+		return m.keyChecklist(msg)
+	}
 	n := len(a.q.Options) + 1 // the last choice is "Something else"
 	if a.typing {
 		switch msg.Type {
@@ -1207,6 +1214,9 @@ func (m *model) viewAsk() string {
 
 func (m *model) askBox(oneRow bool) string {
 	a := m.ask
+	if a.cl != nil && a.cl.open {
+		return m.clEditBox()
+	}
 	w := max(m.width-4, 36)
 	inner := w - 8
 	var b strings.Builder
@@ -1256,10 +1266,15 @@ func (m *model) askBox(oneRow bool) string {
 	if m.typingHeld() && m.ta.Value() != "" {
 		b.WriteString(m.heldRow(w-4) + "\n")
 	}
+	if !a.typing {
+		b.WriteString(a.clChoicesRows(w - 4))
+	}
 	esc := "esc skip"
 	switch a.q.Header {
 	case "Plan":
 		esc = "esc sends it back unanswered"
+	case "Checklist":
+		esc = "esc keeps the list as it is"
 	case "Checks":
 		esc = "esc keeps them"
 	case "Goal":

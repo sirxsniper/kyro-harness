@@ -21,6 +21,7 @@ type menuItem struct{ Name, Desc, Group string }
 // the session, the project, then the settings.
 var sessionCommands = []menuItem{
 	{"context", "What fills the context", "SESSION"}, {"compact", "Summarise older turns now", "SESSION"},
+	{"checklist", "The locked checklist of a big task: each item and how it is proven; /checklist off drops it", "SESSION"},
 	{"reload", "Load skills, plugins, commands, MCP servers and notes again", "SESSION"},
 	{"diff", "What changed, file by file: this turn, an earlier one, the session or uncommitted", "SESSION"},
 	{"undo", "Restore the last turn's files", "SESSION"}, {"redo", "Take back the last undo", "SESSION"}, {"rewind", "Go back to before an earlier message", "SESSION"},
@@ -68,11 +69,12 @@ func (m *model) screenCommands() []menuItem {
 
 // screenHints say what to type after a screen command, under the menu.
 var screenHints = map[string]string{
-	"diff":     "/diff [turn|earlier|session|uncommitted] · empty: this turn",
-	"repomap":  "/repomap [path, word or symbol] · empty: the whole project",
-	"worktree": "/worktree new [name] · list · merge [name] · remove <name>",
-	"bench":    "/bench [prompt] · empty: pick a test · /bench rate <1-10> [note]",
-	"mcp":      mcpUsage,
+	"diff":      "/diff [turn|earlier|session|uncommitted] · empty: this turn",
+	"repomap":   "/repomap [path, word or symbol] · empty: the whole project",
+	"worktree":  "/worktree new [name] · list · merge [name] · remove <name>",
+	"bench":     "/bench [prompt] · empty: pick a test · /bench rate <1-10> [note]",
+	"mcp":       mcpUsage,
+	"checklist": "/checklist · /checklist off drops the list",
 }
 
 // menuGroups names the menu's groups, for its headings.
