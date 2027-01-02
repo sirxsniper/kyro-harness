@@ -89,6 +89,7 @@ func newScriptedModel(t *testing.T, step func(r modelReq, s sse)) *scriptedModel
 			if msg.Role == "tool" {
 				rq.calls++
 			}
+			rq.helper = rq.helper || strings.Contains(session.FlatText(msg.Content), "# Your role")
 		}
 		if n := len(body.Messages); n > 0 {
 			rq.system = session.FlatText(body.Messages[0].Content)
@@ -97,7 +98,6 @@ func newScriptedModel(t *testing.T, step func(r modelReq, s sse)) *scriptedModel
 				rq.last = rq.last[:i]
 			}
 		}
-		rq.helper = strings.Contains(rq.system, "# Your role")
 		m.mu.Lock()
 		m.reqs = append(m.reqs, rq)
 		m.mu.Unlock()
@@ -124,6 +124,15 @@ func startRPCWith(t *testing.T, m *scriptedModel, resumed []provider.Message, ch
 	if err != nil {
 		t.Fatal(err)
 	}
+	var logMu sync.Mutex
+	logs := []*session.Log{log}
+	t.Cleanup(func() { // the files are closed before their folder goes
+		logMu.Lock()
+		defer logMu.Unlock()
+		for _, l := range logs {
+			l.Close()
+		}
+	})
 	cfg := agent.Config{Root: t.TempDir(), Main: agent.Model{Provider: "fake", Client: provider.New(m.URL, ""), Info: provider.ModelInfo{ID: "m", Context: 65536}},
 		Mode: permission.Full, System: "s", TmpDir: t.TempDir(), MemDir: t.TempDir(), Log: log, SessionsDir: sessDir}
 	if change != nil {
@@ -133,7 +142,13 @@ func startRPCWith(t *testing.T, m *scriptedModel, resumed []provider.Message, ch
 	outR, outW := io.Pipe()
 	r := &rpcRun{t: t, in: inW, events: make(chan map[string]any, 1000), done: make(chan error, 1)}
 	go func() {
-		r.done <- runRPC(cfg, nil, resumed, func() (*session.Log, error) { return session.New(sessDir) }, inR, outW)
+		r.done <- runRPC(cfg, nil, resumed, func() (*session.Log, error) {
+			l, err := session.New(sessDir)
+			logMu.Lock()
+			logs = append(logs, l)
+			logMu.Unlock()
+			return l, err
+		}, inR, outW)
 		outW.Close()
 	}()
 	go func() {

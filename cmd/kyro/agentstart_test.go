@@ -262,6 +262,7 @@ func TestHelperHoldsALock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer f.Close() // kept open, and so locked, until stdin closes
 	ok, err := flock.Lock(f)
 	fmt.Println("held", ok && err == nil)
 	io.Copy(io.Discard, os.Stdin)
