@@ -284,8 +284,8 @@ func TestRPCEditDiffAndBackgroundStart(t *testing.T) {
 			s.text("Edited it and started the job. Not verified: nothing to check.")
 		}
 	})
-	t.Cleanup(tools.StopAllJobs)
 	r, cfg := startRPCWith(t, m, nil, nil)
+	t.Cleanup(tools.StopAllJobs) // before its folder goes: a job runs in it
 	r.waitFor("ready")
 	r.send(`{"type":"prompt","text":"edit it"}`)
 	evs := r.until("done")
