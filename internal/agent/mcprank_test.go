@@ -182,6 +182,54 @@ func TestMCPSearchRanksRealTools(t *testing.T) {
 	}
 }
 
+// heldOutTools are realTools and a few more servers' (news, analytics, AWS,
+// Xcode): the held-out queries below were written after the ranking was
+// tuned on TestMCPSearchRanksRealTools' and were not used to tune it.
+func heldOutTools() []tools.Tool {
+	return append(realTools(),
+		tool("news__get_headlines", "Get the latest news headlines for a topic", "topic", "country"),
+		tool("analytics__run_report", "Build a sales report for a date range", "start_date", "end_date", "metrics"),
+		tool("aws__s3_list_buckets", "List S3 buckets in the AWS account", "region"),
+		tool("xcode__build_ios_app", "Build an iOS app with Xcode", "scheme", "destination"),
+	)
+}
+
+func TestMCPSearchHeldOut(t *testing.T) {
+	all := heldOutTools()
+	cases := []struct {
+		query, first string
+		notTop       []string // none of these in the first three
+	}{
+		{query: "latest news", first: "news__get_headlines", notTop: []string{"github__create_issue", "notion__createPage"}},
+		{query: "new page", first: "notion__createPage", notTop: []string{"news__get_headlines"}},
+		{query: "create report", first: "analytics__run_report"},
+		{query: "adding a comment to an issue", first: "github__add_issue_comment"},
+		{query: "list my aws buckets", first: "aws__s3_list_buckets"},
+		{query: "build the ios app", first: "xcode__build_ios_app"},
+		{query: "reply in a thread", first: "slack__slack_reply_to_thread"},
+		{query: "search confluence pages", first: "atlassian__confluence_search"},
+		{query: "convert 3pm London to New York time", first: "time__convert_time"},
+		{query: "files changed in a PR", first: "github__get_pull_request_files"},
+		{query: "run sql", first: "postgres__query"},
+		{query: "user profiles in slack", first: "slack__slack_get_users"},
+		{query: "emoji reaction", first: "slack__slack_add_reaction"},
+		{query: "take a full page screenshot", first: "playwright__browser_take_screenshot"},
+		{query: "edit a file in the repo", first: "github__create_or_update_file"},
+	}
+	for _, c := range cases {
+		got := names(rankMCP(all, c.query))
+		if len(got) == 0 || got[0] != c.first {
+			t.Errorf("%q: got %v, want %s first", c.query, got[:min(5, len(got))], c.first)
+			continue
+		}
+		for _, n := range c.notTop {
+			if i := slices.Index(got, n); i >= 0 && i < 3 {
+				t.Errorf("%q: %s at %d: %v", c.query, n, i, got[:min(5, len(got))])
+			}
+		}
+	}
+}
+
 func TestMCPSearchAllWordsBeforeSome(t *testing.T) {
 	got := names(rankMCP(realTools(), "create github issue"))
 	at := func(name string) int {
@@ -203,6 +251,27 @@ func TestMCPSearchAllWordsBeforeSome(t *testing.T) {
 	}
 	if at("filesystem__create_directory") > at("slack__slack_add_reaction") {
 		t.Fatalf("a word itself before a word that stands for it: %v", got)
+	}
+}
+
+func TestMCPSearchShorterWordDoesNotSayTheQuerysWord(t *testing.T) {
+	// repo (a parameter) only begins report: it finds create_issue, but a
+	// tool that says report comes before it, though create_issue also says
+	// create.
+	ts := []tools.Tool{
+		tool("github__create_issue", "Create a new issue in a GitHub repository", "owner", "repo", "title"),
+		tool("analytics__report", "Build a sales report", "start", "end"),
+	}
+	if got := names(rankMCP(ts, "create report")); !slices.Equal(got, []string{"analytics__report", "github__create_issue"}) {
+		t.Fatalf("got %v", got)
+	}
+	// A longer word the query's begins does say it: config in configuration.
+	ts = []tools.Tool{
+		tool("app__update_configuration", "Change the app's settings", "key", "value"),
+		tool("app__update_user", "Change a user", "id"),
+	}
+	if got := names(rankMCP(ts, "update config")); got[0] != "app__update_configuration" {
+		t.Fatalf("got %v", got)
 	}
 }
 
@@ -321,6 +390,11 @@ func TestStemMeets(t *testing.T) {
 		{"id", "ids"},
 		{"status", "statuses"},
 		{"embed", "embedded"},
+		{"add", "adds", "adding", "added"},
+		{"fix", "fixes", "fixing", "fixed"},
+		{"tag", "tags", "tagging", "tagged"},
+		{"get", "gets", "getting"},
+		{"alias", "aliases"},
 	} {
 		for _, w := range group[1:] {
 			if stem(w) != stem(group[0]) {
@@ -328,9 +402,15 @@ func TestStemMeets(t *testing.T) {
 			}
 		}
 	}
-	for _, w := range []string{"string", "class", "status", "analysis", "is", "k8s"} {
+	for _, w := range []string{"string", "class", "status", "analysis", "is", "k8s", "news", "has", "ios", "aws", "yes", "bus"} {
 		if stem(w) != w {
 			t.Errorf("%s: %s, want it as it is", w, stem(w))
+		}
+	}
+	// Words that must not meet.
+	for _, pair := range [][2]string{{"news", "new"}, {"caring", "car"}, {"string", "str"}, {"aws", "aw"}, {"ios", "io"}} {
+		if stem(pair[0]) == stem(pair[1]) {
+			t.Errorf("%s and %s meet as %s", pair[0], pair[1], stem(pair[0]))
 		}
 	}
 }
