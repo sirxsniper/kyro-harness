@@ -21,6 +21,8 @@ The goal ends when:
 - **stopped**: you stopped its workflow;
 - **blocked**: something outside the model's reach blocks it (access it lacks, a service that is down, a decision only you can make). The model marks it blocked with the reason and what it tried; `/goal resume` tries again once that is fixed.
 
+When the work is a big build, setup or fix, the goal's plan gets a locked checklist too, and the goal is met only when its criteria pass **and** every must item of the list is proven. A blocked item blocks the goal; open items go on in its automatic turns. See [the locked checklist](checklist.md).
+
 ## Commands
 
 | Command | What it does |

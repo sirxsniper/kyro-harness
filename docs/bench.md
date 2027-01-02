@@ -22,6 +22,8 @@ Run it from the repository folder. Each task runs headless inside a fresh git co
 
 `--set` takes `basic`, `hard` or `all`. `--tasks` finds a task in any set. Some hard tasks need Go, Node or Python 3; one whose program is not on the computer is left out, and the run says so.
 
+`kyro bench run --checklist off` runs without the locked checklist for big tasks, to compare; none of the basic tasks is big enough to get one. See [the locked checklist](checklist.md).
+
 ## The hard set
 
 Each task is a thing that goes wrong in real work: a bug whose cause is some files away from where it shows (`far-statement`, `far-zero-setting`), a feature through all the layers of a project (`feature-archive`), a refactor that must not change a byte (`refactor-exporters`), a race (`race-autosave`), a leak (`leak-hub`), a tempting fix that does not hold (`tempting-pages`), a test that is itself wrong (`wrong-test-cutoff`), 46,000 lines of logs (`incident-log`), a fact that is not there and must be asked for (`missing-retention`), ten demands in one request (`many-demands`), a web page checked by its structure (`page-booking`), house rules against habit (`house-rules`) and a new file format with old files to read (`format-v3`). They are in Go, Python and JavaScript for Node, with no packages and no network.

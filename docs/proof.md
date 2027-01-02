@@ -15,6 +15,8 @@ The finish rule at the end of the system prompt says the same, and asks the repl
 
 A command whose tools cannot edit files (no `write_file` or `edit`) is held to the same when its shell commands changed files.
 
+For a big build, setup or fix, a locked checklist adds what the work needs even though you did not ask, and each item needs its own proof: a command verify ran after the last change, pictures taken after acting, a file and line written in the work, or a page read on the web. Kyro ends the reply with its own count. See [the locked checklist](checklist.md).
+
 ## Agents at work
 
 - **A turn that ends while an agent works** (a builder on a step, a reviewer, any agent in the background) is not checked then: the agent's work is not finished. The turn its report wakes, or the first that ends with no agent at work, checks that turn's changes and the agent's as its own: the checks run, and the asks for proof and pictures are made, though the waking turn changed nothing itself. A turn that changed nothing and only started an agent leaves nothing to ask about.

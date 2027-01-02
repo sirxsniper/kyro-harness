@@ -109,6 +109,8 @@ A run never leaves a server behind. When it ends, Kyro stops the jobs it started
 
 An error before the run starts is `{"error": "..."}` with `json`, and `{"type": "error", "error": "..."}` with `stream-json`.
 
+With no one to answer, a big build, setup or fix still gets its locked checklist: it locks by itself with the plan, or at the first change when there is no plan, and the answer ends with Kyro's `Checklist (Kyro):` line naming what is proven and what is not. A proposal to change the list applies only as a new nice item; every other one is listed at the end. See [the locked checklist](checklist.md).
+
 ## Exit codes
 
 | Code | Meaning |

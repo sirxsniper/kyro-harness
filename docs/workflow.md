@@ -12,6 +12,8 @@ Each step must finish before the next one starts: the critique needs a passing v
 
 With subagents, each step goes to an agent in the background (the builder, the critic, the reviewer), and the main agent stays free for you. Kyro adds the workflow's goal, the plan, its checks and where to see the change to each agent's task, the critique's proposals to the reviewer's, and the confirmed list to the fix's builder. Without subagents (`/agents 0`), the main agent does every step itself and passes the confirmed list when it leaves the review.
 
+For a big build, setup or fix, the plan also carries a locked checklist: Kyro drafts it with the plan, you see it in the plan box, and approving the plan locks it. Its commands that may run without asking join the workflow's checks, so every verify proves them; the rest is checked once the workflow is done. See [the locked checklist](checklist.md).
+
 ## The reviewer's confirmed list
 
 The reviewer ends its report with:
