@@ -3,9 +3,9 @@
 This policy covers the two programs built from this repository:
 
 - **Kyro Code**, the terminal app (`kyro`), on macOS, Linux and Windows.
-- **Kyro Desktop**, the Windows app, installed (`KyroDesktop-Setup-x64.exe`) or portable (`KyroDesktop-x64.exe`).
+- **Kyro Desktop**, the desktop app: on Windows installed (`KyroDesktop-Setup-x64.exe`) or portable (`KyroDesktop-x64.exe`), and on a Mac (`Kyro Desktop.app`).
 
-Last changed 29 December 2026. Changes to this page are in the repository's history.
+Last changed 2 January 2027. Changes to this page are in the repository's history.
 
 ## In short
 
@@ -29,8 +29,8 @@ Last changed 29 December 2026. Changes to this page are in the repository's hist
 **Kyro Desktop**, installed, asks GitHub for its releases:
 
 - **Where:** `https://api.github.com/repos/sirxsniper/kyro-harness/releases?per_page=40` (GitHub).
-- **What:** one request with the headers `Accept: application/vnd.github+json` and `User-Agent: kyro-desktop/<version>` (for example `kyro-desktop/0.1.4`). No token, no ID, nothing about you or your work.
-- **When:** a minute after the app starts, then every 2 hours while it runs, and when you press **Check now** in Settings › Updates and about. The portable app and development builds never check. The installer's first box and the first run's welcome say that the app checks, and how to turn it off.
+- **What:** one request with the headers `Accept: application/vnd.github+json` and `User-Agent: kyro-desktop/<version>` (for example `kyro-desktop/0.1.5`). No token, no ID, nothing about you or your work.
+- **When:** a minute after the app starts, then every 2 hours while it runs, and when you press **Check now** in Settings › Updates and about. The portable app, the Mac app and development builds never check. The installer's first box and the first run's welcome say that the app checks, and how to turn it off.
 - **Turn it off:** Settings › Updates and about › **Updates** › **Off**, or clear **Check for updates** in the installer's first box (`/noupdates` for a silent install, `KyroDesktop-Setup-x64.exe /S /noupdates`). The app then looks only when you press **Check now**. **Tell me** (the default) only tells you; **Install on their own** also downloads a new version and installs it when the app quits. The choice is saved as `"updates"` (`notify`, `auto` or `off`) in `%APPDATA%\Kyro Desktop\desktop\prefs.json`, and an update over an existing install keeps it.
 
 As with any connection, GitHub sees your IP address and the time of the request. GitHub's own [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) covers what it does with them.
@@ -43,7 +43,7 @@ As with any connection, GitHub sees your IP address and the time of the request.
 ### Your model servers (what the apps are for)
 
 - **Where:** only the servers you add: a Kyro console, a cloud provider (OpenAI, Anthropic and the others listed in the README), an open-source server on your computer or network, or any address you type.
-- **What:** your messages and the conversation, the files and command output the model reads, pictures you attach, your key or sign-in token for that server, and a `User-Agent` of `kyro-harness/<version> (<system>)` (Kyro Code) or `kyro-desktop/<version> (Windows)` (Kyro Desktop). Anthropic is reached through Anthropic's own library, which adds its standard headers; its telemetry is turned off.
+- **What:** your messages and the conversation, the files and command output the model reads, pictures you attach, your key or sign-in token for that server, and a `User-Agent` of `kyro-harness/<version> (<system>)` (Kyro Code) or `kyro-desktop/<version> (<system>)` (Kyro Desktop). Anthropic is reached through Anthropic's own library, which adds its standard headers; its telemetry is turned off.
 - **When:** when you connect (the server's model list) and at every step of a conversation. Kyro also asks the server for a weekly allowance (`/usage`, with the same key) at start, on connecting and when you change model; a Kyro console has one, and other servers answer that they have none.
 - **Finding servers:** at the first start, Kyro looks for model servers running on this computer (`localhost` only). Nothing leaves the computer for this.
 - **Turn it off:** remove the server under `/connect` or Settings › Models and servers.
@@ -109,6 +109,8 @@ The model can run commands and programs for your task, and they may use the netw
 On macOS and Linux, Kyro makes its sign-in files and `keys.json` readable only by you. On Windows it sets no permissions of its own: they take the folder's, and `~/.kyro`, in your own profile, is closed to other accounts on the computer (not to its administrators). A `KYRO_HOME` elsewhere is as open as that folder.
 
 **Kyro Desktop** keeps everything in `%APPDATA%\Kyro Desktop` (sessions, settings, logs, downloaded updates, Kyro account sign-ins, a file for each console in `signin\`), with the window's web data in `%LOCALAPPDATA%\Kyro Desktop\WebView2`. API keys, the Exa key and MCP sign-ins are in Windows Credential Manager, under names that start with `Kyro Desktop/` (a key it refuses goes in `keys.json` in `%APPDATA%\Kyro Desktop`). Its memory and the skills it adds from links are there too, unless it shares Kyro Code's (`~/.kyro/memory` and `~/.kyro/plugins`, below). Both folders are in your own profile: other accounts on the computer cannot open them (its administrators can).
+
+On a Mac, Kyro Desktop's folder is `~/Library/Application Support/Kyro Desktop` (read it for `%APPDATA%\Kyro Desktop` wherever this page names that), and its API keys, the Exa key and MCP sign-ins are in the macOS Keychain, under the service `kyro-desktop`. To remove it, quit it and delete `Kyro Desktop.app`; its folder and Keychain items stay until you delete them.
 
 The portable app keeps all of it in the `Kyro Desktop Data` folder beside itself, its keys and MCP sign-ins too (in `keys.json` there), never in Windows Credential Manager. Anyone who can open that folder can read them, so put the portable app in a folder only you can open.
 

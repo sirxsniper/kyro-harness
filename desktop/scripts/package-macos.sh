@@ -6,7 +6,7 @@
 # (codesign -s -) and zipped with ditto, which keeps the bundle's signature
 # and modes:
 #
-#   desktop/scripts/package-macos.sh [-v 0.1.4] [-a arm64|amd64|universal] [-o dir] [--skip-frontend]
+#   desktop/scripts/package-macos.sh [-v 0.1.5] [-a arm64|amd64|universal] [-o dir] [--skip-frontend]
 #
 #   -v  the version stamped (default: the frontend's package.json, as -dev)
 #   -a  the Macs it runs on: arm64 (Apple silicon, the default), amd64

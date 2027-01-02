@@ -517,7 +517,7 @@ Kyro Cloud check of SPEC 7.3 is `pwsh desktop/scripts/measure.ps1 -Quick
 
 ## Packages (`desktop/scripts/package.ps1`)
 
-`pwsh desktop/scripts/package.ps1 -Version 0.1.4` builds the app into
+`pwsh desktop/scripts/package.ps1 -Version 0.1.5` builds the app into
 `desktop\bin` (or `-SkipBuild`) and makes, in `-Out` (default
 `desktop\bin\packages`):
 

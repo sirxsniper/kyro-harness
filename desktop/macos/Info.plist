@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Kyro Desktop.app's Info.plist. desktop/scripts/package-macos.sh puts the
-  version in (@VERSION@ as built, e.g. 0.1.4-dev; @SHORT_VERSION@ its
-  numbers, 0.1.4) and checks the result with plutil. The identifier is the
+  version in (@VERSION@ as built, e.g. 0.1.5-dev; @SHORT_VERSION@ its
+  numbers, 0.1.5) and checks the result with plutil. The identifier is the
   app's single-instance ID (internal/ui/paths.go, InstanceID), and the
   executable the window (Contents/MacOS/kyro-desktop), which finds its
   session core beside it (kyro-desktop-core). macOS 13 or later: the page

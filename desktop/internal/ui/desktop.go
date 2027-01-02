@@ -24,10 +24,10 @@ import (
 )
 
 // devVersion is a development build's version: the release being made, -dev.
-const devVersion = "0.1.4-dev"
+const devVersion = "0.1.5-dev"
 
 // Version is the app's version, set at release time with -ldflags
-// "-X github.com/sirxsniper/kyro-harness/desktop/internal/ui.Version=0.1.4".
+// "-X github.com/sirxsniper/kyro-harness/desktop/internal/ui.Version=0.1.5".
 var Version = devVersion
 
 // Desktop is the service the frontend calls.

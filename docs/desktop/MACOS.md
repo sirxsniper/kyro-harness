@@ -26,7 +26,7 @@ are built):
 
 ```sh
 gh workflow run macos-build.yml -R sirxsniper/kyro-harness --ref main
-gh workflow run macos-build.yml -R sirxsniper/kyro-harness --ref main -f version=0.1.4 -f code_version=v0.1.82
+gh workflow run macos-build.yml -R sirxsniper/kyro-harness --ref main -f version=0.1.5 -f code_version=v0.1.83
 gh run list -R sirxsniper/kyro-harness --workflow macos-build.yml --limit 3
 ```
 
@@ -187,8 +187,8 @@ With Go (`desktop/go.mod`'s), Node 22 or later and Xcode's command line
 tools (`xcode-select --install`):
 
 ```sh
-desktop/scripts/package-macos.sh                 # Apple silicon, 0.1.4-dev
-desktop/scripts/package-macos.sh -a universal -v 0.1.4 -o ~/kd
+desktop/scripts/package-macos.sh                 # Apple silicon, 0.1.5-dev
+desktop/scripts/package-macos.sh -a universal -v 0.1.5 -o ~/kd
 ```
 
 It builds the frontend, the window (cgo, for macOS 13 and later), the core
