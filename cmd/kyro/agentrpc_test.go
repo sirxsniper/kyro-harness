@@ -412,12 +412,18 @@ func TestRPCTurnHeaders(t *testing.T) {
 
 // H-3.5 (the review's M1): a helper in the background keeps its turn's
 // header only while the turn runs; its requests after done carry none.
+// The turn's last reply waits for the helper's first request, so that one
+// is the turn's (with the header) whatever the machine's speed: on CI's
+// Linux runner it once reached the server only after done, made while the
+// turn ran and so with the header, and was taken for one made after it.
 func TestRPCHeadersStopAtDone(t *testing.T) {
 	release := make(chan struct{})
-	var once sync.Once
+	var once, asked sync.Once
+	helperAsked := make(chan struct{})
 	m := newScriptedModel(t, func(r modelReq, s sse) {
 		switch {
 		case r.helper && r.role == "user":
+			asked.Do(func() { close(helperAsked) })
 			<-release // the helper's first answer comes after the turn ended
 			s.call("g1", "glob", map[string]any{"pattern": "*.go"})
 		case r.helper:
@@ -425,6 +431,11 @@ func TestRPCHeadersStopAtDone(t *testing.T) {
 		case r.role == "user":
 			s.call("a1", "agent", map[string]any{"role": "explorer", "task": "Look for Go files.", "background": true, "title": "Look for Go files"})
 		default:
+			select {
+			case <-helperAsked:
+			case <-time.After(30 * time.Second):
+				t.Error("the helper asked nothing while the turn ran")
+			}
 			s.text("Started a helper. Not verified: nothing to check.")
 		}
 	})
