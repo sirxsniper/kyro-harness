@@ -151,6 +151,7 @@ export const searchIndex: { label: string; section: string; words: string }[] = 
   ["Format after edits", "behaviour", "format formatter gofmt prettier black"],
   ["Your own formatters", "behaviour", "formatter command file type extension"],
   ["Review plans before approval", "behaviour", "plan review reviewer"],
+  ["Locked checklist for big tasks", "behaviour", "checklist locked big task build setup fix proven requirements"],
   ["Goal turn limit", "behaviour", "goal turns automatic limit"],
   ["Open bench results in the browser", "behaviour", "bench browser results"],
   ["Browser for screenshots", "behaviour", "browser screenshot chrome edge brave chromium"],

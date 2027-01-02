@@ -4,6 +4,8 @@
 
 import type { Scenario } from "../core";
 import { panelPickerScenario, panelWorkScenario } from "../../../../areas/panel/dev/fixture";
+import { panelChecklistScenario } from "../../../../areas/panel/dev/checklist";
 
-// "work" in a mock session fills it with work; /rewind and /fork open pickers.
-export const panelScenarios: Scenario[] = [panelWorkScenario, panelPickerScenario];
+// "work" in a mock session fills it with work; /rewind and /fork open pickers;
+// "checklist", "checklist done" and "checklist plan" show the locked checklist.
+export const panelScenarios: Scenario[] = [panelWorkScenario, panelPickerScenario, panelChecklistScenario];

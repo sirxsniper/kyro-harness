@@ -10,6 +10,8 @@
   let { item }: { item: Item<"notice"> } = $props();
   const f = $derived(item.fields);
   const look = $derived(noticeLook(f.level, f.tag, f.text));
+  // The checklist's block: its first line, then each further line as drawn.
+  const lines = $derived(look.lines ? f.text.split(/\r?\n/).filter((l) => l.trim()) : [f.text]);
 </script>
 
 {#if look.quiet}
@@ -20,7 +22,8 @@
   <div class={["notice", look.tone]} data-kdp="notice" role={f.level === "error" ? "alert" : undefined}>
     {#if look.icon}<span class="icon"><Icon name={look.icon} size={16} /></span>{/if}
     <div class="text">
-      <div>{#if f.sub}<span class="kdp-role">{f.sub}</span>{" "}{/if}{f.text}</div>
+      <div>{#if f.sub}<span class="kdp-role">{f.sub}</span>{" "}{/if}{lines[0]}</div>
+      {#each lines.slice(1) as l, i (i)}<div class="more">{l}</div>{/each}
       {#if f.hint}<div class="hint">{f.hint}</div>{/if}
     </div>
   </div>
@@ -59,6 +62,10 @@
   }
   .hint {
     font-size: 12px;
+    color: var(--text-3);
+  }
+  .more {
+    font-size: 12.5px;
     color: var(--text-3);
   }
   .quiet {
