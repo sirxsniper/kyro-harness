@@ -15,7 +15,7 @@ type WebSearch struct{}
 
 func (WebSearch) Name() string { return "web_search" }
 func (WebSearch) Description() string {
-	return "Search the web: titles, links and short extracts. web_fetch reads a page in full."
+	return "Search the web for free: through the Kyro console, then SearXNG, with Exa only as the fallback. Gives titles, links and short extracts; web_fetch reads a page in full."
 }
 func (WebSearch) Schema() map[string]any {
 	return schema([]string{"query"}, map[string]any{
@@ -141,14 +141,33 @@ func cutChars(s string, n int) string {
 	return s
 }
 
-// searchVia names where a search was answered: "Kyro console", "SearXNG",
-// "Exa" (", cached" when it came from the cache).
+// searchVia names where a search was answered: "Kyro console (SearXNG)",
+// "Kyro console (Exa fallback)", "SearXNG", "Exa" (", cached" when it came
+// from a cache, the console's or this one's). s is web.SearchSource's
+// source: "console:exa:fallback", "cache: searxng".
 func searchVia(s string) string {
 	cached := strings.HasPrefix(s, "cache: ")
-	s = strings.TrimPrefix(s, "cache: ")
-	name := map[string]string{"console": "Kyro console", "searxng": "SearXNG", "exa": "Exa"}[s]
+	parts := strings.Split(strings.TrimPrefix(s, "cache: "), ":")
+	name := map[string]string{"console": "Kyro console", "searxng": "SearXNG", "exa": "Exa"}[parts[0]]
 	if name == "" {
 		name = "web"
+	}
+	fallback := false
+	for _, p := range parts[1:] {
+		switch p {
+		case "cached":
+			cached = true
+		case "fallback":
+			fallback = true
+		}
+	}
+	if parts[0] == "console" && len(parts) > 1 {
+		if by := map[string]string{"searxng": "SearXNG", "exa": "Exa"}[parts[1]]; by != "" {
+			if fallback {
+				by += " fallback"
+			}
+			name += " (" + by + ")"
+		}
 	}
 	if cached {
 		name += ", cached"
@@ -157,8 +176,11 @@ func searchVia(s string) string {
 }
 
 func sourceName(s string) string {
-	if s == "exa" {
+	switch s {
+	case "exa":
 		return "Exa"
+	case "exa-pdf":
+		return "Exa, a PDF"
 	}
 	return "direct"
 }

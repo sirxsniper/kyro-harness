@@ -14,12 +14,16 @@ import (
 // fakeConsole answers POST /v1/kyro/web/search as a Kyro console does, or
 // the status set; records each body and Authorization header.
 type fakeConsole struct {
-	mu      sync.Mutex
-	status  int
-	retry   string
-	bodies  []map[string]any
-	auth    []string
-	results int
+	mu       sync.Mutex
+	status   int
+	retry    string
+	bodies   []map[string]any
+	auth     []string
+	results  int
+	provider string // "" is "searxng"
+	fallback string // the reason it used Exa; "" sends null
+	cached   bool
+	old      bool // a console from before "fallback" and "cached"
 }
 
 func (f *fakeConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +50,21 @@ func (f *fakeConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rs = append(rs, map[string]any{"title": fmt.Sprintf("Console result %d", i), "url": fmt.Sprintf("https://c.example/%d", i),
 			"published": "2026-12-30", "snippet": "from the console"})
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"object": "web.search", "provider": "searxng", "results": rs})
+	a := map[string]any{"object": "web.search", "provider": cmpOr(f.provider, "searxng"), "results": rs}
+	if !f.old {
+		a["cached"], a["fallback"] = f.cached, nil
+		if f.fallback != "" {
+			a["fallback"] = f.fallback
+		}
+	}
+	_ = json.NewEncoder(w).Encode(a)
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 func (f *fakeConsole) calls() int {
@@ -85,7 +103,7 @@ func (f *fakeSearxng) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		for i := 0; i < 3; i++ {
-			u := fmt.Sprintf("https://%s.example/%d", e, i)
+			u := fmt.Sprintf("https://%s.example/%d", strings.NewReplacer(" ", "-", ".", "-").Replace(e), i)
 			if f.broken[e] {
 				u = "http:///url?opi=1&q=x"
 			}
@@ -127,21 +145,25 @@ func TestSearchPrefersTheConsole(t *testing.T) {
 	exa := serve(t, fe)
 	c := New(Options{ExaURL: exa, ConsoleURL: serve(t, fc) + "/v1/", ConsoleKey: "sk-test", SearxngURL: serve(t, fs)})
 	out, src, err := c.SearchSource(tctx(t), "proxmox lxc nfs", 3)
-	if err != nil || src != "console" {
+	if err != nil || src != "console:searxng" {
 		t.Fatalf("console: %s %v", src, err)
 	}
-	if !strings.HasPrefix(out, "1. Console result 0\n   https://c.example/0 (2026-12-30)\n   from the console") {
+	if !strings.HasPrefix(out, "1. Console result 0\n   https://c.example/0 (2026-12-30)\n   from the console") || strings.Contains(out, "4. ") {
 		t.Fatalf("output:\n%s", out)
 	}
-	if fc.bodies[0]["query"] != "proxmox lxc nfs" || fc.bodies[0]["num"] != float64(3) || fc.auth[0] != "Bearer sk-test" {
+	// The most it gives, so the cache answers any count; the kind as the
+	// console takes it.
+	if fc.bodies[0]["query"] != "proxmox lxc nfs" || fc.bodies[0]["num"] != float64(10) || fc.bodies[0]["kind"] != "general" || fc.auth[0] != "Bearer sk-test" {
 		t.Fatalf("sent %v %v", fc.bodies, fc.auth)
 	}
 	if fs.count() != 0 || fe.postCount() != 0 {
 		t.Fatal("SearXNG or Exa asked although the console answered")
 	}
-	// the same search again: the cache
-	if _, src, err := c.SearchSource(tctx(t), "proxmox  lxc nfs", 3); err != nil || src != "cache: console" || fc.calls() != 1 {
-		t.Fatalf("cache: %s %v %d", src, err, fc.calls())
+	// The same search again, for more results: the cache, keyed without
+	// the count (the console gave 3 of the 10 asked: all it had).
+	fc.results = 0
+	if out, src, err := c.SearchSource(tctx(t), "proxmox  lxc nfs", 8); err != nil || src != "cache: console:searxng" || fc.calls() != 1 || !strings.Contains(out, "3. Console result 2") {
+		t.Fatalf("cache: %s %v %d\n%s", src, err, fc.calls(), out)
 	}
 	if got := c.Sources(); strings.Join(got, ",") != "Kyro console,SearXNG,Exa" {
 		t.Fatalf("sources %v", got)
@@ -179,7 +201,7 @@ func TestSearchFallsToSearxngThenExa(t *testing.T) {
 	junk := &fakeSearxng{junk: true}
 	c = New(Options{ExaURL: serve(t, fe), SearxngURL: serve(t, junk)})
 	out, src, err = c.SearchSource(tctx(t), "go release notes", 3)
-	if err != nil || src != "exa" || !strings.HasPrefix(out, "1. Go 1.27 Release Notes") {
+	if err != nil || src != "exa" || !strings.HasPrefix(out, "Note: SearXNG found nothing relevant; answered by Exa.\n\n1. Go 1.27 Release Notes") {
 		t.Fatalf("exa fallback: %s %v\n%s", src, err, out)
 	}
 	// pinned pair, next pair, without the language
@@ -264,11 +286,11 @@ func TestParseErrorGraceAndTidyURL(t *testing.T) {
 	s.now = func() time.Time { return now }
 	s.failed("yahoo", "parsing error")
 	s.failed("yahoo", "parsing error")
-	if got := s.choose(1, nil); len(got) != 1 || got[0] != "yahoo" {
+	if got := s.choose(sxGeneral, 1, nil); len(got) != 1 || got[0] != "yahoo" {
 		t.Fatalf("two parse errors left yahoo out: %v", got)
 	}
 	s.failed("yahoo", "parsing error")
-	if got := s.choose(1, nil); got[0] == "yahoo" {
+	if got := s.choose(sxGeneral, 1, nil); got[0] == "yahoo" {
 		t.Fatal("three parse errors in a row kept yahoo in")
 	}
 	for in, want := range map[string]string{

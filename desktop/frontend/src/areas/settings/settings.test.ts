@@ -211,6 +211,23 @@ describe("the engine link", () => {
     engine.stop();
   });
 
+  it("sets the optional SearXNG address beside the Exa key, refusing one that is not http(s), and clears it", async () => {
+    const { engine } = await setup();
+    expect(engine.value("exa")).toBe("not needed: only the fallback");
+    expect(engine.value("searxng")).toBe("none: not needed with a Kyro console");
+    let r = await engine.change("searxng", [{ text: "ftp://10.0.0.5" }]);
+    expect(r.said.at(-1)?.level).toBe("error");
+    expect(engine.value("searxng")).toBe("none: not needed with a Kyro console");
+    r = await engine.change("searxng", [{ text: "http://10.0.0.5:8888/" }]);
+    expect(r.ok).toBe(true);
+    expect(r.said.map((x) => x.text)).toContain("SearXNG address saved: http://10.0.0.5:8888 (searches use it within a minute).");
+    expect(engine.value("searxng")).toBe("http://10.0.0.5:8888");
+    r = await engine.change("searxng", [{ text: "" }]);
+    expect(r.said.map((x) => x.text)).toContain("No SearXNG address: searches go to the Kyro console, then Exa.");
+    expect(engine.value("searxng")).toBe("none: not needed with a Kyro console");
+    engine.stop();
+  });
+
   it("follows a chain: a server's actions, then its field", async () => {
     const { engine } = await setup();
     const r = await engine.change("servers", [{ pick: "llama.cpp" }, { pick: "Set or change the key" }, { text: "sk-local-9876" }]);

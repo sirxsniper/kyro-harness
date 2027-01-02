@@ -50,6 +50,7 @@
     return { text: /\d+\s*ms$/.test(last) ? "answers · " + last : last || (p.level === "ok" ? "answers" : "no answer"), level: p.level };
   }
   let exa = $state("");
+  let searxng = $state("");
   /** The server whose removal waits for a yes (its key goes with it). */
   let confirm = $state("");
 
@@ -474,9 +475,36 @@
             class="input mono"
             type="password"
             autocomplete="off"
-            placeholder={engine.value("exa") || "free, no key"}
+            placeholder={engine.value("exa") || "not needed: only the fallback"}
             bind:value={exa} />
           <button type="submit" class="btn small" disabled={engine.busy !== ""}>{exa.trim() ? "Save" : "Use the free access"}</button>
+        </form>
+      </Row>
+      <Row
+        label="SearXNG address (optional)"
+        labelFor="kds-searxng"
+        desc="A SearXNG with its JSON format on, searched when your Kyro console does not answer, before Exa. Not needed with a Kyro console; empty for none."
+        note="Searches use it within a minute."
+        said={engine.said.searxng}>
+        <form
+          class="keyform"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void engine.change("searxng", [{ text: searxng.trim() }]).then((r) => {
+              // a refused address stays in the box to be mended
+              if (r.ok && r.said.at(-1)?.level !== "error") searxng = "";
+            });
+          }}>
+          <input
+            id="kds-searxng"
+            class="input mono"
+            type="text"
+            inputmode="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder={engine.value("searxng") || "http://192.168.1.20:8888"}
+            bind:value={searxng} />
+          <button type="submit" class="btn small" disabled={engine.busy !== ""}>{searxng.trim() ? "Save" : "Use none"}</button>
         </form>
       </Row>
     </div>

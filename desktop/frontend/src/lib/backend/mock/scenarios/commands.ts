@@ -63,7 +63,8 @@ const settingsGroups = [
     name: "Connections",
     rows: [
       { key: "servers", label: "Servers and keys", value: "2 servers" },
-      { key: "exa", label: "Web search key (Exa)", value: "free, no key" },
+      { key: "exa", label: "Web search key (Exa)", value: "not needed: only the fallback" },
+      { key: "searxng", label: "SearXNG address (optional)", value: "none: not needed with a Kyro console" },
       { key: "mcp", label: "MCP servers", value: "1 connected · turn on or off, reconnect, sign in" },
       { key: "skills", label: "Skills", value: "10 on · 2 off · turn on or off, add from a link" },
       { key: "hooks", label: "Hooks", value: "0 · view only" },

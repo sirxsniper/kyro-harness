@@ -25,6 +25,7 @@ export function mockEngine(core: MockCore, opts: { firstRun?: boolean } = {}): S
     sandbox: false,
     extra: ["D:\\Caches\\npm"],
     exa: "",
+    searxng: "",
     ultracode: false,
     filters: true,
     model: "Kyro console/velo",
@@ -87,7 +88,8 @@ export function mockEngine(core: MockCore, opts: { firstRun?: boolean } = {}): S
       name: "Connections",
       rows: [
         { key: "servers", label: "Servers and keys", value: `${st.servers.length} servers` },
-        { key: "exa", label: "Web search key (Exa)", value: st.exa ? "key ••••" + st.exa.slice(-4) : "free, no key" },
+        { key: "exa", label: "Web search key (Exa)", value: st.exa ? "key ••••" + st.exa.slice(-4) : "not needed: only the fallback" },
+        { key: "searxng", label: "SearXNG address (optional)", value: st.searxng || "none: not needed with a Kyro console" },
         { key: "mcp", label: "MCP servers", value: `${st.mcp.filter((m) => m.on).length} connected · turn on or off, reconnect, sign in` },
         { key: "skills", label: "Skills", value: "6 · view only" },
         { key: "hooks", label: "Hooks", value: "2 · view only" },
@@ -267,12 +269,40 @@ export function mockEngine(core: MockCore, opts: { firstRun?: boolean } = {}): S
         );
       case "exa":
         return field(
-          "Exa API key",
+          "Exa API key (optional)",
           (v) => {
             st.exa = v;
             say(v ? "Exa key saved (applies from the next start)." : "Using Exa's free access (applies from the next start).");
           },
-          { mask: true, hint: "Leave empty to use Exa's free access with no key. The key goes to Windows Credential Manager." },
+          {
+            mask: true,
+            hint: "Web search goes through your Kyro console's free search (or the SearXNG address) first; Exa is only the fallback. Leave empty to use Exa's free access. The key goes to Windows Credential Manager.",
+          },
+        );
+      case "searxng":
+        return field(
+          "SearXNG address (optional)",
+          (v) => {
+            if (!v) {
+              st.searxng = "";
+              return void say("No SearXNG address: searches go to the Kyro console, then Exa.");
+            }
+            let u: URL | undefined;
+            try {
+              u = new URL(v);
+            } catch {
+              u = undefined;
+            }
+            if (!u || !/^https?:$/.test(u.protocol) || !u.hostname || u.search || u.hash || u.username) {
+              return void say("Not a SearXNG address: give an http or https address, e.g. http://192.168.1.20:8888.", "error");
+            }
+            st.searxng = (u.protocol + "//" + u.host + u.pathname).replace(/\/+$/, "");
+            say(`SearXNG address saved: ${st.searxng} (searches use it within a minute).`);
+          },
+          {
+            ...(st.searxng ? { value: st.searxng } : {}),
+            hint: "A SearXNG with its JSON format on, e.g. http://192.168.1.20:8888: searched when the Kyro console does not answer, before Exa. Leave empty for none.",
+          },
         );
       case "servers":
         return picker(

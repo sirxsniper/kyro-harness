@@ -302,6 +302,12 @@ func (m *model) settingsSections() []settingsSection {
 	if k := config.GetKey(s.ExaKeyName, "EXA_API_KEY"); k != "" {
 		exa = "key " + config.Mask(k)
 	}
+	searxng := "none: not needed with a Kyro console"
+	if env := strings.TrimSpace(os.Getenv("KYRO_SEARXNG_URL")); env != "" {
+		searxng = cutTo(env, 50, "…") + " (KYRO_SEARXNG_URL)"
+	} else if u := strings.TrimSpace(s.SearxngURL); u != "" {
+		searxng = cutTo(u, 50, "…")
+	}
 	statusLine := "off"
 	if c := strings.TrimSpace(s.StatusCommand); c != "" {
 		statusLine = cutTo(c, 40, "…")
@@ -374,6 +380,7 @@ func (m *model) settingsSections() []settingsSection {
 		{"Connections", []pickItem{
 			{"Servers and keys", fmt.Sprintf("%d server%s", len(s.Providers), map[bool]string{true: "", false: "s"}[len(s.Providers) == 1]), "servers"},
 			{"Web search key (Exa)", exa, "exa"},
+			{"SearXNG address (optional)", searxng, "searxng"},
 			{"MCP servers", fmt.Sprintf("%d connected · turn on or off, reconnect, sign in", m.mcpCount()), "mcp"},
 			{"Skills", m.skillsRowLine(), "skills"},
 			{"Other apps' skill folders", fmt.Sprintf("%d · add or remove, or use another app's", len(s.OtherSkills)), "otherskills"},
@@ -669,7 +676,7 @@ func (m *model) configItem(key string) tea.Cmd {
 	case "plugins":
 		return m.configPlugins()
 	case "exa":
-		m.input = &inputState{label: "Exa API key (optional)", hint: "Web search goes through your Kyro console's free search (or KYRO_SEARXNG_URL) first; Exa is only the fallback. Leave empty to use Exa's free access. The key goes to " + config.KeyStore() + ".", mask: true,
+		m.input = &inputState{label: "Exa API key (optional)", hint: "Web search goes through your Kyro console's free search (or the SearXNG address) first; Exa is only the fallback. Leave empty to use Exa's free access. The key goes to " + config.KeyStore() + ".", mask: true,
 			onSubmit: func(v string) tea.Cmd {
 				if v == "" {
 					if s.ExaKeyName != "" {
@@ -683,6 +690,25 @@ func (m *model) configItem(key string) tea.Cmd {
 				}
 				s.ExaKeyName = "exa"
 				return tea.Batch(m.save(), m.say("Exa key saved (applies from the next start).", "ok"))
+			}}
+	case "searxng":
+		wins := ""
+		if env := strings.TrimSpace(os.Getenv("KYRO_SEARXNG_URL")); env != "" {
+			wins = " KYRO_SEARXNG_URL (" + cutTo(env, 50, "…") + ") is set and wins over it."
+		}
+		m.input = &inputState{label: "SearXNG address (optional)", text: strings.TrimSpace(s.SearxngURL), offered: strings.TrimSpace(s.SearxngURL) != "",
+			hint: "A SearXNG with its JSON format on, e.g. http://192.168.1.20:8888: searched when the Kyro console does not answer, before Exa. Leave empty for none." + wins,
+			onSubmit: func(v string) tea.Cmd {
+				if v == "" {
+					s.SearxngURL = ""
+					return tea.Batch(m.save(), m.say("No SearXNG address: searches go to the Kyro console, then Exa."+wins, "ok"))
+				}
+				u, err := searxngAddress(v)
+				if err != nil {
+					return m.say(err.Error(), "error")
+				}
+				s.SearxngURL = u
+				return tea.Batch(m.save(), m.say("SearXNG address saved: "+u+" (searches use it within a minute)."+wins, "ok"))
 			}}
 	case "rules":
 		return m.configRules()
@@ -747,6 +773,19 @@ func (m *model) configItem(key string) tea.Cmd {
 		m.pick.markCurrent(func(it pickItem) bool { return it.Value == map[bool]string{true: "on", false: "off"}[s.SandboxOn()] })
 	}
 	return nil
+}
+
+// searxngAddress is a SearXNG's address as the settings keep it: an http
+// or https URL with a host and no query, without a trailing slash.
+func searxngAddress(v string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(v))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" {
+		return "", fmt.Errorf("Not a SearXNG address: give an http or https address, e.g. http://192.168.1.20:8888.")
+	}
+	if u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("Give the SearXNG's address alone, with no query, #part or user name: %s.", cutTo(u.Scheme+"://"+u.Host+u.Path, 60, "…"))
+	}
+	return strings.TrimRight(u.Scheme+"://"+u.Host+u.EscapedPath(), "/"), nil
 }
 
 // sandboxText is the Sandbox row's value.

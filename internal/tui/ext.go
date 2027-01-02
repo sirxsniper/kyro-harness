@@ -95,7 +95,9 @@ func (m *model) mcpView(w int) string {
 			b.WriteString("  " + sDim.Render(truncate(detail, w-2)) + "\n")
 		}
 	}
-	row(true, "exa", "built in", "web_search, web_fetch", "")
+	// The web tools are Kyro's own: search through the Kyro console, then
+	// SearXNG, then Exa; pages read directly, then through Exa.
+	row(true, "web", "built in", truncate("web_search (Kyro console → SearXNG → Exa), web_fetch (direct → Exa)", max(w-50, 24)), "")
 	var list []ext.ServerStatus
 	if m.o.Ext != nil {
 		list = m.o.Ext.MCP.Status()

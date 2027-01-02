@@ -1732,7 +1732,7 @@ func connections(ctx context.Context, s *config.Settings, w *web.Client) []tui.C
 	}
 	// Web search: the console's free search first, Exa only as the fallback.
 	rows = append(rows, tui.ConnRow{Name: "Web search", Kind: "free, Exa only as the fallback", Address: strings.Join(w.Sources(), " → "),
-		Account: "no key needed", OK: true, Ping: "—", Detail: "pages are read directly; Exa only for a page that will not load"})
+		Account: "no key needed", OK: true, Ping: "—", Detail: "pages are read directly; Exa only for a page that will not load or a public PDF"})
 	state, ping, err := w.Status(ctx)
 	er := tui.ConnRow{Name: "Exa", Kind: "web search and fetch fallback", Address: web.DefaultExaURL, Account: state, OK: err == nil}
 	if err == nil {

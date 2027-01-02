@@ -78,7 +78,8 @@ func TestImportReadsKyroCodeAndNeverChangesIt(t *testing.T) {
   "screen": "classic",
   "permissions": {"allow": ["Bash(go test:*)"]},
   "mcp_servers": {"files": {"command": "files-mcp"}},
-  "exa_key_name": "exa"
+  "exa_key_name": "exa",
+  "searxng_url": "http://10.0.0.30:8888"
 }`)
 	write(t, filepath.Join(code, "keys.json"), `{"spark-key": "sk-spark-123", "exa": "exa-456"}`)
 	write(t, filepath.Join(code, "KYRO.md"), "<!-- hint -->\nAlways answer in British English.\n")
@@ -114,7 +115,7 @@ func TestImportReadsKyroCodeAndNeverChangesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if config.Dir() != desk || len(s.Providers) != 2 || s.Model.Provider != "spark" || s.Mode != "auto" || s.Effort != "high" ||
-		s.Screen != "" || len(s.MCPServers) != 1 || s.ExaKeyName != "exa" || len(s.Permissions.Allow) != 1 {
+		s.Screen != "" || len(s.MCPServers) != 1 || s.ExaKeyName != "exa" || len(s.Permissions.Allow) != 1 || s.SearxngURL != "http://10.0.0.30:8888" {
 		t.Fatalf("Kyro Desktop's settings = %+v (home %s)", s, config.Dir())
 	}
 	if got := config.GetKey("spark-key", ""); got != "sk-spark-123" {

@@ -323,7 +323,7 @@ Targets the next phases keep (PLAN.md, d, says how they are measured):
 | Name in every user-visible string | Kyro Code | Kyro Desktop |
 | The model's first line | "You are Kyro, a coding agent in the user's terminal" | "… in the Kyro Desktop app on the user's computer" |
 | Home folder | `~/.kyro` (`$KYRO_HOME`) | `%APPDATA%\Kyro Desktop` (`$KYRO_DESKTOP_HOME`); Linux later `~/.config/kyro-desktop` |
-| Keys (servers' API keys, Exa's) and MCP sign-ins | Credential Manager `kyro-harness:<name>` (for `~/.kyro`; keys.json for another `KYRO_HOME`) | Credential Manager `Kyro Desktop/<name>` for `%APPDATA%\Kyro Desktop` (keys.json for another `KYRO_DESKTOP_HOME`, the portable app's `Kyro Desktop Data` among them); Keychain/Secret Service `kyro-desktop` |
+| Keys (servers' API keys, the optional Exa key web search falls back to) and MCP sign-ins | Credential Manager `kyro-harness:<name>` (for `~/.kyro`; keys.json for another `KYRO_HOME`) | Credential Manager `Kyro Desktop/<name>` for `%APPDATA%\Kyro Desktop` (keys.json for another `KYRO_DESKTOP_HOME`, the portable app's `Kyro Desktop Data` among them); Keychain/Secret Service `kyro-desktop` |
 | Kyro account sign-ins | `~/.kyro/signin/<server>.json` | `<home>\signin\<server>.json`; never in the key store. Kyro sets no permissions on Windows: the file is as private as its folder (only the installed app's is in the user's profile) |
 | User-Agent | `kyro-harness/<v> (Windows)` | `kyro-desktop/<v> (Windows)` (made again when the core sets the app) |
 | Device name on the console | `<computer>, Windows 11` | `<computer>, Kyro Desktop on Windows 11` |

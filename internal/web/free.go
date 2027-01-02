@@ -9,12 +9,18 @@ package web
 // The SearXNG path follows what the owner's SearXNG showed on 1 Jan 2027: a
 // search without `engines` fans out to every engine of a category from one
 // IP, which the engines rate-limit or CAPTCHA, so a few good engines are
-// pinned per request (never with `categories`, which adds the category back),
-// an engine SearXNG reports unresponsive (or whose URLs have no host) is left
-// out for a doubling backoff, the ladder climbs only while nothing relevant
-// came back, results are gated for relevance (whole-word stem overlap; site:
-// and -term enforced here) and ranked deterministically, and answers are
-// cached (30 minutes for a news-like query, 24 hours otherwise).
+// pinned per request (never with `categories`, which adds the category back;
+// the news pair for a news search), an engine SearXNG reports unresponsive
+// (or whose URLs have no host) is left out for a doubling backoff, the
+// ladder climbs only while nothing relevant came back, results are gated for
+// relevance (whole-word stem overlap; site: and -term enforced here) and
+// ranked deterministically, and answers are cached by query and kind, not by
+// the count asked (up to 20 kept; 30 minutes for a news-like query, 24 hours
+// otherwise).
+//
+// Where an answer came from is never silent: the source says it (with the
+// console's own provider and fallback), and when an earlier source failed
+// the answer starts with a Note line naming why.
 
 import (
 	"bytes"
@@ -45,16 +51,23 @@ const (
 	cacheNews            = 30 * time.Minute
 	cacheLong            = 24 * time.Hour
 	cacheMax             = 500
+	cacheKeep            = 20 // results kept per search: a later call may ask for more
 	maxAnswerBytes       = 4 << 20
+	routeEvery           = time.Minute // how long the console and SearXNG chosen are kept
 )
 
 // sxGeneral is the order general engines are pinned in (measured: Yahoo and
 // Mwmbl answer well; the ones after them are tried while those are out).
 var sxGeneral = []string{"yahoo", "mwmbl", "fynd", "google", "duckduckgo", "brave", "mojeek", "qwant", "seznam", "startpage"}
 
+// sxNews is the order news engines are pinned in for a news search, as the
+// console pins them; the ladder's next rung is a general pair.
+var sxNews = []string{"bing news", "google news", "duckduckgo news", "brave.news", "wikinews", "reuters"}
+
 var engineWeight = map[string]float64{
 	"yahoo": 1.0, "google": 1.0, "brave": 0.9, "duckduckgo": 0.9, "startpage": 0.9, "qwant": 0.8,
 	"mojeek": 0.6, "fynd": 0.6, "seznam": 0.5, "mwmbl": 0.4, "bing": 0.2,
+	"bing news": 0.9, "google news": 1.0, "duckduckgo news": 0.8, "brave.news": 0.8, "wikinews": 0.6, "reuters": 0.9,
 }
 
 // -- the query --------------------------------------------------------------
@@ -77,6 +90,11 @@ var (
 	reWord   = regexp.MustCompile(`[a-z0-9]+(?:[+#]+)?`)
 	reNewsy  = regexp.MustCompile(`(?i)\b(latest|news|headlines?|today|tonight|yesterday|this week|breaking|current|recent|right now|score|scores|results?|live|price|prices|20[2-3]\d)\b`)
 	reAsk    = regexp.MustCompile(`(?i)^(?:(?:hey|ok|okay) )?(?:(?:can|could|would|will) you (?:please )?(?:try to )?)?(?:please )?(?:search(?: the web| online)? for|look up|look for|find me|find|google|search)\s+`)
+	// A news search, as the console reads one: "(the) latest news on X"
+	// searches X in the news, and so does a query that asks for news or
+	// headlines.
+	reNewsOn   = regexp.MustCompile(`(?i)^(?:what(?:'s| is| are) )?(?:the )?(?:latest |recent |breaking )?news (?:on|about|for|regarding|of)\s+(.+)$`)
+	reNewsWord = regexp.MustCompile(`(?i)\b(news|headlines?)\b`)
 )
 
 type query struct {
@@ -87,7 +105,8 @@ type query struct {
 	ops       bool
 	stems     map[string]bool
 	terms     int
-	newsy     bool
+	newsy     bool // news-like: recency counts, cached 30 minutes
+	news      bool // a news search: the news engines first
 }
 
 func parseQuery(raw string) query {
@@ -107,9 +126,13 @@ func parseQuery(raw string) query {
 	if !q.ops {
 		t := strings.TrimRight(q.text, "?!. ")
 		t = reAsk.ReplaceAllString(t, "")
+		if m := reNewsOn.FindStringSubmatch(t); m != nil {
+			t, q.news = m[1], true
+		}
 		if t != "" {
 			q.text = t
 		}
+		q.news = q.news || reNewsWord.MatchString(q.text)
 	}
 	q.stems = map[string]bool{}
 	for _, w := range reWord.FindAllString(strings.ToLower(reOps.ReplaceAllString(q.text, " ")), -1) {
@@ -119,8 +142,17 @@ func parseQuery(raw string) query {
 		q.terms++
 		q.stems[stem(w)] = true
 	}
-	q.newsy = reNewsy.MatchString(q.text)
+	q.newsy = q.news || reNewsy.MatchString(q.text)
 	return q
+}
+
+// kind is "news" for a news search, else "general": what the console's
+// endpoint takes.
+func (q query) kind() string {
+	if q.news {
+		return "news"
+	}
+	return "general"
 }
 
 func isDigits(s string) bool {
@@ -172,8 +204,10 @@ func stems(text string) map[string]bool {
 	return m
 }
 
-func (q query) key(num int) string {
-	h := sha256.Sum256([]byte(strings.ToLower(q.text) + "|" + strconv.Itoa(num)))
+// key is the cache's: the query as searched and its kind, not the count
+// asked, as the console keys its cache (each read takes what it needs).
+func (q query) key() string {
+	h := sha256.Sum256([]byte(strings.ToLower(q.text) + "|" + q.kind()))
 	return hex.EncodeToString(h[:])
 }
 
@@ -394,6 +428,7 @@ type cacheEntry struct {
 	until   time.Time
 	results []searchResult
 	source  string
+	asked   int // results the source was asked for
 }
 
 type searchCache struct {
@@ -401,26 +436,34 @@ type searchCache struct {
 	m  map[string]cacheEntry
 }
 
-func (c *searchCache) get(k string, now time.Time) (cacheEntry, bool) {
+// get is the entry for k when it is fresh and holds num results, or all
+// its source had: asked for fewer than num, it is no answer for num.
+func (c *searchCache) get(k string, num int, now time.Time) (cacheEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.m[k]
-	if !ok || !now.Before(e.until) {
+	if ok && !now.Before(e.until) {
 		delete(c.m, k)
+		ok = false
+	}
+	if !ok || (e.asked < num && len(e.results) >= e.asked) {
 		return cacheEntry{}, false
 	}
 	return e, true
 }
 
-// put keeps an entry for its own ttl; past cacheMax the oldest entries go
-// (never one still fresh before an older one).
-func (c *searchCache) put(k string, rs []searchResult, source string, ttl time.Duration, now time.Time) {
+// put keeps up to cacheKeep results for their own ttl; past cacheMax the
+// oldest entries go (never one still fresh before an older one).
+func (c *searchCache) put(k string, rs []searchResult, source string, asked int, ttl time.Duration, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.m == nil {
 		c.m = map[string]cacheEntry{}
 	}
-	c.m[k] = cacheEntry{at: now, until: now.Add(ttl), results: rs, source: source}
+	if len(rs) > cacheKeep {
+		rs = rs[:cacheKeep]
+	}
+	c.m[k] = cacheEntry{at: now, until: now.Add(ttl), results: rs, source: source, asked: asked}
 	for len(c.m) > cacheMax {
 		oldK, oldAt := "", now.Add(time.Hour)
 		for kk, e := range c.m {
@@ -435,17 +478,23 @@ func (c *searchCache) put(k string, rs []searchResult, source string, ttl time.D
 // -- the Kyro console -------------------------------------------------------
 
 type consoleSource struct {
-	url  string // …/v1/kyro/web/search
-	key  string // Authorization: Bearer, for a console set up with a key
-	http *http.Client
+	url string // …/v1/kyro/web/search
+	key string // Authorization: Bearer, for a console set up with a key
 
 	mu      sync.Mutex
-	off     bool      // the console has no such endpoint (an older one)
-	skipTil time.Time // refused or busy: left out until then
+	http    *http.Client // carries its sign-in; the route may hand a new one
+	off     bool         // the console has no such endpoint (an older one)
+	skipTil time.Time    // refused or busy: left out until then
 }
 
+// consoleAnswer is POST /v1/kyro/web/search's answer. Fallback is the
+// console's reason for answering from Exa ("" when it did not, or, from a
+// console before the field, when it does not say).
 type consoleAnswer struct {
-	Provider string `json:"provider"`
+	Object   string          `json:"object"`
+	Provider string          `json:"provider"`
+	Cached   bool            `json:"cached"`
+	Fallback json.RawMessage `json:"fallback"` // null or the reason; read loosely
 	Results  []struct {
 		Title     string `json:"title"`
 		URL       string `json:"url"`
@@ -455,6 +504,32 @@ type consoleAnswer struct {
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
+}
+
+// consoleResult is what the console answered and how: its provider
+// ("searxng" or "exa"; "" from a console that does not say), whether it
+// came from its cache, and the reason it used Exa in place of SearXNG.
+type consoleResult struct {
+	results  []searchResult
+	provider string
+	cached   bool
+	fallback string
+}
+
+// via names the source for SearchSource: "console", then the provider,
+// then "fallback" and "cached" when they apply ("console:exa:fallback").
+func (r consoleResult) via() string {
+	v := "console"
+	if p := strings.ToLower(strings.TrimSpace(r.provider)); p == "searxng" || p == "exa" {
+		v += ":" + p
+		if p == "exa" && r.fallback != "" {
+			v += ":fallback"
+		}
+	}
+	if r.cached {
+		v += ":cached"
+	}
+	return v
 }
 
 func (s *consoleSource) usable(now time.Time) bool {
@@ -469,61 +544,74 @@ func (s *consoleSource) skip(d time.Duration) {
 	s.mu.Unlock()
 }
 
-func (s *consoleSource) search(ctx context.Context, q string, num int) ([]searchResult, string, error) {
+// search asks the console for num results of the query as the user gave
+// it (the console reads its operators and rewrites it itself) and its kind.
+func (s *consoleSource) search(ctx context.Context, q string, kind string, num int) (consoleResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, consoleSearchTimeout)
 	defer cancel()
-	body, _ := json.Marshal(map[string]any{"query": q, "num": num})
+	body, _ := json.Marshal(map[string]any{"query": q, "num": num, "kind": kind})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
 	if err != nil {
-		return nil, "", err
+		return consoleResult{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	if s.key != "" {
 		req.Header.Set("Authorization", "Bearer "+s.key)
 	}
-	resp, err := s.http.Do(req)
+	s.mu.Lock()
+	hc := s.http
+	s.mu.Unlock()
+	resp, err := hc.Do(req)
 	if err != nil {
 		s.skip(time.Minute)
-		return nil, "", fmt.Errorf("the Kyro console could not be reached (%s)", describeNet(err))
+		return consoleResult{}, fmt.Errorf("the Kyro console could not be reached (%s)", describeNet(err))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes))
 	var a consoleAnswer
-	_ = json.Unmarshal(raw, &a)
+	bad := json.Unmarshal(raw, &a) != nil
 	msg := ""
 	if a.Error != nil {
 		msg = oneLine(cutRunes(a.Error.Message, 200))
 	}
 	switch {
+	case resp.StatusCode == http.StatusOK && (bad || a.Object != "" && a.Object != "web.search"):
+		s.skip(time.Minute)
+		return consoleResult{}, errors.New("the Kyro console sent no search answer")
 	case resp.StatusCode == http.StatusOK:
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed:
 		s.mu.Lock()
 		s.off = true // a console from before the endpoint: not asked again
 		s.mu.Unlock()
-		return nil, "", errors.New("the Kyro console has no web search yet")
+		return consoleResult{}, errors.New("the Kyro console has no web search yet")
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		s.skip(10 * time.Minute)
-		return nil, "", fmt.Errorf("the Kyro console refused the search (%d%s)", resp.StatusCode, withMsg(msg))
+		return consoleResult{}, fmt.Errorf("the Kyro console refused the search (%d%s)", resp.StatusCode, withMsg(msg))
 	case resp.StatusCode == http.StatusTooManyRequests:
 		wait := time.Minute
 		if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
 			wait = min(time.Duration(n)*time.Second, 5*time.Minute)
 		}
 		s.skip(wait)
-		return nil, "", fmt.Errorf("the Kyro console's search is busy (429%s)", withMsg(msg))
+		return consoleResult{}, fmt.Errorf("the Kyro console's search is busy (429%s)", withMsg(msg))
 	default:
 		s.skip(time.Minute)
-		return nil, "", fmt.Errorf("the Kyro console's search failed (%d%s)", resp.StatusCode, withMsg(msg))
+		return consoleResult{}, fmt.Errorf("the Kyro console's search failed (%d%s)", resp.StatusCode, withMsg(msg))
 	}
-	out := make([]searchResult, 0, len(a.Results))
+	out := consoleResult{provider: a.Provider, cached: a.Cached}
+	var why string
+	if json.Unmarshal(a.Fallback, &why) != nil && len(a.Fallback) > 0 && string(a.Fallback) != "null" {
+		why = "SearXNG did not answer" // a reason in a shape this Kyro does not read
+	}
+	out.fallback = strings.TrimRight(oneLine(cutRunes(why, 200)), ". ")
 	for _, r := range a.Results {
 		if r.URL == "" {
 			continue
 		}
-		out = append(out, searchResult{Title: r.Title, URL: r.URL, Published: r.Published, Snippet: collapseSpace(r.Snippet)})
+		out.results = append(out.results, searchResult{Title: r.Title, URL: r.URL, Published: r.Published, Snippet: collapseSpace(r.Snippet)})
 	}
-	return out, "console", nil
+	return out, nil
 }
 
 func withMsg(m string) string {
@@ -607,12 +695,13 @@ func (s *sxSource) worked(e string) {
 	s.mu.Unlock()
 }
 
-func (s *sxSource) choose(n int, skip map[string]bool) []string {
+// choose is the first n engines of list that are in and not in skip.
+func (s *sxSource) choose(list []string, n int, skip map[string]bool) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	var out []string
-	for _, e := range sxGeneral {
+	for _, e := range list {
 		if len(out) == n {
 			break
 		}
@@ -710,9 +799,11 @@ func (s *sxSource) call(ctx context.Context, q string, engines []string, lang st
 	return out, nil
 }
 
-// search climbs the ladder (the pinned pair, the next healthy pair, without
-// the language) while fewer than sxWant relevant results came back.
-func (s *sxSource) search(ctx context.Context, q query, num int) ([]searchResult, error) {
+// search climbs the ladder (the pinned pair, the news pair for a news
+// search; the next healthy general pair; a general pair without the
+// language) while fewer than sxWant relevant results came back, and gives
+// up to keep results, ranked.
+func (s *sxSource) search(ctx context.Context, q query, keep int) ([]searchResult, error) {
 	lang := ""
 	if isASCII(q.text) {
 		lang = "en"
@@ -750,20 +841,24 @@ func (s *sxSource) search(ctx context.Context, q query, num int) ([]searchResult
 		}
 		return true
 	}
-	if first := s.choose(sxPin, nil); len(first) > 0 {
+	firstList := sxGeneral
+	if q.news {
+		firstList = sxNews // news first; the next rung falls back to general
+	}
+	if first := s.choose(firstList, sxPin, nil); len(first) > 0 {
 		if !rung(first, lang) && len(merged) == 0 {
 			return nil, lastErr // SearXNG down: no ladder
 		}
 	}
 	if good() < sxWant {
-		if more := s.choose(sxPin, tried); len(more) > 0 {
+		if more := s.choose(sxGeneral, sxPin, tried); len(more) > 0 {
 			rung(more, lang)
 		}
 	}
 	if good() == 0 && lang != "" {
-		more := s.choose(sxPin, tried)
+		more := s.choose(sxGeneral, sxPin, tried)
 		if len(more) == 0 {
-			more = s.choose(sxPin, nil)
+			more = s.choose(sxGeneral, sxPin, nil)
 		}
 		if len(more) > 0 {
 			rung(more, "")
@@ -781,8 +876,8 @@ func (s *sxSource) search(ctx context.Context, q query, num int) ([]searchResult
 	for _, h := range picked {
 		out = append(out, h.searchResult)
 	}
-	if len(out) > num {
-		out = out[:num]
+	if len(out) > keep {
+		out = out[:keep]
 	}
 	return out, nil
 }
@@ -812,8 +907,12 @@ func isASCII(s string) bool {
 
 // -- the chain --------------------------------------------------------------
 
-// SearchSource is Search with where the results came from: "console",
-// "searxng", "exa" (or "cache: <source>").
+// SearchSource is Search with where the results came from: "console" (with
+// the console's own provider and what else it said: "console:searxng",
+// "console:exa:fallback", "console:searxng:cached"), "searxng" or "exa";
+// "cache: <source>" from this client's cache. When an earlier source failed
+// and a later one answered, the text starts with a line saying so: "Note:
+// the Kyro console could not be reached (timed out); answered by SearXNG."
 func (c *Client) SearchSource(ctx context.Context, query string, num int) (string, string, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -826,34 +925,47 @@ func (c *Client) SearchSource(ctx context.Context, query string, num int) (strin
 		num = maxResults
 	}
 	q := parseQuery(query)
-	k := q.key(num)
+	k := q.key()
 	now := time.Now()
-	if e, ok := c.cache.get(k, now); ok {
+	if e, ok := c.cache.get(k, num, now); ok {
 		return formatResults(e.results, num), "cache: " + e.source, nil
 	}
 	ttl := cacheLong
 	if q.newsy {
 		ttl = cacheNews
 	}
+	console, sx := c.sources()
 	var why []string
-	if c.console != nil && c.console.usable(now) {
-		rs, src, err := c.console.search(ctx, query, num)
+	noted := func(text, by string) string {
+		if len(why) == 0 {
+			return text
+		}
+		return "Note: " + strings.Join(why, "; ") + "; answered by " + by + ".\n\n" + text
+	}
+	if console != nil && console.usable(now) {
+		// The most the console gives, so the cache answers any count.
+		a, err := console.search(ctx, query, q.kind(), maxResults)
 		if err == nil {
-			if len(rs) > 0 {
-				c.cache.put(k, rs, src, ttl, now)
+			src := a.via()
+			if len(a.results) > 0 {
+				c.cache.put(k, a.results, src, maxResults, ttl, now)
 			}
-			return formatResults(rs, num), src, nil
+			text := formatResults(a.results, num)
+			if a.fallback != "" && strings.EqualFold(a.provider, "exa") {
+				text = "Note: on the Kyro console, " + a.fallback + "; answered by Exa.\n\n" + text
+			}
+			return text, src, nil
 		}
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
 		}
 		why = append(why, err.Error())
 	}
-	if c.sx != nil {
-		rs, err := c.sx.search(ctx, q, num)
+	if sx != nil {
+		rs, err := sx.search(ctx, q, cacheKeep)
 		if err == nil && len(rs) > 0 {
-			c.cache.put(k, rs, "searxng", ttl, now)
-			return formatResults(rs, num), "searxng", nil
+			c.cache.put(k, rs, "searxng", cacheKeep, ttl, now)
+			return noted(formatResults(rs, num), "SearXNG"), "searxng", nil
 		}
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
@@ -873,20 +985,83 @@ func (c *Client) SearchSource(ctx context.Context, query string, num int) (strin
 		return "", "", err
 	}
 	if rs := parseSearch(raw); len(rs) > 0 {
-		c.cache.put(k, rs, "exa", ttl, now)
+		c.cache.put(k, rs, "exa", num, ttl, now)
 	}
-	return formatSearch(raw, num), "exa", nil
+	return noted(formatSearch(raw, num), "Exa"), "exa", nil
 }
 
 // Sources says where searches go, in order: "Kyro console", "SearXNG",
 // "Exa".
 func (c *Client) Sources() []string {
+	console, sx := c.sources()
 	var out []string
-	if c.console != nil {
+	if console != nil {
 		out = append(out, "Kyro console")
 	}
-	if c.sx != nil {
+	if sx != nil {
 		out = append(out, "SearXNG")
 	}
 	return append(out, "Exa")
+}
+
+// -- the route --------------------------------------------------------------
+
+// Route is where searches go before Exa: the Kyro console (its /v1
+// address, its API key when it uses one, and the HTTP client that carries
+// its sign-in) and a SearXNG. An empty address is none.
+type Route struct {
+	ConsoleURL  string
+	ConsoleKey  string
+	ConsoleHTTP *http.Client
+	SearxngURL  string
+}
+
+// sources is the console and the SearXNG searches go to now: the route
+// asked again once routeEvery has passed (Options.Route), else those set up.
+func (c *Client) sources() (*consoleSource, *sxSource) {
+	c.routeMu.Lock()
+	defer c.routeMu.Unlock()
+	if c.route != nil {
+		if now := c.clock(); c.routeAt.IsZero() || now.Sub(c.routeAt) >= routeEvery || now.Before(c.routeAt) {
+			c.routeAt = now
+			c.use(c.route())
+		}
+	}
+	return c.console, c.sx
+}
+
+// use takes a route. A console or a SearXNG used before is the same one
+// again, with its back-offs, except that a console coming back after it was
+// left out of the route (signed out, then in again) is asked at once.
+// Called with routeMu held, or from New.
+func (c *Client) use(r Route) {
+	var console *consoleSource
+	if u := strings.TrimRight(strings.TrimSpace(r.ConsoleURL), "/"); u != "" {
+		key := strings.TrimSpace(r.ConsoleKey)
+		id := u + "\x00" + key
+		console = c.consoles[id]
+		if console == nil {
+			console = &consoleSource{url: u + "/kyro/web/search", key: key}
+			c.consoles[id] = console
+		}
+		hc := r.ConsoleHTTP
+		if hc == nil {
+			hc = &http.Client{}
+		}
+		console.mu.Lock()
+		console.http = hc
+		if c.console != console {
+			console.skipTil = time.Time{}
+		}
+		console.mu.Unlock()
+	}
+	var sx *sxSource
+	if u := strings.TrimRight(strings.TrimSpace(r.SearxngURL), "/"); u != "" {
+		sx = c.sxs[u]
+		if sx == nil {
+			sx = newSxSource(u)
+			c.sxs[u] = sx
+		}
+	}
+	c.console, c.sx = console, sx
 }

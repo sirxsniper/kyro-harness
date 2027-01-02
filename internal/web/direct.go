@@ -38,6 +38,9 @@ func (c *Client) directFetch(ctx context.Context, u *url.URL, maxChars int) (str
 
 	ct := resp.Header.Get("Content-Type")
 	mediaType, params, _ := mime.ParseMediaType(ct)
+	if isPDF(mediaType) {
+		return "", &pdfError{url: u.String()}
+	}
 	if mediaType != "" && !isHTML(mediaType) && !isPlain(mediaType) {
 		return "", fmt.Errorf("not a text page (content-type %s)", ct)
 	}
@@ -48,6 +51,9 @@ func (c *Client) directFetch(ctx context.Context, u *url.URL, maxChars int) (str
 	if mediaType == "" {
 		ct = http.DetectContentType(body)
 		mediaType, params, _ = mime.ParseMediaType(ct)
+		if isPDF(mediaType) {
+			return "", &pdfError{url: u.String()}
+		}
 		if !isHTML(mediaType) && !isPlain(mediaType) {
 			return "", fmt.Errorf("not a text page (content-type %s)", ct)
 		}
@@ -128,6 +134,29 @@ func statusError(u *url.URL, resp *http.Response) error {
 
 func isHTML(mediaType string) bool {
 	return mediaType == "text/html" || mediaType == "application/xhtml+xml"
+}
+
+func isPDF(mediaType string) bool {
+	return mediaType == "application/pdf" || mediaType == "application/x-pdf"
+}
+
+// pdfError is a page that is a PDF: Kyro reads none itself. Exa may read a
+// public one (Fetch); one on this machine or the local network is not read.
+type pdfError struct {
+	url   string
+	local bool // on this machine or the local network: never sent to Exa
+	exa   string
+}
+
+func (e *pdfError) Error() string {
+	switch {
+	case e.local:
+		return "PDF not read: " + e.url + " is a PDF on this computer or the local network. Kyro reads no PDFs itself, " +
+			"and a local address is never sent to Exa; save it with a command (curl -o file.pdf <url>) and read it with a PDF tool such as pdftotext"
+	case e.exa != "":
+		return "PDF not read: " + e.url + " is a PDF, which Kyro reads only through Exa, and Exa could not read it (" + e.exa + ")"
+	}
+	return "PDF not read: " + e.url + " is a PDF, which Kyro reads only through Exa, and Exa is not asked just now (it refused or rate-limited the last request)"
 }
 
 // isPlain lists the types returned as they are: text/plain, text/markdown,

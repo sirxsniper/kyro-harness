@@ -203,7 +203,8 @@ func Offer(declined bool) (ImportOffer, error) {
 	}
 	off.ExaKey = theirs.ExaKeyName != "" && config.KyroCodeKey(from, theirs.ExaKeyName) != ""
 	off.Settings = theirs.Mode != "" || theirs.Effort != "" || len(theirs.Permissions.Allow)+len(theirs.Permissions.Ask)+len(theirs.Permissions.Deny) > 0 ||
-		theirs.Model.Provider != "" || theirs.Sandbox != "" || theirs.PlanReview || theirs.FormatAfterEdit || theirs.Alerts != ""
+		theirs.Model.Provider != "" || theirs.Sandbox != "" || theirs.PlanReview || theirs.FormatAfterEdit || theirs.Alerts != "" ||
+		theirs.SearxngURL != ""
 	off.Available = !off.Declined && (len(off.Servers) > 0 || off.Instructions || off.Skills+off.Commands+off.Agents+off.Plugins+off.MCPServers+memory+off.Guides > 0 || off.ExaKey || off.Settings)
 	return off, nil
 }
@@ -464,6 +465,9 @@ func importSettings(mine, theirs *config.Settings) {
 		mine.GoalTurns = &n
 	}
 	mine.Codemode = mine.Codemode || theirs.Codemode
+	if theirs.SearxngURL != "" && mine.SearxngURL == "" {
+		mine.SearxngURL = theirs.SearxngURL // web search's SearXNG, before Exa
+	}
 	if len(theirs.ReservedPorts) > 0 {
 		mine.ReservedPorts = append(mine.ReservedPorts, theirs.ReservedPorts...)
 	}

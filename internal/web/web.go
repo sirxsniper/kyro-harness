@@ -3,8 +3,9 @@
 // then to a SearXNG set up here, and only then to Exa's hosted MCP server
 // (web_search_exa, with the user's key or its free keyless access at a rate
 // limit over a direct IPv4 connection); see free.go. Fetch reads the page
-// itself first and asks Exa (web_fetch_exa) only for a page it could not
-// read: blocked, a bot check, not text, or unreachable.
+// itself first and asks Exa (web_fetch_exa) only for a public page it could
+// not read: blocked, a bot check, a PDF or another page that is not text,
+// or unreachable.
 package web
 
 import (
@@ -64,6 +65,11 @@ type Options struct {
 	// SearxngURL is a SearXNG (its JSON API) searched when the console is not
 	// there or did not answer; "" for none.
 	SearxngURL string
+	// Route, when set, says where searches go before Exa in place of the
+	// four fields above. It is asked before a search, again once a minute
+	// has passed, so a sign-in made or ended while Kyro runs, or a SearXNG
+	// address set in Settings, is used without a restart.
+	Route func() Route
 }
 
 // Client runs web searches and fetches. It is safe for concurrent use.
@@ -83,9 +89,18 @@ type Client struct {
 	// pages on this machine through Exa.
 	local func(ctx context.Context, host string) bool
 
-	console *consoleSource // nil: no Kyro console to search through
-	sx      *sxSource      // nil: no SearXNG set up
-	cache   searchCache
+	// Where searches go before Exa (free.go): the route, asked at most
+	// once every routeEvery, and the console and SearXNG it gave (nil: none),
+	// each kept by its address with its back-offs.
+	route    func() Route
+	clock    func() time.Time
+	routeMu  sync.Mutex
+	routeAt  time.Time
+	console  *consoleSource
+	sx       *sxSource
+	consoles map[string]*consoleSource
+	sxs      map[string]*sxSource
+	cache    searchCache
 
 	mu           sync.Mutex
 	mc           *mcp.Client         // created on first use
@@ -114,15 +129,11 @@ func New(o Options) *Client {
 	c.exaHTTP = &http.Client{Transport: exaTransport(c.exaKey != "")}
 	direct := http.DefaultTransport.(*http.Transport).Clone()
 	c.directHTTP = &http.Client{Transport: direct, CheckRedirect: checkRedirect}
-	if u := strings.TrimRight(strings.TrimSpace(o.ConsoleURL), "/"); u != "" {
-		hc := o.ConsoleHTTP
-		if hc == nil {
-			hc = &http.Client{}
-		}
-		c.console = &consoleSource{url: u + "/kyro/web/search", key: strings.TrimSpace(o.ConsoleKey), http: hc}
-	}
-	if u := strings.TrimSpace(o.SearxngURL); u != "" {
-		c.sx = newSxSource(u)
+	c.clock = time.Now
+	c.consoles, c.sxs = map[string]*consoleSource{}, map[string]*sxSource{}
+	c.route = o.Route
+	if c.route == nil {
+		c.use(Route{ConsoleURL: o.ConsoleURL, ConsoleKey: o.ConsoleKey, ConsoleHTTP: o.ConsoleHTTP, SearxngURL: o.SearxngURL})
 	}
 	return c
 }
@@ -248,6 +259,10 @@ func (c *Client) searchRaw(ctx context.Context, query string, num int) (string, 
 // could not be reached) and Exa is not in a back-off. A page on this
 // machine or the local network is only ever read directly. A page that
 // answers with another error status gives a *StatusError holding its text.
+//
+// Kyro reads no PDF itself: a public one is read by Exa, its text starting
+// with a line that says so and its source "exa-pdf"; one on this machine or
+// the local network is not read ("PDF not read: ...") and never sent to Exa.
 func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (text string, source string, err error) {
 	u, err := checkURL(rawURL)
 	if err != nil {
@@ -263,15 +278,29 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (text s
 	if ctx.Err() != nil {
 		return "", "", ctx.Err()
 	}
-	if !exaMayHelp(err) || !c.exaFetchAllowed() || (c.local != nil && c.local(ctx, u.Hostname())) {
+	var pdf *pdfError
+	isPDF := errors.As(err, &pdf)
+	local := func() bool { return c.local != nil && c.local(ctx, u.Hostname()) }
+	if isPDF && local() {
+		pdf.local = true
+		return "", "", pdf
+	}
+	if !exaMayHelp(err) || !c.exaFetchAllowed() || (!isPDF && local()) {
 		return "", "", err
 	}
 	et, exaErr := c.exaFetch(ctx, u.String(), maxChars)
 	if exaErr == nil {
+		if isPDF {
+			return pdfNote + et, "exa-pdf", nil
+		}
 		return et, "exa", nil
 	}
 	if ctx.Err() != nil {
 		return "", "", ctx.Err()
+	}
+	if isPDF {
+		pdf.exa = describeExa(exaErr)
+		return "", "", pdf
 	}
 	var se *StatusError
 	if errors.As(err, &se) {
@@ -279,6 +308,9 @@ func (c *Client) Fetch(ctx context.Context, rawURL string, maxChars int) (text s
 	}
 	return "", "", &plainError{msg: fmt.Sprintf("%v (Exa could not read it either: %s)", err, describeExa(exaErr)), err: err}
 }
+
+// pdfNote starts the text of a PDF Exa read.
+const pdfNote = "A PDF, read by Exa (Kyro reads no PDFs itself).\n\n"
 
 // exaMayHelp reports a direct failure Exa's crawler may get past: the site
 // refused or rate-limited the request, sent a bot check, is no text page,

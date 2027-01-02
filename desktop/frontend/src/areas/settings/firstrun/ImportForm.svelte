@@ -121,6 +121,7 @@
     <label class="ch">
       <input type="checkbox" class="sr" bind:checked={pick.exa} />{@render box(pick.exa)}
       <span class="t">Web search key (Exa)</span>
+      <span class="n">(optional: only the fallback)</span>
     </label>
   {/if}
   {#if offer.settings}

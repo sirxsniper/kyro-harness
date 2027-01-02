@@ -20,7 +20,7 @@ const script: Script = {
   default: { reply: [{ text: "Fake reply to: {{user}}" }] },
 };
 
-test("models and roles: main, vision and subagent models, subagents at once, effort, context window, a silent server, the Exa key", async ({ launch }) => {
+test("models and roles: main, vision and subagent models, subagents at once, effort, context window, a silent server, the Exa key, the SearXNG address", async ({ launch }) => {
   const app = await launch({ script });
   const page = app.page;
   const id = (await app.sessions())[0].id;
@@ -90,6 +90,20 @@ test("models and roles: main, vision and subagent models, subagents at once, eff
   await until("the Exa key kept", () => JSON.stringify(readJSON(keysFile(app)) ?? {}).includes("exa-e2e-key-0123456789"));
   expect(readFileSync(`${app.home.dir}/settings.json`, "utf8")).not.toContain("exa-e2e-key");
   await expect(sec.getByLabel("Web search key (Exa)")).toHaveAttribute("placeholder", /key/);
+
+  // The SearXNG address beside it: optional, an http(s) address alone in
+  // settings.json's searxng_url; one that is not is refused and stays.
+  await sec.getByLabel("SearXNG address (optional)").fill("ftp://192.0.2.10");
+  await row(sec, "SearXNG address (optional)").getByRole("button", { name: "Save" }).click();
+  await said(sec, "SearXNG address (optional)", /Not a SearXNG address/);
+  await expect(sec.getByLabel("SearXNG address (optional)")).toHaveValue("ftp://192.0.2.10");
+  await sec.getByLabel("SearXNG address (optional)").fill("http://192.0.2.10:8888/");
+  await row(sec, "SearXNG address (optional)").getByRole("button", { name: "Save" }).click();
+  await said(sec, "SearXNG address (optional)");
+  await waitSettings(app, (s) => s.searxng_url === "http://192.0.2.10:8888");
+  await expect(sec.getByLabel("SearXNG address (optional)")).toHaveAttribute("placeholder", "http://192.0.2.10:8888");
+  await row(sec, "SearXNG address (optional)").getByRole("button", { name: "Use none" }).click();
+  await waitSettings(app, (s) => !s.searxng_url);
   await shot(app, "models-roles");
 
   // The next turn runs on fake-other with the effort set.

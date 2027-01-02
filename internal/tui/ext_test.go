@@ -31,8 +31,11 @@ func TestExtViews(t *testing.T) {
 	if m.mcpCount() != 1 || m.skillCount() != 1 || m.hookCount() != 2 {
 		t.Fatalf("counts: mcp %d skills %d hooks %d", m.mcpCount(), m.skillCount(), m.hookCount())
 	}
+	if wide := ansi.Strip(m.mcpView(140)); !strings.Contains(wide, "web_search (Kyro console → SearXNG → Exa), web_fetch (direct → Exa)") {
+		t.Errorf("/mcp's built-in web row:\n%s", wide)
+	}
 	mcp := ansi.Strip(m.mcpView(100))
-	for _, want := range []string{"exa", "built in", "later", "off", "bad", "failed", "needs a command or a url", "mcp_servers"} {
+	for _, want := range []string{"web ", "built in", "web_search (Kyro console → SearXNG → Exa)", "later", "off", "bad", "failed", "needs a command or a url", "mcp_servers"} {
 		if !strings.Contains(mcp, want) {
 			t.Errorf("/mcp lacks %q:\n%s", want, mcp)
 		}

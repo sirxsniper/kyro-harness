@@ -146,7 +146,7 @@ What the model can use. Each tool belongs to a group, and the [permission mode](
 | `try_checks` | Runs commands as checks in the project, a clean copy of the last commit or a copy under the scratch folder, and reports each exit code; it verifies nothing. Reviewers use it to see a plan's checks fail before the change. Each command is judged as it runs in that folder. | run |
 | `screenshot` | Opens a page in a headless browser and looks at it, at desktop and phone widths; the picture shows in the conversation in kitty, Ghostty, WezTerm, iTerm2 and Windows Terminal ([docs/pictures.md](docs/pictures.md)). | web |
 | `browser` | Uses a page in the same headless browser to test it: opens it, reads it, clicks, types and reports console errors. Acting on a site that is not on this machine asks in Ask ([docs/browser.md](docs/browser.md)). | web |
-| `web_search` | Searches the web: your Kyro console's free search (SearXNG) first, then `KYRO_SEARXNG_URL`, Exa only as the fallback. No key needed. | web |
+| `web_search` | Searches the web: your Kyro console's free search (SearXNG) first, then a SearXNG you set (`/settings` → SearXNG address, or `KYRO_SEARXNG_URL`), Exa only as the fallback. No key needed; the line under it says which answered, and a first line tells the model when an earlier one failed. | web |
 | `web_fetch` | Reads a web page as clean text. | web |
 | `todo_write` | Keeps the task list for a small job of 2 to 6 steps. | helper |
 | `workflow` | Builds an approved plan file through build (with its tests, until they pass), critique, review, fix and final checks, with the plan's checks (and any given at its start) run on every verify. It does not start without an approved plan. | helper |
