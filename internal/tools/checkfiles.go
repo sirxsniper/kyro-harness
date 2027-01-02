@@ -361,7 +361,7 @@ func (s *State) heldChecks() []string {
 	if s.Workflow == nil {
 		return nil
 	}
-	return withPlanChecks(s.Workflow.StartChecks, s.goalHeldLocked())
+	return withPlanChecks(s.Workflow.StartChecks, append(s.goalHeldLocked(), s.checklistHeldLocked()...))
 }
 
 // adoptPlanChecksLocked makes an approved plan's checks the workflow's, beside
@@ -397,7 +397,7 @@ func (s *State) adoptPlanChecksLocked(root, plan string) bool {
 	}
 	s.Workflow.Replaced, s.Workflow.ReplacedPlan = false, nil
 	next := withPlanChecks(s.Workflow.StartChecks, cmds)
-	for _, c := range s.goalHeldLocked() {
+	for _, c := range append(s.goalHeldLocked(), s.checklistHeldLocked()...) {
 		if !slices.Contains(next, c) {
 			next = append(next, c)
 		}

@@ -42,6 +42,7 @@ func (WebSearch) Run(ctx context.Context, env *Env, args map[string]any) Result 
 		out, err = env.Web.Search(ctx, q, num(args, "num_results", 5))
 	}
 	if err != nil {
+		env.State.NoteWebFailed()
 		return errResult("%v", err)
 	}
 	n := strings.Count(out, "\n   http")
@@ -75,6 +76,11 @@ func (WebFetch) Run(ctx context.Context, env *Env, args map[string]any) Result {
 		return errResult("url is required")
 	}
 	text, source, err := env.Web.Fetch(ctx, u, webFetchMax)
+	if err == nil {
+		env.State.NoteFetched(u)
+	} else {
+		env.State.NoteWebFailed()
+	}
 	if err != nil {
 		// A page that answered with an error often says why: an API's
 		// error names the cause.

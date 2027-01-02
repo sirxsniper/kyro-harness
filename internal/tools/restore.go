@@ -3,6 +3,8 @@ package tools
 import (
 	"strings"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/checklist"
 )
 
 // A session's log keeps the workflow, the task list and the goal each time
@@ -14,6 +16,9 @@ type StateRecord struct {
 	Workflow  *WorkflowRecord `json:"workflow,omitempty"`
 	Todos     []Todo          `json:"todos,omitempty"`
 	GoalState *GoalRecord     `json:"goal_state,omitempty"`
+	// Checklist is the locked checklist, definitions and statuses; a
+	// restore takes its definitions from the approvals (RestoreChecklist).
+	Checklist *checklist.List `json:"checklist,omitempty"`
 }
 
 // GoalRecord is a goal as a session log keeps it.
@@ -75,7 +80,7 @@ const recordResultMax = 20000
 func (s *State) Record() StateRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rec := StateRecord{Todos: append([]Todo(nil), s.Todos...)}
+	rec := StateRecord{Todos: append([]Todo(nil), s.Todos...), Checklist: s.cl.list.Clone()}
 	if g := s.Goal; g != nil {
 		// Each criterion as it stands on the files now: one that ran before
 		// the last change is kept as not run since, so a reopened goal does

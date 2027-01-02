@@ -167,22 +167,31 @@ func ProjectChecks(env *Env) []string {
 // the model wrote and the user agreed to.
 func agreedChecks(env *Env) []string {
 	// A workflow's own checks (the success criteria of /goal, the checks of
-	// a plan) run on every verify of it, so none can be left out.
+	// a plan, the locked checklist's held commands) run on every verify of
+	// it, so none can be left out.
 	if _, wf := env.State.Snapshot(); wf != nil && wf.Phase != "done" {
 		return wf.Checks
 	}
+	var more []string
 	if g := env.State.GoalSnapshot(); g != nil && g.Status == "active" && g.BuildNow {
 		// The user chose to build the goal's plan now: every verify runs
 		// its criteria.
-		var more []string
 		for _, c := range g.Criteria {
 			more = append(more, c.Check)
 		}
-		return more
+	} else {
+		// The user chose to build a plan now, without a workflow: every
+		// verify runs its checks.
+		more = env.State.NowChecks()
 	}
-	// The user chose to build a plan now, without a workflow: every verify
-	// runs its checks.
-	return env.State.NowChecks()
+	// The locked checklist's held commands run on every verify until it is
+	// done, whatever proved the work before.
+	for _, c := range env.State.ChecklistHeld() {
+		if !containsString(more, c) {
+			more = append(more, c)
+		}
+	}
+	return more
 }
 
 // ownChecks are the project's own checks (KYRO.md's list, or those found
@@ -466,7 +475,13 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			continue
 		}
 		if err == nil || vctx.Err() == nil { // a check stopped with the call did not fail
-			env.State.RecordCriterion(c, err == nil, time.Now())
+			at := time.Now()
+			env.State.RecordCriterion(c, err == nil, at)
+			errLine := ""
+			if err != nil {
+				errLine = FirstErrorLine(buf.String())
+			}
+			env.State.RecordItemCheck(env.Root, c, err == nil, at, errLine)
 		}
 		if err != nil {
 			allOK = false
@@ -588,6 +603,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 			return Result{Content: out.String(), Display: stop.Display, IsError: true, Missing: missing, Failed: failed}
 		}
 		out.WriteString("\nVerify failed. Fix the failures above, then run verify again.")
+		out.WriteString(checklistTail(env))
 		return Result{Content: out.String(), Display: fmt.Sprintf("%d of %s passed", len(passed), countText(len(checks), "check", "checks")), IsError: true,
 			Missing: missing, Failed: failed}
 	}
@@ -616,6 +632,7 @@ func (Verify) Run(ctx context.Context, env *Env, args map[string]any) Result {
 	if empty > 0 {
 		out.WriteString("\n" + countText(empty, "check", "checks") + " collected no tests: add a test of the change, or check it by running it.")
 	}
+	out.WriteString(checklistTail(env))
 	return Result{Content: out.String(), Display: countText(len(passed), "check", "checks") + " passed", Empty: empty}
 }
 

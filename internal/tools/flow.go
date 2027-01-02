@@ -311,7 +311,7 @@ func (WorkflowTool) Description() string {
 }
 func (WorkflowTool) Schema() map[string]any {
 	return schema([]string{"action"}, map[string]any{
-		"action":    map[string]any{"type": "string", "enum": []string{"start", "advance", "status", "checks", "stop", "agree", "blocked"}},
+		"action":    map[string]any{"type": "string", "enum": []string{"start", "advance", "status", "checks", "stop", "agree", "blocked", "prove", "propose", "flag"}},
 		"goal":      prop("string", "What the work must achieve."),
 		"plan_file": prop("string", "start: the approved plan file."),
 		"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For start: only short checks the user gave (for /goal, the agreed criteria), else none: the plan's ## Checks are the workflow's. For checks: the whole new list. Each the command alone."},
@@ -405,6 +405,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		if !env.Approvals.Approved(p) {
 			return errResult("%s is not approved as it is now, and a workflow builds only an approved plan: call approve_plan with plan_file %s and `then` set to workflow, and do what its result says.", planFile, planFile)
 		}
+		s.ActivateChecklist(env, planFile) // a kept plan's list starts with its build
 		if goal == "" {
 			goal = planTitle(plan, planFile)
 		}
@@ -439,8 +440,18 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		return stopWorkflow(ctx, env, args)
 	case "checks":
 		return changeChecks(ctx, env, args)
+	case "prove":
+		return proveItem(env, args)
+	case "propose":
+		return proposeItem(ctx, env, args)
+	case "flag":
+		return flagItem(env, args)
 	case "status":
 		_, wf := s.Snapshot()
+		list := checklistStatus(env)
+		if wf == nil && list != "" {
+			return Result{Content: "No workflow is running.\n\n" + list, Display: "checklist"}
+		}
 		if wf == nil {
 			return Result{Content: "No workflow is running.", Display: "no workflow"}
 		}
@@ -454,6 +465,9 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		if tl := FlowTimeline(env); tl != "" {
 			content += "\n\n" + tl
 		}
+		if list != "" {
+			content += "\n\n" + list
+		}
 		return Result{Content: content, Display: wf.Phase}
 	case "agree":
 		return agreeGoal(ctx, env, args)
@@ -461,7 +475,7 @@ func (WorkflowTool) Run(ctx context.Context, env *Env, args map[string]any) Resu
 		return blockGoal(env, args)
 	case "advance":
 	default:
-		return errResult("action must be start, advance, status, checks, stop, agree or blocked")
+		return errResult("action must be start, advance, status, checks, stop, agree, blocked, prove, propose or flag")
 	}
 
 	_, wf := s.Snapshot()

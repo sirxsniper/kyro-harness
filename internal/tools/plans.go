@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sirxsniper/kyro-harness/internal/checklist"
 )
 
 // PlansDir is where plans are written, relative to the project.
@@ -164,10 +166,13 @@ func defaultNext(env *Env) string {
 // can answer nothing is asked: the plan is approved and rec comes next, else
 // the default. Under an active goal no one keeps the plan for later there:
 // it is built with a workflow, and the goal goes on with it.
-func askApproval(ctx context.Context, env *Env, path, note, rec string, running bool) (string, string, error) {
+func askApproval(ctx context.Context, env *Env, path, note, rec string, running bool, show string) (string, string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", "", err
+	}
+	if show == "" {
+		show = string(b)
 	}
 	if env.Ask == nil {
 		env.Approvals.Record(path) // no one can answer
@@ -185,7 +190,7 @@ func askApproval(ctx context.Context, env *Env, path, note, rec string, running 
 	if note != "" {
 		text += "\n" + note
 	}
-	q := Question{Header: "Plan", Show: string(b), Recommended: -1, Text: text, Other: "Change it", OtherDetail: "say what to change"}
+	q := Question{Header: "Plan", Show: show, Recommended: -1, Text: text, Other: "Change it", OtherDetail: "say what to change"}
 	if running {
 		q.Options, q.Details = []string{"Approve"}, []string{"the workflow goes on with it"}
 	} else {
@@ -339,6 +344,9 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if c := env.State.choice(rel); c != "" && already && !running {
 		// The user answered for this plan since their last message: the
 		// answer holds, whatever the model recommends now.
+		if c == "now" || c == "workflow" {
+			env.State.ActivateChecklist(env, rel)
+		}
 		msg := "The user already approved this plan as it is and chose: " + nextStep(rel, c)
 		if b, err := os.ReadFile(p); err == nil {
 			msg += nowScripts(env.Root, c, string(b))
@@ -347,6 +355,9 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	}
 	if already && (running || (env.LiftLimits == nil && then != "")) {
 		msg := "The user already approved this plan as it is."
+		if !running && (then == "now" || then == "workflow") {
+			env.State.ActivateChecklist(env, rel)
+		}
 		if !running {
 			msg += " Next: " + nextStep(rel, then)
 			if b, err := os.ReadFile(p); err == nil {
@@ -366,7 +377,9 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if already {
 		note = "Approved already: choose what comes next."
 	} else if env.PlanReview {
-		ready, n, res := reviewPlan(ctx, env, rel, "the plan file "+rel, string(b), "call approve_plan again")
+		// The review judges the plan without its checklist, so the section
+		// the checklist step asks for next starts no second review.
+		ready, n, res := reviewPlan(ctx, env, rel, "the plan file "+rel, checklist.StripSection(string(b)), "call approve_plan again")
 		if !ready {
 			return res
 		}
@@ -375,9 +388,26 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 	if running { // the workflow runs the checks given at its start too, and its goal's
 		note = startChecksNote(note, env.State.heldChecks(), planChecks(string(b)))
 	}
+	// A big build, setup or fix: the locked checklist is drafted, merged and
+	// checked here, and shown with the plan (docs/checklist.md §2.3).
+	var cl *checklist.List
+	show := ""
+	if shapes, want := wantChecklist(env, string(b)); want || env.State.checklistFor(rel) {
+		l, stop := checklistStep(ctx, env, rel, string(b), shapes)
+		if stop != nil {
+			return *stop
+		}
+		cl = l
+		show = withChecklist(string(b), l)
+		if l.LockedAt.IsZero() {
+			c := l.Counts()
+			u1 := fmt.Sprintf("Approving also locks its checklist: %d must items that Kyro will not call done until each is proven. To add, remove or move an item, choose Change it.", c.Must)
+			note = strings.TrimSpace(note + "\n" + u1)
+		}
+	}
 	next, raw := "", ""
 	approved, ans, err := askShown(env, rel, string(b), func() (bool, string, error) {
-		c, ans, err := askApproval(ctx, env, p, note, then, running)
+		c, ans, err := askApproval(ctx, env, p, note, then, running, show)
 		next, raw = c, ans
 		return c != "", ans, err
 	})
@@ -389,7 +419,12 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 		return Result{Content: "The user closed the plan box without choosing, so the plan is not approved: build nothing from it. You may ask again later with approve_plan, or end your turn.", Display: "closed without a choice", IsError: true}
 	}
 	if !approved {
-		return Result{Content: "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then call approve_plan again.", Display: "changes asked", IsError: true}
+		msg := "The user did not approve the plan. Their answer: " + ans + "\nChange the plan file as they say, then call approve_plan again."
+		if cl != nil && cl.LockedAt.IsZero() {
+			env.State.NoteSeen(rel)
+			msg += "\nThe checklist they saw is below: write it into the plan's ## Checklist section as they want it, one item line each (- ID [must|nice, asked|needed, proof] outcome; - ID [left out] why). From now on Kyro keeps what you write there and puts nothing back.\n" + cl.Render(checklist.Box)
+		}
+		return Result{Content: msg, Display: "changes asked", IsError: true}
 	}
 	msg := fmt.Sprintf("The user approved %s (%s).", rel, time.Now().Format("2 Jan 15:04"))
 	if !running {
@@ -401,6 +436,19 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 			env.State.choose(rel, next)
 		}
 		msg += nowScripts(env.Root, next, string(b))
+		if cl != nil && cl.LockedAt.IsZero() {
+			by := "you"
+			if env.Ask == nil {
+				by = "Kyro (no one to ask)"
+			}
+			m3 := env.State.LockChecklist(env, cl, by, next != "keep")
+			if next == "keep" {
+				m3 = "The checklist is locked with the plan; it starts when the plan is built."
+			}
+			msg += " " + m3
+		} else if cl != nil && next != "keep" {
+			env.State.ActivateChecklist(env, rel)
+		}
 		env.State.SetNowChecks(nil) // an earlier plan's, built now, are not this one's
 		if next != "keep" && env.LiftLimits != nil {
 			env.LiftLimits()
@@ -434,4 +482,22 @@ func (ApprovePlan) Run(ctx context.Context, env *Env, args map[string]any) Resul
 		}
 	}
 	return Result{Content: msg, Display: "approved"}
+}
+
+// checklistFor reports a locked list of the plan rel.
+func (s *State) checklistFor(rel string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cl.list != nil && s.cl.list.Plan == rel
+}
+
+// withChecklist is the plan as its box shows it: its Checklist section
+// replaced by the list as Kyro will lock it, or the list after the plan.
+func withChecklist(plan string, l *checklist.List) string {
+	box := l.Render(checklist.Box)
+	if _, ok := checklist.Section(plan); !ok {
+		return strings.TrimRight(plan, "\n") + "\n\n" + box + "\n"
+	}
+	stripped := checklist.StripSection(plan)
+	return strings.TrimRight(stripped, "\n") + "\n\n" + box + "\n"
 }

@@ -230,7 +230,8 @@ func (s *State) GoalPassing() bool {
 	if g == nil || len(g.Criteria) == 0 || s.Unverified() || s.ChecksFailed() {
 		return false
 	}
-	return g.Passing() == len(g.Criteria)
+	// The goal is met only when its locked checklist is done too.
+	return g.Passing() == len(g.Criteria) && s.ChecklistDone()
 }
 
 // RecordCriterion notes how a check ran, when it is one of the goal's

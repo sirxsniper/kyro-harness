@@ -23,7 +23,7 @@ func TestWorkflowAdvanceWithoutAPhase(t *testing.T) {
 	if r := run(t, env, wf, map[string]any{"action": "advance", "result": "one holds", "confirmed": []any{"name the file"}}); r.IsError || !strings.HasPrefix(r.Content, "Now in fix.") {
 		t.Fatalf("a confirmed item leads to the fix: %s", r.Content)
 	}
-	if r := run(t, env, wf, map[string]any{"action": "bogus"}); !r.IsError || r.Content != "action must be start, advance, status, checks, stop, agree or blocked" {
+	if r := run(t, env, wf, map[string]any{"action": "bogus"}); !r.IsError || r.Content != "action must be start, advance, status, checks, stop, agree, blocked, prove, propose or flag" {
 		t.Fatalf("every action is named: %s", r.Content)
 	}
 	if d := wf.Description(); !strings.Contains(d, "checks with checks and reason changes the checks, with the user's approval") {

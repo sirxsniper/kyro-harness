@@ -37,6 +37,17 @@ func workflowBrief(ctx context.Context, env *Env) string {
 			b.WriteString("- " + writeScripts(missing) + "\n")
 		}
 	}
+	if v := env.State.Checklist(); v != nil && v.Active && !v.Done {
+		var other []string
+		for _, it := range v.Next(30) {
+			if !it.Held {
+				other = append(other, it.ID+" "+clCut(it.Text, 60))
+			}
+		}
+		if len(other) > 0 {
+			b.WriteString("- The locked checklist's other must items (the commands above prove the rest): " + strings.Join(other, "; ") + "\n")
+		}
+	}
 	change := changeLine(ctx, env, wf)
 	if change != "" {
 		b.WriteString(change + "\n")

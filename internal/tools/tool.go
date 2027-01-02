@@ -144,6 +144,17 @@ type Env struct {
 	// PlanReview has a fresh reviewer go through each plan before the user
 	// is asked to approve it (the plan_review setting).
 	PlanReview bool
+	// Checklist: a big build, setup or fix gets a locked checklist (the
+	// checklist setting; docs/checklist.md). It only stops new lists: one
+	// already active stays until it is done or /checklist off drops it.
+	Checklist bool
+	// JudgeCheck reports whether a command may run as a held check: the
+	// permission check lets it run without asking in this mode, and it
+	// changes nothing of the system or another machine (nil: none may).
+	JudgeCheck func(cmd string) bool
+	// Complete asks the helper model one question with no tools, under its
+	// own system prompt (the checklist's critic); nil where it cannot.
+	Complete func(ctx context.Context, system, prompt string) (string, error)
 	// PlanSteps is how to plan the work what: the /plan command's steps,
 	// for a workflow asked for before its plan; nil where there are none.
 	PlanSteps func(what string) string
@@ -591,6 +602,8 @@ type State struct {
 	// toldVerifyRuns is set once the model was told that a request it sent
 	// a local server by hand goes to verify instead.
 	toldVerifyRuns bool
+	// cl is the locked checklist (checklist.go).
+	cl clState
 }
 
 // keptProof is the work's last proof as the first change after it found
