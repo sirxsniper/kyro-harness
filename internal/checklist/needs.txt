@@ -11,10 +11,12 @@
 #       and Facts sections) only when its shape was found: the groups it
 #       pulls in.
 #   fact <name> [<group>...] : <regex>
-#       a fact about the work, found in the same text: it can pull in
-#       groups, and items name it under "when". A group pulled in by a kind
-#       or a fact sets the fact of the same name (DATA sets db, AUTH login,
-#       ADM admin, API api, UI ui).
+#       a fact about the work, found in the same text: items name it under
+#       "when", and it can pull in groups, but only a group that belongs to
+#       a shape that was found (a group belongs to the shapes whose shape
+#       or kind lines name it: DATA is build's, so "set me up a Postgres
+#       server" gets no DATA items). A group pulled in sets the fact of the
+#       same name (DATA sets db, AUTH login, ADM admin, API api, UI ui).
 #   <ID> | <rank> | <tier> | <proof> | <flags> | <when> | <text>
 #       an item of the group its ID starts with (AUTH.reset is in AUTH).
 #       rank  1 security or data loss (never moved to nice), 2 core
@@ -29,7 +31,8 @@
 #       flags before (proven before the first change; never goes stale),
 #             both (pictures wide and narrow), src (needs a page read on
 #             the web), comma-separated, or -
-#       when  facts that must all hold, comma-separated, or -
+#       when  facts that must all hold, comma-separated, or -; a part may
+#             be a|b (either) or !x (x must not hold)
 #
 # Regexes are Go RE2, matched case-insensitively against the words.
 
@@ -70,7 +73,7 @@ kind bld     fix BLD                               : build (fails|failed|error)|
 
 fact login   AUTH SEC  : \blog ?in\b|\bsign ?(in|up)\b|\baccounts?\b|\bpasswords?\b|\bmembers?\b
 fact admin   ADM AUTH SEC : \badmin\w*|back-?office|manage (it|everything|the|my)|\bcms\b
-fact db      DATA      : \bdatabase\b|\bdb\b|\bsql\w*|postgres\w*|\bmysql\b|mariadb|mongo\w*|\bbookings?\b|\borders?\b
+fact db      DATA      : \bdatabase\b|\bdb\b|\bsql\w*|postgres\w*|\bmysql\b|mariadb|mongo\w*|\bbookings?\b|\borders\b|\border (history|form|status)\b
 fact api     API       : \bapis?\b|\bendpoints?\b|graphql|webhooks?
 fact forms             : \bforms?\b|\bcontact\b|\bbook(ing)?\b|\bregist\w*|\bsign ?up\b|\bcheckout\b|\bsurvey\b|\bsubscribe\b|\blog ?in\b
 fact contact           : \bcontact\b
@@ -83,14 +86,16 @@ fact net               : \bapis?\b|\bhttp\b|\bdownload|\bfetch|\bscrape|webhooks
 fact multios           : cross-?platform|windows and (linux|mac\w*)|(linux|mac\w*) and windows
 fact nesting           : \bdocker\b|nesting|\bnfs\b|\bsmb\b|\bcifs\b|\bgpu\b|passthrough
 fact corrupt           : corrupt\w*|\bsfc\b|\bdism\b|missing (dll|system file)|\bbsod\b|blue screen
-fact exposed           : \binternet\b|\bpublic\b|\bonline\b|\bexpose\w*|from outside|\bdomain\b
+fact exposed  PRX      : (reachable|available|open|accessible) (from|on|to) (the )?(internet|outside|anywhere|public)|\bpublic(ly)? (url|address|site|access)|\bexpose\w*|from outside|my domain|\bport forward\w*
+fact backend           : \bservers?\b|\bbackend\b|\bapis?\b|\bdatabase\b|\bdb\b|\blog ?in\b|\bsign ?(in|up)\b|\baccounts?\b|\badmin\w*|\bdeploy\w*|\bproduction\b|\bhosting\b
+fact local             : \bthis (pc|computer|machine|laptop)\b|\bmy (own )?(pc|computer|laptop|desktop)\b|\blocally\b|\blocalhost\b
 
 # ---- universal: every build ----------------------------------------------
 
 U.run     | 3 | M | cmd  | -      | -        | The README says how to install, configure, run and test it from a clean checkout, and those commands work
 U.check   | 2 | M | cmd  | -      | -        | Build, lint or type check and the tests pass, and the tests cover each must item that has logic in it
-U.cfg     | 1 | M | cmd  | -      | -        | Settings come from env or a config file with a committed example; no secret is in the repo, the logs or the client code; debug is off for production
-U.deps    | 1 | M | cmd  | -      | -        | Dependencies are pinned in a lockfile, every new package exists in its registry, and the audit tool finds no known critical issue
+U.cfg     | 1 | M | cmd  | -      | backend|login|db|api|admin | Settings come from env or a config file with a committed example; no secret is in the repo, the logs or the client code; debug is off for production
+U.deps    | 2 | M | cmd  | -      | -        | Dependencies are pinned in a lockfile, every new package exists in its registry, and the audit tool finds no known critical issue
 U.err     | 3 | M | run  | -      | -        | Bad input and failures give a clear message and the right exit or status code, are logged, and show users no stack trace
 U.ci      | 4 | N | code | -      | -        | A CI config and a formatter config
 
@@ -98,10 +103,11 @@ U.ci      | 4 | N | code | -      | -        | A CI config and a formatter confi
 
 O.before  | 1 | M | cmd  | before | -        | A snapshot, backup or restore point of anything that exists already, made before it is changed
 O.access  | 1 | M | cmd  | -      | -        | Access is never lost: console or out-of-band access kept while SSH, firewall or network change, and the new access tested before the old one is closed
-O.secrets | 1 | M | code | -      | -        | Secrets are generated strong and kept in a root-only file or a secret store, never in scripts, shell history, logs or chat
+O.secrets | 1 | M | cmd  | -      | -        | Secrets are generated strong and kept in a root-only file or a secret store (a command shows its owner and mode), never in scripts, shell history, logs or chat
 O.script  | 3 | M | code | -      | -        | The steps are saved as a script or an exact command list that is safe to run again
 O.reach   | 2 | M | cmd  | -      | -        | How to reach it (host, IP, port, URL, user) is written down and tested from another machine
-O.boot    | 2 | M | cmd  | -      | -        | It comes back healthy after a real reboot
+O.boot    | 2 | M | cmd  | -      | !local   | It comes back healthy after a reboot of the new machine or container (ask the user before any reboot)
+O.bootme  | 2 | M | user | -      | local    | It comes back healthy after a reboot of this computer (you reboot it when it suits you)
 O.health  | 3 | M | cmd  | -      | -        | A health check (a command or URL) answers OK; the logs' place is known and they rotate
 O.undo    | 3 | M | code | -      | -        | Undo steps and a short runbook are written: what was done, versions, where the config lives, how to update and how to restore
 O.monitor | 4 | N | code | -      | -        | Monitoring and alerts, resource limits
@@ -111,9 +117,9 @@ O.monitor | 4 | N | code | -      | -        | Monitoring and alerts, resource l
 T.repro   | 2 | M | code | before | -        | The symptom is written down exactly (error text or code, where, since when) with its evidence (logs, events, versions, recent changes) and a command that shows it, before any change
 T.cause   | 1 | M | code | -      | -        | The root cause is written down and tied to the evidence, with at least one other cause ruled out
 T.backup  | 1 | M | cmd  | before | -        | A restore point, backup or copy of the config is made before the first change (Windows: Checkpoint-Computer or exported registry keys; Linux: a copy of the config or a snapshot)
-T.gone    | 1 | M | cmd  | -      | -        | The original symptom is gone: the check that showed it now passes, and again after a restart or reboot when that matters
+T.gone    | 1 | M | cmd  | -      | -        | The original symptom is gone: the check that showed it now passes (after a restart only when that matters and the user agreed to it)
 T.side    | 2 | M | cmd  | -      | -        | Two to five things that must keep working are named and each is checked after the fix
-T.safe    | 1 | M | code | -      | -        | No security control (firewall, antivirus, UAC, updates, permissions) was turned off or loosened as the fix
+T.safe    | 1 | M | code | -      | -        | No security control (firewall, antivirus, UAC, updates, permissions) was turned off or loosened as the fix (Kyro also checks the session's commands)
 T.undo    | 3 | M | code | -      | -        | Rollback steps for the fix are written down
 T.prevent | 3 | M | code | -      | -        | What stops it coming back (an update, a monitor, a config note) is written down
 
@@ -125,6 +131,7 @@ UI.forms  | 3 | M | run  | -      | forms    | Forms check input on the server t
 UI.errors | 3 | M | run  | -      | -        | A 404 page and an error page with no stack trace and a way back home
 UI.a11y   | 3 | M | run  | -      | -        | Labels and alt text, every control reachable by keyboard with a visible focus, contrast of at least 4.5:1, page language and titles; an automatic checker (axe or Lighthouse) finds no serious issue
 UI.meta   | 4 | N | run  | -      | -        | Page titles and a favicon; reduced motion respected
+UI.themes | 3 | N | shot | both   | themes   | Light and dark themes each pictured and reviewed
 
 # ---- accounts -----------------------------------------------------------------
 
@@ -135,7 +142,7 @@ AUTH.limit   | 1 | M | cmd | - | -     | Log-in and password reset are rate-limi
 AUTH.authz   | 1 | M | cmd | - | -     | Every route and API checks rights on the server, denied by default; a test shows a user cannot read or change another user's data or reach admin pages
 AUTH.reset   | 2 | M | run | - | -     | A way back in after a lost password works once only (a single-use, expiring link, or an admin reset)
 AUTH.mfa     | - | A | -   | - | -     | Two-factor or social log-in? => No: password log-in only
-AUTH.mail    | - | A | -   | - | -     | How do reset links reach people? => No email: the admin resets passwords, and in development the link is printed in the log
+AUTH.mail    | - | A | -   | - | !email | How do reset links reach people? => No email: the admin resets passwords, and in development the link is printed in the log
 
 # ---- admin panel ----------------------------------------------------------------
 
@@ -253,21 +260,21 @@ LXC.spec     | 1 | M | cmd | -   | -       | Unprivileged unless a reason is wri
 LXC.net      | 2 | M | cmd | -   | -       | A static IP or DHCP reservation, gateway and DNS recorded, and the address checked free first
 LXC.update   | 1 | M | cmd | -   | -       | Fully updated (apt update, then apt full-upgrade) with unattended security upgrades on
 LXC.user     | 1 | M | cmd | -   | -       | A non-root sudo user with SSH key log-in; SSH password log-in and root log-in off; console access kept through pct enter
-LXC.service  | 2 | M | cmd | -   | -       | The requested software installed from its official source (version recorded), configured, running, enabled at boot, and the container has onboot=1
+LXC.service  | 2 | M | cmd | src | -       | The requested software installed from its official source (version recorded), configured, running, enabled at boot, and the container has onboot=1
 LXC.fw       | 1 | M | cmd | -   | -       | A firewall allows only the needed ports, tested from outside
 LXC.backup   | 1 | M | cmd | -   | -       | A vzdump job with retention is scheduled, one backup has run, and a snapshot is taken after setup
 LXC.features | 2 | M | cmd | src | nesting | Extra features (nesting, keyctl, mounts, devices) set to the minimum, checked for this Proxmox version
-LXC.expose   | - | A | -   | -   | -       | Reachable from the internet? => No: from the LAN only
+LXC.expose   | - | A | -   | -   | !exposed | Reachable from the internet? => No: from the LAN only
 LXC.reboot   | - | A | -   | -   | -       | Automatic reboots for updates? => Security updates on, automatic reboot off
 
 # ---- Linux server or service install --------------------------------------------------------------
 
-SVC.pkg    | 2 | M | cmd | - | -  | The OS is updated first; the software comes from the signed distro or vendor repository, its version recorded
+SVC.pkg    | 2 | M | cmd | src | -  | The OS is updated first; the software comes from the signed distro or vendor repository, its version recorded
 SVC.unit   | 2 | M | cmd | - | -  | It runs as its own non-root user under systemd with Restart=on-failure, enabled at boot
 SVC.config | 2 | M | cmd | - | -  | Its config is in /etc (or a path written down), the original is kept, and the config test passes before each restart
 SVC.ports  | 1 | M | cmd | - | -  | It listens only where needed, and the firewall opens only the needed ports to the needed networks
 SVC.users  | 1 | M | cmd | - | db | No default or empty passwords; the admin account cannot log in over the network; each app gets its own account and database
-SVC.expose | - | A | -   | - | -  | Reachable from the internet? => No: from the LAN only
+SVC.expose | - | A | -   | - | !exposed | Reachable from the internet? => No: from the LAN only
 
 # ---- Docker / Compose stack ------------------------------------------------------------------------
 
