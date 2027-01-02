@@ -65,8 +65,8 @@ func goldenRun(t *testing.T, name string) []map[string]any {
 	evs := r.until("done")
 	r.close()
 	for _, e := range evs {
-		plain(e, cfg.Root, "/work")
-		plain(e, cfg.TmpDir, "/tmp")
+		swapFolder(e, cfg.Root, "/work")
+		swapFolder(e, cfg.TmpDir, "/tmp")
 		for _, k := range []string{"ms", "duration_ms", "tokens_in", "tokens_out"} {
 			if _, ok := e[k]; ok {
 				e[k] = 0
@@ -76,18 +76,18 @@ func goldenRun(t *testing.T, name string) []map[string]any {
 	return evs
 }
 
-// plain replaces a folder in every string of e.
-func plain(v any, from, to string) any {
+// swapFolder replaces a folder in every string of e.
+func swapFolder(v any, from, to string) any {
 	switch x := v.(type) {
 	case string:
 		return strings.ReplaceAll(strings.ReplaceAll(x, from, to), filepath.ToSlash(from), to)
 	case map[string]any:
 		for k, y := range x {
-			x[k] = plain(y, from, to)
+			x[k] = swapFolder(y, from, to)
 		}
 	case []any:
 		for i, y := range x {
-			x[i] = plain(y, from, to)
+			x[i] = swapFolder(y, from, to)
 		}
 	}
 	return v
